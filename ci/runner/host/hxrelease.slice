@@ -1,0 +1,8 @@
+# The limits of the release slot (/etc/systemd/system). No "-" in the name: that would nest it under another slice.
+[Unit]
+Description=Hexaship CI release slot
+[Slice]
+CPUQuota=800%
+MemoryMax=5G
+MemorySwapMax=1G
+TasksMax=10000

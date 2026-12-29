@@ -1,0 +1,122 @@
+# Settings
+
+`~/.hexaship/config.json` (in `HEXASHIP_HOME` when that is set). It is one per machine and sits outside every repo, so a change being built cannot loosen it. The file and every key in it are optional.
+
+```json
+{
+  "jobs": { "max_running": 2 },
+  "box": { "cpus": 2, "memory_mb": 4096, "timeout_minutes": 15 },
+  "models": { "claude": "", "codex": "" },
+  "github": { "login": "own" }
+}
+```
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `jobs.max_running` | 2 | 1 to 32 | How many jobs plan, build or check at once on this machine |
+| `box.cpus` | 2 | 1 to 64 | CPUs of each agent box |
+| `box.memory_mb` | 4096 | 512 to 262144 | Memory of each agent box, in MB |
+| `box.timeout_minutes` | 15 | 1 to 240 | The longest one run in an agent box may take |
+| `models.claude`, `models.codex` | the tool's own | a model name | The model each coding tool is asked for |
+| `github.login` | none: Hexaship asks you to choose | `own` or `app` | Which GitHub login Hexaship writes with; set by `hexaship init --github own` or `--github app` ([two logins](../ARCHITECTURE.md#two-github-logins)) |
+| `approve_for_me` | off | `{"on": true, "said": "<your words>", "date": "<RFC 3339>"}` | [Approve for me](#approve-for-me); set by `hexaship settings approve-for-me on`, not by hand |
+
+The Settings page of `hexaship dashboard` edits these, with the same ranges, and keeps every other key in the file. It can also
+choose the GitHub login; creating the Hexaship App stays with `hexaship init --github app`.
+
+A missing value, or one outside its range, means the default. A file that is not valid JSON means every default. `hexaship doctor` says so when the file is wrong.
+
+The `box` sizes are for the agents' boxes (planner, builder, reviewer). The boxes that build, test and open your app during checks keep their own fixed sizes.
+
+## Check settings of a repo
+
+`.hexaship.json` says how a repo is built, started and tested. Hexaship reads it from your main branch, never from the change being checked. While main has none, it reads `~/.hexaship/profiles/<owner>/<repo>.json` (names in lower case), which `hexaship init` or `hexaship setup` writes. You may edit that file; no agent's container can reach it. The first job's pull request adds a copy of it to the repo. Once main has `.hexaship.json`, main's is used and the file on this computer is ignored.
+
+`hexaship doctor` shows which is in use: `main`, or `local: <path>`. `hexaship status` says when a file is saved on this computer for the repo you are in.
+
+## Package installs in a box
+
+A box cannot connect to npm, PyPI or crates.io. Hexaship fetches their packages for it, downloads only, so nothing can be published from a box. Hexaship points each tool at itself with that tool's own settings. A project that names a registry somewhere those settings do not reach fails to install. The error is usually `403` or a tunnel error.
+
+**What works:** npm and pnpm, including a `package-lock.json` that names `registry.npmjs.org`. `prisma generate`, whose engine files Hexaship fetches from `binaries.prisma.sh` (`PRISMA_ENGINES_MIRROR`). Yarn 2 and newer. pip and pipenv. cargo, with a `Cargo.lock` that names crates.io. A project's own default registry in `.npmrc` or `.yarnrc.yml` is overridden, and one in `pnpm-workspace.yaml` should be. So is pypi.org in a `Pipfile`.
+
+**What does not work**
+
+| Project | What fails | What to do |
+|---|---|---|
+| Yarn 1 (classic) with a committed `yarn.lock` | The lock file holds full download addresses. Installs fail. A new project with no lock file works. | Rewrite the addresses in the build command (below), or move to npm, pnpm or a newer Yarn. |
+| uv, in an agent's box | uv does not read pip's setting, so `uv sync` and `uv pip` fail. Hexaship leaves uv's setting out on purpose: with it, uv writes the box's local address into `uv.lock`. | The agent can use `pip` in a virtual environment. |
+| uv, in build and test boxes | `uv sync --frozen` and `uv sync --locked` fail with a `uv.lock` that names pypi.org. | Use plain `uv sync`. It keeps the locked versions. It changes `uv.lock` in the throwaway copy only. |
+| uv with its own index in `pyproject.toml` | That index wins over the box's setting. | Remove it if it only names pypi.org. |
+| Poetry | Poetry reads no index setting from the environment. Installs fail, with or without `poetry.lock`. | Export the pinned versions and install them with pip (below). |
+| pip with `--index-url` in a requirements file, or a package given as a full URL | The line wins over the box's setting. | Remove the line, or name the package and version. |
+| npm with a lock file that names another host, such as `registry.yarnpkg.com` | npm fetches from that host. | See `replace_registry_host` below. |
+| A scope with its own registry, such as `@types:registry=` in `.npmrc` | The scope's line wins. | Remove it if it names a public registry. |
+| cargo with its own `replace-with` mirror or another registry in `.cargo/config.toml` | The box cannot reach it. | Remove the mirror from the repo's config. |
+| Private packages, or a private registry | No token is passed on and only the public registries are fetched from. | Not supported. |
+
+Bun and PDM have not been tried.
+
+**When a build or test box fails to install**, change the repo's [check settings](#check-settings-of-a-repo): the `build` command, or `env`. These apply to the boxes that build and test, not to the agents' boxes.
+
+- Yarn 1, before the install in `build`:
+  `sed -i -E 's#https://registry[.](yarnpkg[.]com|npmjs[.]org)/#http://127.0.0.1:3128/npm/#g' yarn.lock && yarn install --frozen-lockfile`
+- Poetry, in `build`, then run the tests with `.venv/bin/python`:
+  `python3 -m venv /tmp/p && /tmp/p/bin/pip install poetry poetry-plugin-export && /tmp/p/bin/poetry export -f requirements.txt -o /tmp/req.txt && python3 -m venv .venv && .venv/bin/pip install -r /tmp/req.txt`
+- npm lock file that names another host, in `env`: `"npm_config_replace_registry_host": "always"`. npm then asks the public registry for every package in the lock file. A private package's name is sent there too.
+
+Yarn 1 also writes the box's local address (`127.0.0.1:3128`) into a `yarn.lock` it creates. The gate looks for that address in the lock files a change adds or changes (yarn, bun, npm, pnpm, uv, Pipfile, poetry, Cargo, and pip's requirements and constraints files; not links, and not settings files such as `.npmrc` or `pip.conf`), sends it back to the builder, and pushes nothing while it is there.
+
+## Jobs over the limit
+
+A job over the limit is started and waits: `status` says it waits for a free slot and why, and `status --json` has `"queued": true`. It starts by itself when a running job finishes or needs you. Waiting jobs start in the order they queued, and a new job never jumps ahead of one that waits. A job that comes back for a slot (after it needed you, or a merge that goes back to checking) joins at the back. A waiting job whose process was stopped or got stuck is passed over after a few seconds. Merging after your yes does not wait. `stop` and `stop --all` work on a waiting job too.
+
+Each running job uses a builder box or a reviewer box, and all of them share your tools' usage limits, so raise `max_running` with the machine's memory and your plan in mind.
+
+## Approve for me
+
+A job normally waits for your yes. With "Approve for me" on, a job with nothing left to look at merges by itself.
+
+```sh
+hexaship settings approve-for-me                                  # on or off
+hexaship settings approve-for-me on                               # only at a terminal: it asks, you type yes
+hexaship settings approve-for-me off                              # anyone, at once
+```
+
+The [dashboard](agents.md#dashboard)'s Settings page shows whether it is on (and since when, with your words) and the line to type to switch it on. It can switch it off, never on.
+
+Only a person switches it on, at a terminal, by typing yes. Without a terminal it cannot be switched on, with `--said` or any other way, and it is refused inside a Hexaship agent. (A program that can drive a terminal of its own, outside Hexaship's containers, could type the yes; Hexaship cannot tell.) What you typed (and `--said` words, if you gave any) and the date are stored beside the setting and in `hexaship decisions`. The setting is for this machine and every repo on it.
+
+It counts only when `config.json` and the decisions agree: the newest switch on record must be this very "on", with the same words and date. So a `config.json` written by hand or by a script switches nothing on, and neither does an old copy put back after `off`; `hexaship doctor` says so. The limit: a program running as you that can also write `hexaship.db`, or drive a terminal of its own, can still switch it on. Hexaship's containers can do neither.
+
+**It merges alone only when all of this is true:**
+
+- every check the repo has ran on exactly this version and passed: build, the repo's tests, and the browser checks when there is a web page
+- as far as [the receipt](receipt.md) can tell from names, lines and assertion counts: no test was deleted, skipped, moved or wrapped where it does not run by default, no test holds fewer assertions, and no existing test or test helper was edited (only whole tests added); no test file was removed without its tests being found where they still run; no test file Hexaship cannot read was removed, lost a line or gained a skip; and the test command is as it was
+- the review and the checks left nothing to read: no problem, warning or note, nothing not tested
+- every part of the request was turned into a check
+- the change touches none of payments, sign-in, customer data, secrets (key and env files), the pipeline (`.github`, CI, build and deploy files), the database, any `.hexaship*` file or folder, or a path the repo's `.hexaship.rules.json` names
+- the plan rates it low or medium risk
+- the checks on GitHub passed (a pull request with no checks waits for your yes) and no review is still needed
+- no review on the pull request asks for changes: every review is read, anyone's and yours, and a request for changes counts until that reviewer approves or it is dismissed
+
+**Everything else waits for your yes, as before,** and `hexaship status` or `show` says why. Whatever cannot be told (no check result, an unreadable rules file or job history, a list of changed files that is not complete) waits too.
+
+It merges what the check cleared and nothing later: if the job is checked again, or gets something to read, while the setting waits for GitHub, the newer word stands.
+
+Know the limit: what a change touches is told from file names, the plan and the repo's rules file. A payment or sign-in change in a file with an unremarkable name, which the plan did not mention, is not noticed. Name such paths in `.hexaship.rules.json` (`"person": [...]`).
+
+**At the merge itself** it is the same path as your yes, for exactly the checked version:
+
+- A new commit on the pull request cancels it. If the main branch moved, the job is checked again, at most three tries.
+- `hexaship stop --all`, `stop <id>` and switching the setting off count up to the moment of the merge call to GitHub. A job checked before a `stop --all` is not merged by the setting, even after `resume`.
+- It waits one minute for GitHub's checks to start and about 15 minutes more for them to finish. If the repo has GitHub Actions workflows and none of them reports on the version, the job waits for your yes. A check GitHub starts later is not waited for; if it is running or failed at the moment of the merge, the job waits for your yes.
+- It applies to jobs checked while it is on. Jobs already waiting stay waiting; `hexaship retry <id>` checks one again.
+
+**Once you reject a job, Approve for me never merges it,** even if the reject did not finish (the pull request could not be closed) and you retried the job. It then says "you rejected an earlier version of it" and waits for your yes. Your own yes still works. If Hexaship cannot read the job's decisions, the setting does not merge either.
+
+**Approve for me never gives a review on GitHub.** It only merges. If the repo's rules ask for an approving review and nobody has given one, the job waits for your yes and says so: "this repo needs a review; Approve for me does not give one". It also waits when Hexaship cannot see whether a review is asked for (GitHub shows branch protection only to admins). An approval counts only from someone who can write to the repo, and only for this commit. Protection is never turned off.
+
+What your own yes does then is unchanged: with the Hexaship App it posts your review and merges; with your own login someone else has to approve on GitHub first.
+
+**Your yes is always posted by your own gh login, with the App too.** Your review, the merge, taking an approval back, and the ticket and plan calls run from your gh folder (`GH_CONFIG_DIR`, else `$XDG_CONFIG_HOME/gh`, else `~/.config/gh`) on github.com. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_HOST` in the environment are not used for them, and `hexaship doctor` checks the same way. If you only had a token exported and no `gh auth login`, run `gh auth login`. If an earlier version posted an approval under a bot's token, GitHub shows it as the bot's, so it no longer counts as yours: approve again, or let Hexaship do it, from your own login. With the App, a merge now also waits for GitHub to show the pull request approved, or for the repo's rules to be known to ask for no review. GitHub shows branch protection to admins only: when the rules cannot be read and your login is surely not an admin of the repo, GitHub itself decides.

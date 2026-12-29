@@ -1,0 +1,93 @@
+{
+  "id": "j1",
+  "state": "needs_you",
+  "need": "approval",
+  "title": "Add the thing",
+  "request": "add the thing",
+  "reason": "Checked and ready for your yes.",
+  "builder": "claude",
+  "branch": "hexaship/add-the-thing-j1",
+  "pr": 7,
+  "pr_url": "https://github.com/acme/app/pull/7",
+  "head": "head1ab",
+  "risk": "low",
+  "touches": [],
+  "interrupted": false,
+  "queued": false,
+  "next": "Show the person https://github.com/acme/app/pull/7 and ask. If they say yes: hexaship approve j1 head1ab --said \"their words\"",
+  "plan": {
+    "title": "Add the thing",
+    "slug": "add-the-thing",
+    "summary": "Adds the thing.",
+    "steps": [
+      "write it",
+      "test it"
+    ],
+    "risk": "low",
+    "touches": [],
+    "questions": [],
+    "today": []
+  },
+  "answers": [],
+  "receipt": {
+    "head": "head1ab",
+    "test_delta": {
+      "watched": ".hexaship.json, package.json scripts test, Makefiles and test runner settings (conftest.py, pytest.ini, pyproject.toml, setup.cfg, tox.ini, Cargo.toml tests, Jest, Vitest, Vite, Mocha, Karma and Playwright configs)"
+    },
+    "not_checked": [
+      "No check ran on this version."
+    ],
+    "builder": "claude (its own default model)",
+    "reviewer": "codex (its own default model)",
+    "review": "passed",
+    "rerun": [
+      "hexaship retry j1  (checks it again, in boxes)",
+      "By hand, in a fresh clone (this runs the change's code on your computer, outside a box): git checkout head1ab \u0026\u0026 make \u0026\u0026 make test"
+    ]
+  },
+  "checked": [
+    "review passed",
+    "browser checks passed"
+  ],
+  "not_checked": [],
+  "open_findings": [],
+  "history": [
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "state",
+      "text": "planning"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "plan",
+      "text": "Add the thing"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "state",
+      "text": "building"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "state",
+      "text": "checking"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "gate",
+      "text": "review passed"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "gate",
+      "text": "browser checks passed"
+    },
+    {
+      "at": "2026-01-02 03:04",
+      "kind": "state",
+      "text": "needs_you (approval): Checked and ready for your yes."
+    }
+  ],
+  "decisions": []
+}
+--- stderr ---

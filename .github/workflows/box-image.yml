@@ -1,0 +1,122 @@
+# The ready-made box image. Run by hand from main only; nothing here runs on a push, a pull request
+# or a merge. It pushes only when the repository variable PUBLISH_BOX_IMAGE is "true"; without it, it builds and stops.
+#
+# The token that can write the package is not GitHub's own job token. A workflow file on any branch can ask that one for
+# "packages: write", so no rule here could keep it to main. It is a secret of the environment box-image, which only a run on
+# main can read.
+#
+# Once, before the first publish (repository settings):
+#   1. Environment "box-image": deployment branches "main" only. Do this before adding the secret.
+#   2. In that environment, not in the repository: secret BOX_IMAGE_TOKEN, a classic token with write:packages and no other
+#      scope (https://github.com/settings/tokens/new?scopes=write:packages).
+# To publish: set the variable PUBLISH_BOX_IMAGE to "true", run this from main, then open a pull request from the branch it
+# pushes (build/box/pin.go). Check that the package hexaship-box is public (anyone can pull
+# it without a sign-in) and gives no repository's Actions access to it: keep it unlinked.
+#
+# Run it again whenever build/box/Containerfile changes, and about once a month without a change for security updates.
+# Keep the older versions of the package: released copies of Hexaship download them by digest.
+#
+# No build provenance yet: attestations are possible now that the repository is public, and not done yet. To add them, give
+# the publish job "id-token: write" and "attestations: write" and add, after the push:
+#   uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+#   with: subject-name ghcr.io/hexaship/hexaship-box, subject-digest ${{ steps.image.outputs.digest }}
+# Then a pinned image is checked with:
+#   gh attestation verify oci://ghcr.io/hexaship/hexaship-box@<digest from pin.go> --repo hexaship/hexaship
+name: box image
+# One run builds one processor. amd64 runs on our own runners. arm64 (Apple silicon) runs on GitHub's arm64 runner; with
+# "emulated" it runs instead on a runner of ours labelled hexaship-arm64-build, an x86_64 machine with qemu (registered for
+# one publish and removed after), which builds the image but has never run it on a real arm64 processor.
+# After a change to the Containerfile, merge the first processor's pin before running the second: each run keeps the other
+# pin only from the commit it started on.
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Processor to build for
+        type: choice
+        options: [amd64, arm64]
+        default: amd64
+      emulated:
+        description: Build arm64 under emulation on our own runner
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: box-image-${{ inputs.arch }}
+jobs:
+  build:
+    if: vars.PUBLISH_BOX_IMAGE != 'true' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(inputs.arch != 'arm64' && '["self-hosted","hexaship-ci"]' || inputs.emulated && '["self-hosted","hexaship-arm64-build"]' || '"ubuntu-24.04-arm"') }}
+    timeout-minutes: 180
+    env:
+      BOX_ARCH: ${{ inputs.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: nice -n 10 bash scripts/publish-box-image.sh
+  publish:
+    if: vars.PUBLISH_BOX_IMAGE == 'true' && github.ref == 'refs/heads/main'
+    environment: box-image
+    runs-on: ${{ fromJSON(inputs.arch != 'arm64' && '["self-hosted","hexaship-ci"]' || inputs.emulated && '["self-hosted","hexaship-arm64-build"]' || '"ubuntu-24.04-arm"') }}
+    timeout-minutes: 180
+    env:
+      BOX_ARCH: ${{ inputs.arch }}
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.image.outputs.ref }}
+      arch: ${{ steps.image.outputs.arch }}
+      sum: ${{ steps.image.outputs.sum }}
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Said now, not after twenty minutes of building.
+      - run: test -n "$TOKEN" || { echo "The environment box-image has no secret BOX_IMAGE_TOKEN (see the top of this file)."; exit 1; }
+        env:
+          TOKEN: ${{ secrets.BOX_IMAGE_TOKEN }}
+      # Built before any sign-in, so no token is on disk while the build runs. "push" below does not build.
+      - run: nice -n 10 bash scripts/publish-box-image.sh
+      - run: echo "$TOKEN" | podman login ghcr.io -u x-access-token --password-stdin
+        env:
+          TOKEN: ${{ secrets.BOX_IMAGE_TOKEN }}
+      - id: image
+        run: nice -n 10 bash scripts/publish-box-image.sh push
+        env:
+          PUBLISH_BOX_IMAGE: "true"
+      - if: always()
+        run: podman logout ghcr.io || true
+  # A job of its own, so that the token that can push a branch is never in a job that runs the image build.
+  pin:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, hexaship-ci]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Push the digest to a branch, to merge like any other change
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ needs.publish.outputs.ref }}
+          ARCH: ${{ needs.publish.outputs.arch }}
+          SUM: ${{ needs.publish.outputs.sum }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          bash scripts/publish-box-image.sh pin "$DIGEST" "$SUM" "$ARCH"
+          about=$(printf 'Run: %s/%s/actions/runs/%s\nImage: %s\nDigest: %s\nContainerfile sha256: %s\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$REF" "$DIGEST" "$SUM")
+          printf '%s\n' "$about" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+          git diff --quiet -- build/box/pin.go && exit 0
+          branch="box-image-pin-$GITHUB_RUN_ID"
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Pin the new box image by digest" -m "$about" build/box/pin.go
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" "$branch"
+          echo "Open a pull request from $branch" >> "$GITHUB_STEP_SUMMARY"

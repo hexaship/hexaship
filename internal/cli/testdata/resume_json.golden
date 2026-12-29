@@ -1,0 +1,6 @@
+{
+  "id": "j1",
+  "message": "Job j1 goes on in the background. Run `hexaship inbox` to see when it needs you.",
+  "next": "hexaship inbox"
+}
+--- stderr ---

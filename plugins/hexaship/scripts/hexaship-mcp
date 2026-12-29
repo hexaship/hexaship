@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts `hexaship mcp` for the Claude Code plugin, in the project the session was opened in. The plugin can be installed before
+# Hexaship is, and ~/.local/bin may not be on Claude Code's PATH.
+bin=$(command -v hexaship)
+# Found before moving into the project, and only by a full path, so the project cannot supply the program.
+case $bin in /*) ;; *) bin= ;; esac
+if [ -z "$bin" ] && [ -x "${HOME:-}/.local/bin/hexaship" ]; then
+	bin=$HOME/.local/bin/hexaship
+fi
+if [ -z "$bin" ]; then
+	echo "Hexaship is not installed yet: run /hexaship" >&2
+	exit 1
+fi
+if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
+	cd "$CLAUDE_PROJECT_DIR" || exit 1
+fi
+exec "$bin" mcp

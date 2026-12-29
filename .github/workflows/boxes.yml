@@ -1,0 +1,30 @@
+# The engine's container security tests, on the boxes slot only (ci/runner/README.md). Never for pull requests: this job runs
+# only what is already on main. The slot's own guard refuses anything else, and job and file name are part of that check.
+name: boxes
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: boxes
+  cancel-in-progress: false
+jobs:
+  boxes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, hexaship-ci-boxes]
+    timeout-minutes: 60
+    env:
+      HEXASHIP_REQUIRE_BOX: "1" # a missing box image is a failure, not a skip
+    steps:
+      - run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Built from nothing on every run (the job's podman starts empty anyway): no run can hand a later one an image.
+      - name: box image
+        run: |
+          tag=$(sed -n 's/^const DefaultImage = "\(.*\)"$/\1/p' internal/box/box.go)
+          test -n "$tag"
+          podman build -q --no-cache --pull=always -t "$tag" build/box
+      - run: go test -count=1 -p 1 -v -timeout 30m ./internal/box ./internal/agent ./internal/work ./internal/check

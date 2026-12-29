@@ -1,0 +1,13 @@
+  Add the thing
+  building
+  checking
+  review passed
+  browser checks passed
+  needs_you (approval): Checked and ready for your yes.
+j1  needs_you/approval  Add the thing
+  Checked and ready for your yes.
+  Risk: low
+  Pull request: https://github.com/acme/app/pull/7
+  Show the person https://github.com/acme/app/pull/7 and ask. If they say yes: hexaship approve j1 head1ab --said "their words"
+  Or: hexaship reject j1 --why "reason"
+--- stderr ---

@@ -1,0 +1,4 @@
+j1  needs_you/answer  T
+  Before building, one thing only you can decide: Which colour?
+  Run: hexaship answer j1 "your answer"
+--- stderr ---

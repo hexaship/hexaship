@@ -1,0 +1,10 @@
+# The limits of the boxes slot (/etc/systemd/system). No "-" in the name: that would nest it under another slice, and the
+# CPU weight would no longer count against the rest of the machine.
+[Unit]
+Description=Hexaship CI boxes slot
+[Slice]
+CPUWeight=20
+CPUQuota=800%
+MemoryMax=5G
+MemorySwapMax=1G
+TasksMax=10000

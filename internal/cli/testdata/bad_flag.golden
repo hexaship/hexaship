@@ -1,0 +1,2 @@
+--- stderr ---
+-bogus is not an option here. Run `hexaship status --help`.

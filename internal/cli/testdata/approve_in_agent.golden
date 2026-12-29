@@ -1,0 +1,2 @@
+--- stderr ---
+Approving is for a person. This command is running inside a Hexaship agent, so it was refused.

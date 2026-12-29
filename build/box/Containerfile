@@ -1,0 +1,35 @@
+# localhost/hexaship-box:2 — the one image every Hexaship agent, build and test runs in.
+# Built by `hexaship doctor --install` (box.BuildImage). It runs read-only as the node user (uid 1000) with HOME on a tmpfs,
+# so nothing here may need to write outside HOME, /tmp or a mounted folder at run time. Change the tag in internal/box
+# (DefaultImage) whenever this file changes.
+ARG GO_VERSION=1.27.3
+ARG NODE_VERSION=22.23.3
+
+FROM docker.io/library/golang:${GO_VERSION}-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80 AS go
+
+FROM docker.io/library/node:${NODE_VERSION}-trixie-slim@sha256:28d03803f09ba76560e273af33beb7eda4ed68fa0698bc9bd15e9a6e35693923
+
+ARG PNPM_VERSION=12.26.0
+ARG CLAUDE_CODE_VERSION=2.1.355
+ARG CODEX_VERSION=0.179.0
+ARG PLAYWRIGHT_VERSION=1.65.1
+
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOTOOLCHAIN=local \
+    CGO_ENABLED=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw \
+    NODE_PATH=/usr/local/lib/node_modules
+
+# Trixie for git 2.41 or newer, which Hexaship itself needs.
+# socat carries the box's one allowed way out (a unix socket to Hexaship's proxy) onto 127.0.0.1:3128.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git make gcc g++ libc6-dev python3 python3-pip python3-venv socat \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g "pnpm@${PNPM_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "playwright-core@${PLAYWRIGHT_VERSION}" \
+ && npm cache clean --force \
+ && npx --no-install playwright-core install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache
+
+USER node
+WORKDIR /home/node

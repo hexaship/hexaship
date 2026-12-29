@@ -1,0 +1,12 @@
+# The job image of the boxes slot: the CI job image (../Containerfile) plus its own entry and the pre-job guard.
+# Built by host/install-boxes.sh in the boxes user's own store. Pull request slots never use it.
+FROM localhost/hexaship-ci:1
+USER root
+# What some of the tests run outside a box: without them those tests are skipped.
+RUN dnf -y install --setopt=install_weak_deps=False python3 nodejs procps-ng && dnf clean all
+COPY entry.sh /usr/local/bin/hexaship-ci-boxes-entry
+COPY guard.sh /usr/local/bin/hexaship-ci-boxes-guard.sh
+# The guard stops the whole runner when it refuses a job, and only where this file says it is in the slot.
+RUN chmod 0755 /usr/local/bin/hexaship-ci-boxes-entry /usr/local/bin/hexaship-ci-boxes-guard.sh \
+    && touch /etc/hexaship-ci-boxes-slot
+ENTRYPOINT ["/usr/local/bin/hexaship-ci-boxes-entry"]

@@ -1,0 +1,20 @@
+# A system unit (/etc/systemd/system), so that the boxes user cannot change it or the limits. install-boxes.sh puts that
+# user's number in place of @UID@.
+[Unit]
+Description=Hexaship CI boxes slot: the container security tests, main only
+Requires=hexaship-boxes-firewall.service
+Wants=network-online.target user@@UID@.service
+After=network-online.target hexaship-boxes-firewall.service user@@UID@.service
+[Service]
+User=hxboxes
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+ExecStart=/usr/local/lib/hexaship-ci-boxes/job
+Slice=hxboxes.slice
+Delegate=yes
+Nice=10
+Restart=always
+RestartSec=30
+KillMode=mixed
+TimeoutStopSec=60
+[Install]
+WantedBy=multi-user.target

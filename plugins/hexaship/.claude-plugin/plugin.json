@@ -1,0 +1,9 @@
+{
+  "name": "hexaship",
+  "description": "Install Hexaship and drive it from Claude Code: the MCP server and the /hexaship skill.",
+  "author": {
+    "name": "hexaship"
+  },
+  "homepage": "https://hexaship.dev",
+  "repository": "https://github.com/hexaship/hexaship"
+}

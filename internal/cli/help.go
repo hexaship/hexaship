@@ -1,0 +1,426 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+// commandHelp is one command's line in `hexaship --help` and what `hexaship <command> --help` says. The second is where
+// the arguments, the security notes and the --said rule are, and what agents read.
+type commandHelp struct{ short, full string }
+
+// group is one heading of `hexaship --help`.
+type group struct {
+	title string
+	names []string
+}
+
+// groups follows how a developer works. A new command goes in one of them, or in hidden.
+var groups = []group{
+	{"Get started", []string{"setup", "init", "doctor"}},
+	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
+	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
+	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
+	{"Tools", []string{"dashboard", "settings", "mcp"}},
+}
+
+// hidden are older names that still work, and what Hexaship runs for itself. The global help does not list them.
+var hidden = []string{"approvals", "version", "help", "run-job", "run-check"}
+
+var globalOptions = [][2]string{
+	{"--help", "Show this help"},
+	{"--version", "Show the version"},
+	{"--json", "Print the result as JSON"},
+}
+
+var globalExamples = []string{
+	"hexaship setup",
+	`hexaship build "Add a dark mode toggle"`,
+	"hexaship inbox",
+	"hexaship approve <id> <commit>",
+}
+
+// printUsage writes `hexaship --help` to w.
+func (a *App) printUsage(w io.Writer) {
+	heading := func(title string) {
+		fmt.Fprintln(w)
+		a.paint(w, bold, title)
+		fmt.Fprintln(w)
+	}
+	line := func(name, short string) {
+		fmt.Fprint(w, "  ")
+		a.paint(w, cyan, name)
+		fmt.Fprintln(w, strings.Repeat(" ", 12-len(name))+short)
+	}
+	fmt.Fprint(w, "Hexaship: know what you're merging.\nUsage: hexaship <command> [options]\n")
+	for _, g := range groups {
+		heading(g.title)
+		for _, n := range g.names {
+			line(n, helps[n].short)
+		}
+	}
+	heading("Options")
+	for _, o := range globalOptions {
+		line(o[0], o[1])
+	}
+	heading("Examples")
+	for _, e := range globalExamples {
+		fmt.Fprintln(w, "  "+e)
+	}
+	fmt.Fprint(w, "\nRun hexaship <command> --help for details.\n")
+}
+
+const approvalsText = `approvals        let Hexaship approve pull requests from your account in this repo. It never merges these, but once
+                 it has approved one, anyone who may merge can. GitHub must dismiss stale approvals there, and your own
+                 calls must have agreed with Hexaship's on the last 5 tested pull requests: those you typed with
+                 hexaship decide, not those passed on with --said. Only you can switch it on, at a terminal, by typing
+                 yes: --said is not enough, and one switched on that way before no longer counts. Refused inside a
+                 Hexaship agent. Anyone may switch it off, which takes back Hexaship's earlier approvals.
+`
+
+var helps = map[string]commandHelp{
+	"check": {"Verify your branch or a pull request", `Usage: hexaship check [--no-post]
+       hexaship check <pr-number> [--no-post]
+       hexaship check --branch <name> [--no-post]
+
+Tests and reviews one version and prints a receipt: what passed, what failed, and what nobody checked. With no
+argument it checks the branch you are on, as GitHub has it, so push first. The build and tests run in locked boxes with
+your main branch's check settings, and claude reviews the diff. Nothing is approved or merged.
+
+When the version has an open pull request into the main branch, the receipt is also posted there as one comment, which
+the next check rewrites. It is written as the GitHub login you chose (` + "`hexaship init --github own|app`" + `).
+Inside a Hexaship agent, or when the check could not finish, nothing is posted. Only branches of this repo are
+checked, not forks.
+
+Options:
+  --branch <name>  check this branch on GitHub instead of the one you are on
+  --no-post        only print the receipt
+
+It exits 0 when what was checked passed, 1 when it did not or could not be checked.
+
+Examples:
+  hexaship check
+  hexaship check 12 --no-post
+`},
+	"setup": {"Set up this computer and your repo", `Usage: hexaship setup [--build-image]
+
+After installing: saves the claude token, picks your repo and the GitHub login, gets the container image and
+proposes your check settings. A step already done is skipped, so run it again to go on after anything stops it.
+
+For a person, at a terminal: it asks you questions. It is refused inside a Hexaship agent and with --json.
+The image is downloaded. If it cannot be, you are asked before it is built here (about 15 minutes).
+
+Options:
+  --build-image     build it here without asking when it cannot be downloaded
+
+Example:
+  hexaship setup
+`},
+	"init": {"Check this computer and save your check settings", `Usage: hexaship init
+       hexaship init --github own|app [--login-only] [--said "their words"]
+       hexaship init --app-env <file> [--said "their words"]
+       hexaship init --claude-token-file <file>|-
+
+Checks this computer, and proposes check settings for the repo you are in unless it has them already. While your main
+branch has no .hexaship.json they are saved on this computer, in ~/.hexaship/profiles/<owner>/<repo>.json, and the
+first job's pull request adds them. A .hexaship.json in the folder that is in no commit is used only on your yes at a
+terminal.
+
+Options:
+  --github own|app            pick the GitHub login: yours, or the Hexaship App (for a person)
+  --login-only                save that and do nothing else
+  --app-env <file>            import a Hexaship App you already have, and pick it (for a person)
+  --claude-token-file <file>  save the token from ` + "`claude setup-token`" + `; - reads it from standard input. The token is
+                              never taken from the command line itself.
+  --said "their words"        with --github or --app-env. Which GitHub login Hexaship writes as is the person's
+                              decision: without a terminal an agent must pass their own words, not its own. Refused
+                              inside a Hexaship agent.
+
+Examples:
+  hexaship init
+  hexaship init --github own
+`},
+	"doctor": {"Check the tools Hexaship needs", `Usage: hexaship doctor [--install [--build-image]] [--verbose]
+       hexaship doctor --repo [--quick] [--twice] [--no-scorecard] [--suggest [N]] [--suggest-extras]
+
+Checks Git, your GitHub sign-in, containers and the coding agents, says how to fix what is missing, and which check
+settings your repo uses. With --repo it says instead what keeps changes to this repo from being proven.
+
+Options:
+  --install         get the container image first: the ready-made one, else you are asked before it is built here
+  --build-image     with --install: build it here without asking when it cannot be downloaded, or rebuild the one
+                    built here. A good download is kept: nothing is built over it.
+  --verbose         say in full what code in a container can reach with your Claude and Codex sign-ins
+  --repo            check the repo: tests, checks on pull requests, review rule, browser check, lockfile. Read from the
+                    main branch and GitHub. It runs the tests, one repo check at a time, and exits 0 whatever it finds.
+  --quick           with --repo: do not run the tests
+  --twice           with --repo: run passing tests a second time, to spot flaky ones
+  --no-scorecard    with --repo: do not run OpenSSF Scorecard, which gets your full gh sign-in and runs outside a box
+  --suggest [N]     with --repo: show the top N findings (3) as a plan of issues. Nothing goes to GitHub before your
+                    yes, by the rule of ` + "`hexaship plan approve`" + `.
+  --suggest-extras  with --suggest: also plan what only the agent found
+
+Examples:
+  hexaship doctor
+  hexaship doctor --repo --suggest
+`},
+	"plan": {"Turn a goal into milestones and issues", `Usage: hexaship plan "<goal>" [--with claude|codex]
+       hexaship plan show <id>
+       hexaship plan approve <id> [--said "their words"]
+
+Cuts a goal into milestones and issues. Nothing goes to GitHub before your yes.
+
+Options:
+  --with claude|codex   which coding agent plans it
+  --said "their words"  for plan approve. Saying yes to a plan is for a person: without a terminal an agent must pass
+                        their own words, not its own. At a terminal the plan is shown and asked about whatever --said
+                        says. Refused inside a Hexaship agent.
+
+Examples:
+  hexaship plan "let people invite their team"
+  hexaship plan show 3fa9c2d1
+`},
+	"build": {"Start a job from a request or an issue", `Usage: hexaship build "<request>" [--with claude|codex] [--wait]
+       hexaship build "#<issue>" [--with claude|codex] [--wait]
+
+Starts a job: Hexaship plans, builds and checks the change in the background, and stops when it needs you. For a GitHub
+issue give its number, in quotes.
+
+Options:
+  --with claude|codex  which coding agent builds it
+  --ticket <number>    same as "#<number>"
+  --wait               run it here and show progress; returns when the job needs you (exit 3) or ends
+
+Examples:
+  hexaship build "Add a dark mode toggle"
+  hexaship build "#12" --wait
+`},
+	"status": {"List every job", `Usage: hexaship status
+
+One line for each job: its id, state and title, and the pull requests Hexaship has approved.
+It also says when check settings for this repo are saved on this computer.
+
+Example:
+  hexaship status
+`},
+	"show": {"Show everything about one job", `Usage: hexaship show <id>
+
+The request, the plan, what was checked and what was not, the pull request and the history.
+
+Example:
+  hexaship show k7mq
+`},
+	"retry": {"Try a job again", `Usage: hexaship retry <id> [--note "what to change"] [--said "their words"]
+
+Tries a job again after it failed or asked for help. Words after the id are taken as the note.
+A note from the person, at a terminal or passed on with --said, also has the browser checks written again from it:
+the ones it does not touch stay. Any other note goes to the builder only.
+Inside a Hexaship agent the checks never change.
+
+Options:
+  --note "..."          what to do differently
+  --said "their words"  the person's own words, never an agent's: lets the note change the browser checks
+
+Examples:
+  hexaship retry k7mq
+  hexaship retry k7mq --note "keep the old header"
+`},
+	"stop": {"Stop one job or everything", `Usage: hexaship stop <id>
+       hexaship stop --all
+
+Stops one job, or everything. Anyone may stop; only the person can lift a stop on everything (hexaship resume).
+
+Options:
+  --all                 stop every job, and approve and merge nothing; Hexaship's earlier approvals are taken back, or
+                        it says which still stand
+  --said "their words"  with --all: written down as who asked
+
+Examples:
+  hexaship stop k7mq
+  hexaship stop --all
+`},
+	"resume": {"Carry on after a stop or a sign-in", `Usage: hexaship resume <id>
+       hexaship resume [--said "their words"]
+
+Goes on with a job after a stop, a limit or a sign-in. Without an id it lifts a stop on everything, which lets approving
+and merging run again: only the person can. Without a terminal an agent must pass their own words with --said, not its
+own. Inside a Hexaship agent that is refused.
+
+Options:
+  --said "their words"  the person's words, for lifting the stop on everything
+
+Examples:
+  hexaship resume k7mq
+  hexaship resume
+`},
+	"inbox": {"List the jobs that wait for you", `Usage: hexaship inbox
+
+The jobs that wait for you, each with the command to run.
+
+Example:
+  hexaship inbox
+`},
+	"answer": {"Answer a question about a job", `Usage: hexaship answer <id> "your answer"
+
+Answers a question the plan asked. When it is the person's to answer, pass on their answer.
+
+Options:
+  --said "their words"  accepted, and changes nothing here
+
+Example:
+  hexaship answer k7mq "only on the settings page"
+`},
+	"approve": {"Merge the version you looked at", `Usage: hexaship approve <id> <commit> [--why "..."] [--yes] [--said "their words"]
+
+Merges the version of a job that was checked. <commit> is that version, at least 7 characters, as inbox or show
+gives it; any other is refused.
+
+Only the person decides. At a terminal it asks you to type yes. Without a terminal an agent must show them the pull
+request, ask, and pass their own words with --said, never its own; it is recorded as relayed. Inside a Hexaship agent it
+is refused.
+
+A change to payments, sign-in, customer data or the pipeline is approved only at a terminal or in the dashboard: --said
+without a terminal is refused. A change to the pipeline also waits before it is pushed; approve then allows the push of
+that version and merges nothing. This stops an agent from passing on your yes; it does not stop a program
+on your computer that pretends to be you.
+
+GitHub's checks: your yes goes by the checks the repo requires, each by its latest run; a check it does not
+require, or a run a newer one replaced, does not block, and is noted. A required check that is missing,
+running, cancelled or failed does. When the required list cannot be read, or none are required, every check's
+latest run counts.
+
+Options:
+  --said "their words"  the person's own words saying yes, written down with the decision
+  --why "..."           why, written down (--said is written instead when both are given)
+  --yes                 at a terminal, do not ask again
+
+Examples:
+  hexaship approve k7mq 3f9c2ab1
+  hexaship approve k7mq 3f9c2ab1 --said "yes, merge it"
+`},
+	"reject": {"Close a job's pull request", `Usage: hexaship reject <id> [--why "..."]
+
+Closes the job's pull request, deletes the branch Hexaship made for it on GitHub, and stops
+the job. A branch with commits Hexaship did not make is kept, and the command says so.
+Words after the id are taken as the reason.
+
+Options:
+  --why "..."           why
+  --said "their words"  accepted, and changes nothing here
+
+Example:
+  hexaship reject k7mq --why "wrong page"
+`},
+	"decisions": {"List every decision and who made it", `Usage: hexaship decisions
+
+Every decision: what, why, which version, and on whose authority.
+
+Example:
+  hexaship decisions
+`},
+	"prs": {"Show incoming pull requests and advice", `Usage: hexaship prs [<number>]
+
+Incoming pull requests and what Hexaship recommends. With a number: why, what was checked and what only you can decide.
+
+Examples:
+  hexaship prs
+  hexaship prs 42
+`},
+	"watch": {"Test incoming pull requests as they arrive", `Usage: hexaship watch [--once] [--every 1m]
+
+Tests incoming pull requests as they arrive, until you press Ctrl-C. Where approving is on (hexaship settings approvals)
+it approves one that passes, and only where its GitHub checks ran and passed: never in a repo with no CI.
+It never merges them.
+
+Options:
+  --once             one round, then stop
+  --every <duration>  how often to look: 1m unless said, at least 10s
+
+Examples:
+  hexaship watch
+  hexaship watch --once
+`},
+	"decide": {"Record your own call on a pull request", `Usage: hexaship decide <number> <commit> yes|no [--why "..."] [--said "their words"]
+
+Records your own call on a pull request, at the version Hexaship tested. Nothing changes on GitHub; a no also stops
+Hexaship approving it.
+
+Only the person decides. Without a terminal an agent must pass their own words with --said, not its own. Inside a
+Hexaship agent it is refused. A call passed on with --said does not count toward switching approving on.
+
+Options:
+  --why "..."           why
+  --said "their words"  the person's own words
+
+Example:
+  hexaship decide 42 3f9c2ab1 yes --why "tried it"
+`},
+	"dashboard": {"Open a page of your jobs in the browser", `Usage: hexaship dashboard [--port 7410]
+
+A page of the jobs where you can answer, approve and stop. It listens on this computer only. Ctrl-C stops it.
+
+Options:
+  --port <number>  the port to listen on
+
+Examples:
+  hexaship dashboard
+  hexaship dashboard --port 7411
+`},
+	"settings": {"Choose what Hexaship may do without asking", `Usage: hexaship settings approve-for-me [on|off] [--said "their words"]
+       hexaship settings approvals [on|off] [--said "their words"]
+
+Without on or off it says how the setting stands.
+
+approve-for-me   merge a job without asking you when nothing is left to look at. Only you can switch it on, at a
+                 terminal, by typing yes: --said is not enough. Anyone may switch it off.
+` + approvalsText + `
+Options:
+  --said "their words"  the person's own words, written down with the change; never an agent's own
+
+Examples:
+  hexaship settings approve-for-me off
+  hexaship settings approvals
+`},
+	"mcp": {"Let an agent use Hexaship over MCP", `Usage: hexaship mcp
+
+Serves Hexaship's commands to an agent over MCP (stdio); see docs/agents.md. Each tool runs as a command with no
+terminal, so every rule that holds an agent holds here: approving needs the person's own words.
+
+Example:
+  claude mcp add hexaship -- hexaship mcp
+`},
+	"approvals": {"", `Usage: hexaship settings approvals [on|off] [--said "their words"]
+       hexaship approvals [on|off]  is the same
+
+` + approvalsText + `
+Options:
+  --said "their words"  the person's own words, never an agent's own: written down when switching off. Switching on
+                        needs a yes typed at a terminal, and --said changes nothing there
+
+Example:
+  hexaship settings approvals on
+`},
+	"version": {"", `Usage: hexaship --version
+       hexaship version  is the same
+
+The version, and the commit it was built from.
+
+Example:
+  hexaship --version
+`},
+	"run-job": {"", `Usage: hexaship run-job <id>
+
+Internal: Hexaship runs this itself, in the background, to take one job on. You do not need it; build and resume
+start it.
+
+Example:
+  hexaship run-job k7mq
+`},
+	"help": {"", `Usage: hexaship --help
+       hexaship <command> --help
+
+Example:
+  hexaship approve --help
+`},
+}

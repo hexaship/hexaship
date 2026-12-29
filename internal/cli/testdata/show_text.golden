@@ -1,0 +1,41 @@
+Job j1: Add the thing
+State: needs_you/approval
+  Checked and ready for your yes.
+
+Request:
+  add the thing
+
+Plan: Add the thing
+  Adds the thing.
+  1. write it
+  2. test it
+  Risk: low
+
+Receipt for version head1ab
+Checked:
+  - Nothing was verified.
+  - PASS  the review (an agent read the change; it ran nothing)
+Test delta:
+  - No change found to Go, JavaScript, TypeScript, Python or Rust tests. Test files in other languages are noticed by name only.
+  - No change found to how the tests run, from what was compared: .hexaship.json, package.json scripts test, Makefiles and test runner settings (conftest.py, pytest.ini, pyproject.toml, setup.cfg, tox.ini, Cargo.toml tests, Jest, Vitest, Vite, Mocha, Karma and Playwright configs).
+Not checked:
+  - No check ran on this version.
+Models:
+  - Builder: claude (its own default model)
+  - Reviewer: codex (its own default model)
+Re-run:
+  - hexaship retry j1 (checks it again, in boxes)
+  - By hand, in a fresh clone (this runs the change's code on your computer, outside a box): git checkout head1ab && make && make test
+Pull request: https://github.com/acme/app/pull/7
+
+History:
+  2026-01-02 03:04  state  planning
+  2026-01-02 03:04  plan  Add the thing
+  2026-01-02 03:04  state  building
+  2026-01-02 03:04  state  checking
+  2026-01-02 03:04  gate  review passed
+  2026-01-02 03:04  gate  browser checks passed
+  2026-01-02 03:04  state  needs_you (approval): Checked and ready for your yes.
+
+Next: Show the person https://github.com/acme/app/pull/7 and ask. If they say yes: hexaship approve j1 head1ab --said "their words"
+--- stderr ---

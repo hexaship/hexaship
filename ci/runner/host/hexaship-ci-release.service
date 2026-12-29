@@ -1,0 +1,20 @@
+# A system unit (/etc/systemd/system), so that the release user cannot change it or the limits. install-release.sh puts that
+# user's number in place of @UID@.
+[Unit]
+Description=Hexaship CI release slot: the release job, pushed tags only
+Requires=hexaship-release-firewall.service
+Wants=network-online.target user@@UID@.service
+After=network-online.target hexaship-release-firewall.service user@@UID@.service
+[Service]
+User=hxrelease
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+ExecStart=/usr/local/lib/hexaship-ci-release/job
+Slice=hxrelease.slice
+Delegate=yes
+Nice=10
+Restart=always
+RestartSec=30
+KillMode=mixed
+TimeoutStopSec=60
+[Install]
+WantedBy=multi-user.target

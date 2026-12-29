@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Hexaship</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="top"><header class="bar">
+	<a class="brand" href="#jobs"><svg width="22" height="22" viewBox="0 0 400 400" aria-hidden="true"><polygon points="303.9,260 200,320 96.1,260 96.1,140 200,80 303.9,140" fill="none" stroke="currentColor" stroke-width="36" stroke-linejoin="round"/><path d="M150 235 L200 160 L250 235" fill="none" stroke="currentColor" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/></svg>Hexaship</a>
+	<nav>
+		<a href="#jobs" id="tab-jobs">Jobs<span id="count" class="count" hidden></span></a>
+		<a href="#settings" id="tab-settings">Settings</a>
+		<a href="https://github.com/hexaship/hexaship/blob/main/docs/quickstart.md" target="_blank" rel="noreferrer">Docs <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></a>
+	</nav>
+	<span class="chip"><span class="dot ok"></span>On this computer only <span class="mono" id="addr"></span></span>
+</header></div>
+<main id="main">
+	<p id="error" class="banner err" hidden></p>
+	<p id="notice" class="banner" role="status" hidden></p>
+	<div id="view"><p class="loading">Reading...</p></div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "person": ["/internal/box", "/internal/agent", "/internal/work", "/internal/check", "/internal/relay", "/build/box"],
+  "not_tested": {
+    "the container security tests": ["/internal/box", "/internal/agent", "/internal/work", "/internal/check", "/internal/relay", "/build/box"]
+  }
+}

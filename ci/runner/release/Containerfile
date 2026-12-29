@@ -1,0 +1,11 @@
+# The job image of the release slot: the CI job image (../Containerfile) plus its own entry and the pre-job guard.
+# Built by host/install-release.sh in the release user's own store. Other slots never use it.
+FROM localhost/hexaship-ci:1
+USER root
+COPY entry.sh /usr/local/bin/hexaship-ci-release-entry
+COPY guard.sh /usr/local/bin/hexaship-ci-release-guard.sh
+# The guard stops the whole runner when it refuses a job, and only where this file says it is in the slot.
+RUN chmod 0755 /usr/local/bin/hexaship-ci-release-entry /usr/local/bin/hexaship-ci-release-guard.sh \
+    && touch /etc/hexaship-ci-release-slot
+USER podman
+ENTRYPOINT ["/usr/local/bin/hexaship-ci-release-entry"]

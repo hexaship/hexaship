@@ -1,0 +1,27 @@
+## What you get
+
+Sign-in works again.
+
+## Checked on version e5ca152
+
+
+## Not checked / worth knowing
+
+- No build step is set up for this repo, so nothing was built.
+- No tests of the repo's own were run.
+- No page was opened in a browser.
+
+## Risk
+
+High risk: touches sign-in, so it needs your own yes.
+
+<details>
+<summary>Request</summary>
+
+```text
+Fix login
+```
+
+</details>
+
+Checked by Hexaship

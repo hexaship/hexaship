@@ -1,0 +1,49 @@
+# A pushed tag v* makes a draft GitHub release: the three programs, SHA256SUMS and that version's CHANGELOG.md section.
+# A person publishes the draft. It holds contents: write, so it runs on a slot of its own, apart from pull request code; see "The
+# release job" in ci/runner/README.md.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+jobs:
+  release:
+    runs-on: [self-hosted, hexaship-ci-release]
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # for the check below
+      - name: The tag is on main
+        # Only a guard against mistakes: the workflow that runs here is the tagged commit's own, so a tag on another branch could
+        # edit or drop this step. What holds is who can push tags (and the release slot's guard, ci/runner/release/guard.sh).
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Build
+        run: nice -n 10 bash scripts/release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist"
+      - name: Draft release
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          api() { curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          cd "$RUNNER_TEMP/dist"
+          id=$(jq -n --arg tag "$GITHUB_REF_NAME" --rawfile body NOTES.md \
+              '{tag_name: $tag, name: $tag, body: $body, draft: true, prerelease: ($tag | contains("-"))}' |
+            api -X POST -d @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" | jq -er .id)
+          # A draft left half full would make a re-run collide on the tag, so a failed upload deletes it.
+          for f in hexaship_*.tar.gz SHA256SUMS; do
+            api -X POST -H "Content-Type: application/octet-stream" --data-binary "@$f" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$f" >/dev/null || {
+              echo "Uploading $f failed: deleting the draft so the job can be run again." >&2
+              api -X DELETE "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$id" || echo "The draft $id could not be deleted: delete it on GitHub." >&2
+              exit 1
+            }
+          done
+          echo "Draft release $GITHUB_REF_NAME made: publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"

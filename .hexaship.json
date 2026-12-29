@@ -1,0 +1,6 @@
+{
+  "build": "mkdir -p {out} && go build -o {out}/hexaship ./cmd/hexaship",
+  "start": "",
+  "test": "go test ./...",
+  "env": {}
+}

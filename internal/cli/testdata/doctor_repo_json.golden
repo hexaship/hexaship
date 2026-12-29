@@ -1,0 +1,98 @@
+{
+  "base": "main",
+  "findings": [
+    {
+      "id": "tests",
+      "rank": 1,
+      "status": "fail",
+      "fact": "the test command found 0 tests",
+      "why": "A change is only proven when the tests really run and pass.\nNo test file is committed.",
+      "fix": "Add tests, or point \"test\" at the command that runs them.\nAdd one next to package.json.",
+      "evidence": [
+        ".hexaship.json"
+      ],
+      "source": "hexaship",
+      "standard": "DORA test automation"
+    },
+    {
+      "id": "ci",
+      "rank": 2,
+      "status": "fail",
+      "fact": "no check runs on pull requests: there is no workflow on the main branch",
+      "why": "Tests that do not run on a pull request do not stop a broken change.",
+      "fix": "Add a GitHub Actions workflow that runs on pull_request and runs `npm test`.",
+      "evidence": [],
+      "source": "hexaship",
+      "standard": "DORA continuous integration"
+    },
+    {
+      "id": "review_rule",
+      "rank": 3,
+      "status": "warn",
+      "fact": "main merges without a review",
+      "why": "Without it a change reaches main with nobody but its author having looked.",
+      "fix": "A repo admin adds a rule: Settings \u003e Rules \u003e Rulesets, for main, require a pull request with 1 approval.",
+      "evidence": [
+        "https://github.com/acme/app/settings/rules"
+      ],
+      "source": "hexaship",
+      "standard": "DORA code review practice"
+    },
+    {
+      "id": "browser_check",
+      "rank": 4,
+      "status": "warn",
+      "fact": "a web app with no browser test of its own",
+      "why": "A page can break while every other test passes.",
+      "fix": "Add a browser test (for example Playwright) for the main page and run it on pull requests.",
+      "evidence": [
+        ".hexaship.json"
+      ],
+      "source": "hexaship",
+      "standard": "Hexaship"
+    },
+    {
+      "id": "lockfile",
+      "rank": 5,
+      "status": "warn",
+      "fact": "no lockfile is committed for package.json",
+      "why": "Without a lockfile a check can use other package versions than the ones you run.",
+      "fix": "Make the lockfile with your package manager and commit it.",
+      "evidence": [
+        "package.json"
+      ],
+      "source": "hexaship",
+      "standard": "Hexaship"
+    },
+    {
+      "id": "extra_1",
+      "rank": 6,
+      "status": "warn",
+      "fact": "the package has no test script",
+      "why": "npm test does nothing.",
+      "fix": "Add a test script.",
+      "evidence": [
+        "package.json:1"
+      ],
+      "source": "agent",
+      "standard": ""
+    },
+    {
+      "id": "test_command",
+      "rank": 7,
+      "status": "ok",
+      "fact": "`npm test` (.hexaship.json on main)",
+      "why": "",
+      "fix": "",
+      "evidence": [
+        ".hexaship.json"
+      ],
+      "source": "hexaship",
+      "standard": "DORA test automation"
+    }
+  ],
+  "repo": "acme/app",
+  "settings": "main",
+  "version": "base1"
+}
+--- stderr ---

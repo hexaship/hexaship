@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "hexaship": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hexaship-mcp"
+    }
+  }
+}

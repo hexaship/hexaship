@@ -1,0 +1,3 @@
+Started job j1 with claude. It plans, builds and checks in the background and stops when it needs you.
+Next: run `hexaship inbox` to see when it does, or `hexaship status` to follow it.
+--- stderr ---

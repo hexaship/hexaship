@@ -1,0 +1,2 @@
+--- stderr ---
+Merge job j1 (Add the thing) at commit head1ab? Risk: low. Type yes to merge: Not merged. Run `hexaship approve j1 head1ab` again when you are ready.

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Keeps single-use runner configs ready for the job containers, one spool per kind of slot.
+# Runs as the repo owner (holds the GitHub login); the login never reaches the runner user
+# or a container. Each config registers one runner that takes one job and is then gone.
+#   quick: pull requests and main, strict container       labels self-hosted,hexaship-ci,workshop (a label name only)
+#   boxes: container security tests, pushes to main only   labels self-hosted,hexaship-ci-boxes
+#   release: the release job, pushed tags only             labels self-hosted,hexaship-ci-release
+# A kind is minted only while its spool folder exists (boxes, release: set up and removed by
+# install-boxes.sh and install-release.sh).
+set -euo pipefail
+REPO=${REPO:-hexaship/hexaship}
+ROOT=${ROOT:-/var/lib/hexaship-ci/spool}
+declare -A SPOOL=([quick]=$ROOT/quick [boxes]=${BOXES_SPOOL:-/var/lib/hexaship-ci-boxes/spool/boxes}
+  [release]=${RELEASE_SPOOL:-/var/lib/hexaship-ci-release/spool/release})
+declare -A POOL=([quick]=${POOL_QUICK:-2} [boxes]=${POOL_BOXES:-1} [release]=${POOL_RELEASE:-1})
+declare -A LABELS=([quick]="self-hosted,hexaship-ci,workshop" [boxes]="self-hosted,hexaship-ci-boxes"
+  [release]="self-hosted,hexaship-ci-release")
+umask 027
+mint() { # kind
+  local kind=$1 name cfg args tmp
+  name="ci-$kind-$(date +%m%d%H%M%S)-$RANDOM"
+  args=(-X POST "repos/$REPO/actions/runners/generate-jitconfig" -f "name=$name" -F runner_group_id=1 -f work_folder=_work)
+  IFS=, read -ra ls <<<"${LABELS[$kind]}"; for l in "${ls[@]}"; do args+=(-f "labels[]=$l"); done
+  cfg=$(gh api "${args[@]}" --jq .encoded_jit_config) || return 1
+  # The slot's user can write in the spool folder: never write through a file or link it put there (noclobber, mv -T).
+  # umask makes the file 0640, and the folder is setgid to the slot's group, so the slot can read it.
+  tmp="${SPOOL[$kind]}/.$name.$RANDOM$RANDOM.tmp"
+  (set -C; printf '%s' "$cfg" > "$tmp") || return 1
+  mv -T "$tmp" "${SPOOL[$kind]}/$name.jit" || return 1
+  echo "minted $name"
+}
+while true; do
+  for kind in quick boxes release; do
+    [ -d "${SPOOL[$kind]}" ] && [ -w "${SPOOL[$kind]}" ] || continue
+    # An idle boxes or release config can wait for days; GitHub drops a runner that has not connected for a day. Replace it first.
+    [ "$kind" = quick ] || find "${SPOOL[$kind]}" -maxdepth 1 -name 'ci-*.jit' -mmin +720 -delete
+    while [ "$(find "${SPOOL[$kind]}" -maxdepth 1 -name 'ci-*.jit' | wc -l)" -lt "${POOL[$kind]}" ]; do
+      mint "$kind" || { echo "mint failed; retry in 60s" >&2; sleep 60; break; }
+    done
+  done
+  # Drop runners this pool registered that are offline, no longer waiting in a spool, and older
+  # than 15 minutes (a slot that just took a config needs a moment to connect).
+  gh api "repos/$REPO/actions/runners" --paginate --jq '.runners[] | select(.name|startswith("ci-")) | select(.status=="offline") | "\(.id) \(.name)"' |
+  while read -r id name; do
+    kind=$(cut -d- -f2 <<<"$name")
+    [ -n "${SPOOL[$kind]:-}" ] && [ -e "${SPOOL[$kind]}/$name.jit" ] && continue
+    stamp=$(cut -d- -f3 <<<"$name")   # MMDDHHMMSS from the name
+    born=$(date -d "$(date +%Y)-${stamp:0:2}-${stamp:2:2} ${stamp:4:2}:${stamp:6:2}:${stamp:8:2}" +%s 2>/dev/null) || continue
+    [ $(( $(date +%s) - born )) -gt 900 ] || continue
+    gh api -X DELETE "repos/$REPO/actions/runners/$id" >/dev/null 2>&1 && echo "removed $name"
+  done || true
+  sleep 20
+done

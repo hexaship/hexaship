@@ -1,0 +1,2 @@
+--- stderr ---
+Approving needs the version that was looked at. Job j1 is at version head1ab. Run: hexaship approve j1 head1ab --said "their words"

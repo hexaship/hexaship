@@ -1,0 +1,38 @@
+#!/bin/bash
+# One CI slot, run as the runner user. Instance name <kind>-<n>; one kind today: quick.
+# Takes one config from its spool, runs exactly one job in a fresh container, removes it, repeats.
+# quick: default seccomp and capabilities, nothing from the host mounted; this is where pull
+#        request code runs. It never sees a container socket, a login or a writable host folder.
+set -euo pipefail
+INST=${1:?instance like quick-1}; KIND=${INST%-*}
+SPOOL=${SPOOL:-/var/lib/hexaship-ci/spool}/$KIND
+IMAGE=${IMAGE:-localhost/hexaship-ci:1}
+case $KIND in
+  quick) extra=() ;;
+  *) echo "unknown kind $KIND" >&2; exit 2 ;;
+esac
+# The guard is wired by the image's entry point, and the label says the image was built with it (../Containerfile). An image
+# with either missing, or no image, is refused: it could run a fork's job on this machine.
+require_fork_guard() {
+  local got
+  got=$(podman image inspect --format '{{index .Labels "hexaship.fork-guard"}} {{json .Config.Entrypoint}}' "$IMAGE" 2>/dev/null) || got=
+  [ "$got" = '1 ["/usr/local/bin/hexaship-ci-entry"]' ] && return 0
+  echo "runner image has no fork guard: rebuild with sudo bash ci/runner/host/install.sh" >&2
+  sleep 60  # the unit restarts the slot (Restart=always): not every few seconds
+  exit 1
+}
+require_fork_guard
+while true; do
+  f=$(find "$SPOOL" -maxdepth 1 -name 'ci-*.jit' -printf '%T@ %p\n' 2>/dev/null | sort -n | head -1 | cut -d' ' -f2-)
+  if [ -z "$f" ]; then sleep 5; continue; fi
+  require_fork_guard  # again: the image may have been replaced since. Before the config is taken, so it is not used up.
+  cfg=$(cat "$f" 2>/dev/null) || continue
+  rm -f "$f" || continue
+  name="hexaship-ci-$INST"
+  podman rm -f --time 0 "$name" >/dev/null 2>&1 || true
+  echo "$INST: job container for $(basename "$f" .jit)"
+  printf '%s' "$cfg" | timeout 75m podman run --rm -i --name "$name" \
+    --security-opt label=disable --memory 6g --pids-limit 4096 -e HEXASHIP_CI_KIND="$KIND" "${extra[@]}" \
+    "$IMAGE" || echo "$INST: container ended with $?"
+  podman rm -f --time 0 "$name" >/dev/null 2>&1 || true
+done

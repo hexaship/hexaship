@@ -1,0 +1,30 @@
+#!/bin/bash
+# The boxes slot, run as hxboxes by hexaship-ci-boxes.service. As hexaship-ci-job: take one single-use runner config from the
+# spool, run exactly one job in a fresh container, remove it, repeat. For main only.
+# This container can nest containers (CAP_SYS_ADMIN inside its own user namespace, unmasked /proc, its own cgroup subtree),
+# so the engine's container security tests run in it. Nothing is kept between jobs: the podman inside starts empty.
+set -euo pipefail
+SPOOL=${SPOOL:-/var/lib/hexaship-ci-boxes/spool/boxes}
+IMAGE=${IMAGE:-localhost/hexaship-ci-boxes:1}
+NAME=hexaship-ci-boxes-job
+while true; do
+  f=$(find "$SPOOL" -maxdepth 1 -name 'ci-*.jit' -printf '%T@ %p\n' 2>/dev/null | sort -n | head -1 | cut -d' ' -f2-)
+  if [ -z "$f" ]; then sleep 5; continue; fi
+  cfg=$(cat "$f" 2>/dev/null) || continue
+  rm -f "$f" || continue
+  podman rm -f -v --time 0 "$NAME" >/dev/null 2>&1 || true
+  echo "job container for $(basename "$f" .jit)"
+  start=$SECONDS
+  # --cgroups=split keeps the job inside this unit's cgroup, under its limits.
+  # DAC_READ_SEARCH only lets the seccomp filter allow open_by_handle_at, which the podman inside uses to find its
+  # containers' processes; on real files the kernel still wants that right on the host, which this container never has.
+  # No timer here: the container waits as long as it takes for a job, and the job has its own time limit (boxes.yml).
+  printf '%s' "$cfg" | podman --cgroup-manager=cgroupfs run --rm -i --name "$NAME" --user root \
+    --cgroups=split --cgroupns=private \
+    --security-opt label=disable --security-opt unmask=ALL --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH --device /dev/fuse \
+    --memory 4608m --memory-swap 4608m --pids-limit 4096 \
+    "$IMAGE" || echo "container ended with $?"
+  podman rm -f -v --time 0 "$NAME" >/dev/null 2>&1 || true
+  # A container that dies at once (broken image, a config GitHub no longer knows) must not spin.
+  if [ $((SECONDS - start)) -lt 60 ]; then sleep 60; fi
+done

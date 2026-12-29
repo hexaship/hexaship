@@ -1,0 +1,8 @@
+{
+  "builder": "codex",
+  "id": "j1",
+  "message": "Started in the background. Run `hexaship inbox` to see when it needs you.",
+  "next": "hexaship inbox",
+  "state": "planning"
+}
+--- stderr ---

@@ -1,0 +1,18 @@
+{
+  "claude_token": "claude token: missing or unusable: there is no claude token; run `claude setup-token`, then `hexaship init --claude-token-file -` and paste it. It is good for a year and stays on this computer: the relay adds it to the agent's model calls. To revoke it: remove it at claude.ai, Settings, Claude Code. Anthropic does not document how fast that takes effect, so check the old token is refused. Deleting the file does not revoke it.",
+  "github": "Hexaship App found, not yet installed on this repo.",
+  "ok": false,
+  "tools": [
+    {
+      "name": "git",
+      "ok": true,
+      "detail": "2.50"
+    },
+    {
+      "name": "gh",
+      "ok": false,
+      "fix": "Install it from https://cli.github.com"
+    }
+  ]
+}
+--- stderr ---

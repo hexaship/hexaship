@@ -1,0 +1,116 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/hexaship/hexaship/internal/core"
+)
+
+func init() {
+	register("settings", command{setup: func(fs *flag.FlagSet) func(context.Context, *App, bool) (int, error) {
+		said := fs.String("said", "", "")
+		return func(ctx context.Context, a *App, jsonOut bool) (int, error) { return a.settings(ctx, jsonOut, *said) }
+	}})
+}
+
+// What switching it on means, in the words the person reads before their yes.
+const approveForMeMeans = "Approve for me merges a job without asking you when every check passed, the review found nothing, and the change " +
+	"does not touch payments, sign-in, customer data, the pipeline, the database or Hexaship's own files, and no test was deleted or skipped and the test command is as it was. It goes by file names, " +
+	"the plan and the repo's rules file, so it can miss some of these. It gives no review on GitHub: where the repo needs one, the job waits. " +
+	"Everything else still waits for your yes."
+
+const notRecorded = "Approve for me is off: config.json says it is on, but there is no record of you switching it on. " +
+	"Switch it on with `hexaship settings approve-for-me on`."
+
+// forMe is the setting in config.json and whether it counts: the newest switch in the records must be this very "on".
+func (a *App) forMe(ctx context.Context) (core.ApproveForMe, bool) {
+	s := core.ReadSettings().ApproveForMe
+	r, ok := a.Eng.Store.(core.Recorder)
+	if !ok {
+		return s, false
+	}
+	records, err := r.Records(ctx)
+	return s, err == nil && s.Recorded(records)
+}
+
+func approveForMeText(s core.ApproveForMe, on bool) string {
+	if !on {
+		if s.On {
+			return notRecorded
+		}
+		return "Approve for me is off: every job waits for your yes."
+	}
+	return fmt.Sprintf("Approve for me is on, switched on %s with the words %q. Switch it off with `hexaship settings approve-for-me off`.", s.Date, s.Said)
+}
+
+func (a *App) settings(ctx context.Context, jsonOut bool, said string) (int, error) {
+	if len(a.pos) > 0 && a.pos[0] == "approvals" {
+		a.pos = a.pos[1:]
+		return a.approvals(ctx, jsonOut, said)
+	}
+	const how = "Write: hexaship settings approve-for-me [on|off], or hexaship settings approvals [on|off]."
+	if len(a.pos) > 2 || len(a.pos) > 0 && a.pos[0] != "approve-for-me" || len(a.pos) == 2 && a.pos[1] != "on" && a.pos[1] != "off" {
+		return 2, usageError(how)
+	}
+	if len(a.pos) < 2 {
+		s, on := a.forMe(ctx)
+		if jsonOut {
+			a.printJSON(map[string]any{"approve_for_me": map[string]any{"on": on, "said": s.Said, "date": s.Date}})
+			return 0, nil
+		}
+		fmt.Fprintln(a.Out, approveForMeText(s, on))
+		return 0, nil
+	}
+	if a.pos[1] == "off" { // taking a permission away is anyone's, and takes effect at once
+		// The record first: from then on it is off, whatever config.json holds or later gets back.
+		if err := a.recordSetting(ctx, core.RecordForMeOff, a.who(said), "switched off", time.Now()); err != nil {
+			return 1, fmt.Errorf("Approve for me could not be switched off: %w. `hexaship stop --all` stops every merge at once.", err)
+		}
+		if err := core.SaveApproveForMe(nil); err != nil {
+			return 1, fmt.Errorf("Approve for me is off, but config.json could not be rewritten: %w.", err)
+		}
+		return a.done(jsonOut, "", "Approve for me is off: every job waits for your yes.", "hexaship inbox")
+	}
+	// Stricter than other yeses, because it goes on for every job after: a person at a terminal, who types it. No words
+	// passed on with --said are enough.
+	if !a.agentInside() && !a.atTerminal() {
+		return 1, errors.New("Approve for me can only be switched on at a terminal, by you: run `hexaship settings approve-for-me on` " +
+			"there and type yes. --said is not enough.")
+	}
+	by, err := a.personOnly(said, "hexaship settings approve-for-me on") // refuses inside an agent
+	if err != nil {
+		return 1, err
+	}
+	fmt.Fprintf(a.Err, "%s\nType yes to switch it on: ", approveForMeMeans)
+	typed, ok := a.readYes()
+	if !ok {
+		return 1, errors.New("Approve for me was not switched on.")
+	}
+	words := fmt.Sprintf("typed %q at the terminal", typed)
+	if said = strings.TrimSpace(said); said != "" {
+		words = fmt.Sprintf("said %q and %s", said, words)
+	}
+	now := time.Now().Truncate(time.Second) // the date as config.json keeps it, so the two are the same
+	s := core.ApproveForMe{On: true, Said: words, Date: now.Format(time.RFC3339)}
+	// Written to the decisions first: it counts only with this record.
+	if err := a.recordSetting(ctx, core.RecordForMeOn, by, words, now); err != nil {
+		return 1, fmt.Errorf("Approve for me was not switched on: the decision could not be written: %w", err)
+	}
+	if err := core.SaveApproveForMe(&s); err != nil {
+		return 1, fmt.Errorf("Approve for me was not switched on: %w", err)
+	}
+	return a.done(jsonOut, "", "Approve for me is on. "+approveForMeMeans+" Jobs already waiting stay waiting. Switch it off with `hexaship settings approve-for-me off`.", "hexaship status")
+}
+
+func (a *App) recordSetting(ctx context.Context, action, by, why string, at time.Time) error {
+	s, ok := a.Eng.Store.(core.Recorder)
+	if !ok {
+		return errors.New("the decisions cannot be written")
+	}
+	return s.AddRecord(ctx, core.Record{Action: action, By: by, Why: why, At: at})
+}

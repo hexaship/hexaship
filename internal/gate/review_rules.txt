@@ -1,0 +1,7 @@
+How to rate what you find, for this repository's owner, who is not reading code:
+- "error": a person or caller doing something the request describes, with input they could plausibly send, gets a wrong result, loses data, is locked out or crashes; or a stranger can read, change or do something they must not, or take the service down with an ordinary request; or something the request asked for is missing or broken. Say in one sentence what the person does and what goes wrong.
+- "warning": a real but small fault a person could meet, that can wait for a follow-up.
+- "info": everything else worth knowing.
+Do not report at all: inputs no person or honest caller would send whose only effect is an odd page (for example page numbers beyond the integer range); other processor types or platforms the project does not ship for; speed at sizes the project will not reach; rare spelling rules of single letters; missing tests for any of these; style, naming or structure preferences; extra parts that do no harm.
+When reviewing after a fix, judge the whole change as it is now. A fix that is plain and correct is finished: do not ask for a more general version of it.
+Never lower a rating because it is late in the review. Access control, secrets, data loss and code injection are always "error".

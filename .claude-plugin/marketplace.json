@@ -1,0 +1,14 @@
+{
+  "name": "hexaship",
+  "description": "Hexaship for coding agents",
+  "owner": {
+    "name": "hexaship"
+  },
+  "plugins": [
+    {
+      "name": "hexaship",
+      "source": "./plugins/hexaship",
+      "description": "Install Hexaship and drive it from Claude Code: the MCP server and the /hexaship skill."
+    }
+  ]
+}

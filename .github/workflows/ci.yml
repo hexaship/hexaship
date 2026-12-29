@@ -1,0 +1,47 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+# A pull request from a fork never runs on our machine. Its jobs ask for the label hexaship-fork-waits, which no runner
+# carries, so the checks stay queued (GitHub's documented limit for a queued self-hosted job is 24 hours; not yet seen here). Never skip them with "if:" instead:
+# a skipped required check counts as passed. To run a fork's change, a maintainer reads it, pushes the reviewed head to a
+# branch in this repository and opens a pull request from that branch (ci/runner/README.md).
+# This line protects only an unchanged workflow: a fork can edit this file. The runner's own hook (ci/runner/fork-guard.sh)
+# and the approval setting are what hold then. ci/runner/fork-guard_test.sh reads the runs-on lines below: keep their form.
+jobs:
+  test:
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["self-hosted","hexaship-fork-waits"]' || '["self-hosted","hexaship-ci"]') }}
+    timeout-minutes: 30
+    steps:
+      - run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: go version   # Go comes from the job image; every job is a fresh container
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+  install:
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["self-hosted","hexaship-fork-waits"]' || '["self-hosted","hexaship-ci"]') }}
+    timeout-minutes: 15
+    steps:
+      - run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash scripts/ci-shellcheck.sh
+      - run: bash ci/runner/boxes/guard_test.sh   # the boxes slot refuses everything but main's own workflow
+      - run: bash ci/runner/release/guard_test.sh   # the release slot refuses everything but release.yml on a tag
+      - run: bash ci/runner/release/slot_test.sh   # the release slot's label, limits and wiring; podman and gh are stand-ins
+      - run: bash ci/runner/fork-guard_test.sh   # forks wait, and the pull request slots refuse them
+      - run: bash ci/runner/job-image_test.sh   # the pull request slots refuse an image without the guard; podman is a stand-in
+      - run: bash scripts/test-install-mac.sh   # install.sh on a pretend Mac; no Mac has run it
+      - run: bash scripts/test-install-release.sh   # the download and checksum path, on a pretend release
+      - run: bash scripts/test-release.sh   # two release builds give the same sums, and no "modified"
+      - run: bash scripts/ci-install.sh         # install.sh for real, no prompts, on this checkout

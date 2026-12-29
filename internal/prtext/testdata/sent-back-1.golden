@@ -1,0 +1,21 @@
+## Sent back
+
+- Sent back once before it passed: tests failed.
+
+## Check times
+
+- Passed: the repo's own tests
+
+## Test delta
+
+- No change found to Go, JavaScript, TypeScript, Python or Rust tests. Test files in other languages are noticed by name only.
+- No change found to how the tests run, from what was compared: .hexaship.json, package.json test scripts and Makefile test targets.
+
+## Models
+
+- Builder: claude \(its own default model\)
+- Reviewer: codex \(its own default model\)
+
+## Risk
+
+Low risk.

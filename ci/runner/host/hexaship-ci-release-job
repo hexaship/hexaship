@@ -1,0 +1,25 @@
+#!/bin/bash
+# The release slot, run as hxrelease by hexaship-ci-release.service. As hexaship-ci-job: take one single-use runner config from
+# the spool, run exactly one job in a fresh container, remove it, repeat. For pushed tags only (release/guard.sh).
+# A release build needs no nested containers: default seccomp and capabilities, no device, nothing from the host mounted.
+set -euo pipefail
+SPOOL=${SPOOL:-/var/lib/hexaship-ci-release/spool/release}
+IMAGE=${IMAGE:-localhost/hexaship-ci-release:1}
+NAME=hexaship-ci-release-job
+while true; do
+  f=$(find "$SPOOL" -maxdepth 1 -name 'ci-*.jit' -printf '%T@ %p\n' 2>/dev/null | sort -n | head -1 | cut -d' ' -f2-)
+  if [ -z "$f" ]; then sleep 5; continue; fi
+  cfg=$(cat "$f" 2>/dev/null) || continue
+  rm -f "$f" || continue
+  podman rm -f -v --time 0 "$NAME" >/dev/null 2>&1 || true
+  echo "job container for $(basename "$f" .jit)"
+  start=$SECONDS
+  # --cgroups=split keeps the job inside this unit's cgroup, under its limits.
+  # No timer here: the container waits as long as it takes for a tag, and the job has its own time limit (release.yml).
+  printf '%s' "$cfg" | podman --cgroup-manager=cgroupfs run --rm -i --name "$NAME" \
+    --cgroups=split --security-opt label=disable --memory 4608m --memory-swap 4608m --pids-limit 4096 \
+    "$IMAGE" || echo "container ended with $?"
+  podman rm -f -v --time 0 "$NAME" >/dev/null 2>&1 || true
+  # A container that dies at once (broken image, a config GitHub no longer knows) must not spin.
+  if [ $((SECONDS - start)) -lt 60 ]; then sleep 60; fi
+done

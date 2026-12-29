@@ -1,0 +1,2 @@
+--- stderr ---
+Only the person can approve. Show them https://github.com/acme/app/pull/7 and ask. If they say yes, run: hexaship approve j1 head1ab --said "their words" (their own words, not yours).

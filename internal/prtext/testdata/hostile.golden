@@ -1,0 +1,43 @@
+## What you get
+
+Hi @​octocat and @​org/team &lt;img src=x onerror=alert\(1\)&gt; \[click\]\(https:​//evil.example\) \!\[p\]\(http:​//x/y.png\) www​.evil.com \#123 \`code\` &lt;/details&gt; &lt;\!-- x --&gt;
+
+## What it looks like
+
+**Hi @​octocat and @​org/team &lt;img src=x onerror=alert\(1\)&gt; \[click\]\(https:​//evil.example\) \!\[p\]\(http:​//x/y…**
+
+![Hi @​octocat and @​org/team &lt;img src=x onerror=alert\(1\)&gt; \[click\]\(https:​//evil.example\) \!\[p\]\(http:​//x/y…](https://github.com/acme/app/raw/0123456789abcdef0123456789abcdef01234567/j1/e5ca152/01.png)
+
+## Checked on version e5ca152
+
+- Passed: Hi @​octocat and @​org/team &lt;img src=x onerror=alert\(1\)&gt; \[click\]\(https:​//evil.example\) \!\[p\]\(http:​//x/y.png\) www​.evil.com \#123 \`code\` &lt;/details&gt; &lt;\!-- x -…
+- Passed: the build
+- Passed: the repo's own tests
+
+## Not checked / worth knowing
+
+- Hi @​octocat and @​org/team &lt;img src=x onerror=alert\(1\)&gt; \[click\]\(https:​//evil.example\) \!\[p\]\(http:​//x/y.png\) www​.evil.com \#123 \`code\` &lt;/details&gt; &lt;\!-- x --&gt; (@​a.go)
+- 2
+- 3
+- 4
+- 5
+- and 2 more
+
+## Risk
+
+Low risk: touches @​bob &lt;b&gt;.
+
+<details>
+<summary>Request</summary>
+
+`````text
+```
+</details>
+@all ```` x
+`````
+
+</details>
+
+Closes #3
+
+Checked by Hexaship

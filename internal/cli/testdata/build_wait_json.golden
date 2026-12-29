@@ -1,0 +1,25 @@
+{
+  "id": "j1",
+  "state": "needs_you",
+  "need": "approval",
+  "title": "Add the thing",
+  "request": "add the thing",
+  "reason": "Checked and ready for your yes.",
+  "builder": "claude",
+  "branch": "hexaship/add-the-thing-j1",
+  "pr": 7,
+  "pr_url": "https://github.com/acme/app/pull/7",
+  "head": "head1ab",
+  "risk": "low",
+  "touches": [],
+  "interrupted": false,
+  "queued": false,
+  "next": "Show the person https://github.com/acme/app/pull/7 and ask. If they say yes: hexaship approve j1 head1ab --said \"their words\""
+}
+--- stderr ---
+  Add the thing
+  building
+  checking
+  review passed
+  browser checks passed
+  needs_you (approval): Checked and ready for your yes.

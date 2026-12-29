@@ -1,0 +1,6 @@
+✓ Git             2.50
+x Gh              Install it from https://cli.github.com
+! Repository      Hexaship App found, not yet installed on this repo.
+! Claude sign-in is not saved for containers  Details: hexaship doctor --verbose
+Not ready. Next: hexaship doctor
+--- stderr ---

@@ -1,0 +1,42 @@
+## What you get
+
+The notes page gets a search box. Typing a word shows only matching notes.
+
+## What it looks like
+
+**Search filters notes**
+
+![Search filters notes](https://github.com/acme/app/raw/0123456789abcdef0123456789abcdef01234567/j1/e5ca152/01.png)
+
+**No matches message**
+
+![No matches message](https://github.com/acme/app/raw/0123456789abcdef0123456789abcdef01234567/j1/e5ca152/02.png)
+
+## Checked on version e5ca152
+
+- Passed: Search filters notes
+- Passed: No matches message
+- Passed: the build
+- Passed: the repo's own tests
+
+## Not checked / worth knowing
+
+- Very long lists are not paged in the export. (export.go)
+
+## Risk
+
+Low risk.
+
+<details>
+<summary>Request</summary>
+
+```text
+Add a search box.
+Keep it simple.
+```
+
+</details>
+
+Closes #12
+
+Checked by Hexaship

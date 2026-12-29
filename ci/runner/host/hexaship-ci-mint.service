@@ -1,0 +1,10 @@
+[Unit]
+Description=Hexaship CI: keep single-use runner configs ready
+After=network-online.target
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/hexaship-ci-mint
+Restart=always
+RestartSec=30
+[Install]
+WantedBy=default.target
