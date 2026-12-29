@@ -5,6 +5,7 @@
 # checkout only: it stops if git sees any change, because Go would stamp the program "modified" (the folder must be outside the
 # repo or ignored, like dist). Needs Go and GNU tar (Linux). HEXASHIP_RELEASE_TARGETS (like linux/amd64) limits the targets, for tests.
 set -euo pipefail
+export LC_ALL=C   # fixed file order (licence files, sort), so every machine builds the same bytes
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 die() {
@@ -49,9 +50,11 @@ for target in ${HEXASHIP_RELEASE_TARGETS:-linux/amd64 linux/arm64 darwin/arm64};
 		for lf in "$mdir"/LICENSE* "$mdir"/COPYING* "$mdir"/NOTICE*; do
 			[ -f "$lf" ] || continue
 			found=1
-			printf '==== %s %s: %s ====\n\n' "$mpath" "$mver" "${lf##*/}" >>"$stage/THIRD_PARTY_NOTICES"
-			cat "$lf" >>"$stage/THIRD_PARTY_NOTICES"
-			printf '\n' >>"$stage/THIRD_PARTY_NOTICES"
+			{
+				printf '==== %s %s: %s ====\n\n' "$mpath" "$mver" "${lf##*/}"
+				cat "$lf"
+				printf '\n'
+			} >>"$stage/THIRD_PARTY_NOTICES"
 		done
 		[ "$found" = 1 ] || die "No licence file in $mdir ($mpath $mver)"
 	done
