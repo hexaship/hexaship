@@ -1,0 +1,7 @@
+Hexaship
+Copyright 2026 Irfan Suleman
+
+internal/box/seccomp.json is derived from the default seccomp profile of containers/common
+(https://github.com/containers/common), Copyright The Containers Authors, licensed under Apache-2.0.
+
+Release archives also carry THIRD_PARTY_NOTICES: the licences of the Go modules linked into the program.

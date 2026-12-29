@@ -5,6 +5,7 @@
 # checkout only: it stops if git sees any change, because Go would stamp the program "modified" (the folder must be outside the
 # repo or ignored, like dist). Needs Go and GNU tar (Linux). HEXASHIP_RELEASE_TARGETS (like linux/amd64) limits the targets, for tests.
 set -euo pipefail
+export LC_ALL=C   # fixed file order (licence files, sort), so every machine builds the same bytes
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 die() {
@@ -30,7 +31,7 @@ printf '%s\n' "$notes" >"$out/NOTES.md"
 epoch=$(git log -1 --format=%ct)
 stage=$(mktemp -d)
 trap 'rm -rf "${stage:?}"' EXIT
-cp LICENSE.md "$stage/"
+cp LICENSE NOTICE "$stage/"
 names=()
 for target in ${HEXASHIP_RELEASE_TARGETS:-linux/amd64 linux/arm64 darwin/arm64}; do
 	os=${target%/*} arch=${target#*/}
@@ -41,8 +42,24 @@ for target in ${HEXASHIP_RELEASE_TARGETS:-linux/amd64 linux/arm64 darwin/arm64};
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOAMD64=v1 GOARM64=v8.0 go build -trimpath \
 		-ldflags "-s -w -buildid= -X github.com/hexaship/hexaship/internal/cli.Version=$version" \
 		-o "$stage/hexaship" ./cmd/hexaship
+	# The licence texts of every module linked into this program (MIT and BSD ask for them with binary copies).
+	: >"$stage/THIRD_PARTY_NOTICES"
+	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/hexaship |
+		LC_ALL=C sort -u | while read -r mpath mver mdir; do
+		found=0
+		for lf in "$mdir"/LICENSE* "$mdir"/COPYING* "$mdir"/NOTICE*; do
+			[ -f "$lf" ] || continue
+			found=1
+			{
+				printf '==== %s %s: %s ====\n\n' "$mpath" "$mver" "${lf##*/}"
+				cat "$lf"
+				printf '\n'
+			} >>"$stage/THIRD_PARTY_NOTICES"
+		done
+		[ "$found" = 1 ] || die "No licence file in $mdir ($mpath $mver)"
+	done
 	tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" --mode=u+rwX,go=rX \
-		-cf - LICENSE.md hexaship | gzip -n -9 >"$out/$name"
+		-cf - LICENSE NOTICE THIRD_PARTY_NOTICES hexaship | gzip -n -9 >"$out/$name"
 	names+=("$name")
 done
 (cd "$out" && sha256sum "${names[@]}" >SHA256SUMS)
