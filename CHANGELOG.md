@@ -46,4 +46,4 @@ The first release, for Linux (amd64, arm64) and Mac (Apple silicon). Linux is wh
 - SHA256SUMS shows the download is whole, not who made it. Signing and attestation are not done yet.
 - The box image is downloaded by a pinned digest when one is published, and built on your computer otherwise.
 
-License: FSL-1.1-ALv2.
+License: Apache-2.0.

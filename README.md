@@ -2,6 +2,8 @@
 
 **Know what you're merging.**
 
+Open-source CLI and MCP server for your coding agents (Claude Code, Codex): plan, build in a locked container, review, and open pull requests with proof of what was checked.
+
 Ask your agent to build a feature or fix a bug. Hexaship checks it and opens a pull request showing what passed, what failed, and what wasn't checked.
 
 It waits for your yes, unless you tell it not to ([Approve for me](docs/settings.md#approve-for-me)).
@@ -80,3 +82,5 @@ GitHub: `hexaship init --github own` uses your own `gh` login, with nothing to i
 Settings (how many jobs run at once, box sizes, models): see [docs/settings.md](docs/settings.md).
 
 **macOS (Apple silicon):** supported. Setup, requirements and known issues: [docs/macos.md](docs/macos.md).
+
+License: [Apache-2.0](LICENSE). See [NOTICE](NOTICE).
