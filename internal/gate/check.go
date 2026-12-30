@@ -314,6 +314,9 @@ func (s *session) blockedHosts(out *checked, list []check.Blocked) {
 	var notes []string
 	for _, b := range list {
 		allowed := slices.Contains(known.Allowed, b.Host)
+		if !allowed {
+			s.res.AskedHosts = append(s.res.AskedHosts, b.Host)
+		}
 		if err == nil && !allowed && !slices.Contains(known.Asked, b.Host) {
 			ask = append(ask, b)
 			continue

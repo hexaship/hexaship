@@ -23,8 +23,7 @@ type Blocked struct {
 	Path    string `json:"path,omitempty"`
 }
 
-// AllowCommand is what a person types to allow host. Question and Note quote it in backticks, which nothing a box or a
-// build wrote can add to them: it is also how a job's reason is known to ask about that host.
+// AllowCommand is what a person types to allow host.
 func AllowCommand(host string) string { return "hexaship allow-host " + host }
 
 // What says what tried to reach the host: the command and step, and the file asked for when it could be seen.

@@ -167,6 +167,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 	s.res.Head, s.res.Repo = head, filepath.Join(s.clean, ".git")
 	for try := 0; ; try++ {
 		s.res.Review = ""                       // a new version: no review has read it yet
+		s.res.AskedHosts = nil                  // nor has any check
 		gh, err := s.g.hub.Login(ctx, j.Remote) // a fresh one each time: a long run outlives a login
 		if err != nil {
 			return s.res, err

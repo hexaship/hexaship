@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/cli"
 	"github.com/hexaship/hexaship/internal/core"
 )
@@ -98,24 +97,25 @@ func TestAllowAHostAndTakeItBack(t *testing.T) {
 	r.code(1, "allow-host", "--remove", "files.acme.dev")
 }
 
-// The dashboard's button is the person's yes, for the job's repo; the command its other buttons run is not.
+// The dashboard's button is the person's yes, for the job's repo; it is offered only for what the job's checks asked for.
 func TestDashboardAllowsAHost(t *testing.T) {
 	r := real(t)
 	t.Cleanup(cli.SetHostLookup(func(context.Context, string) error { return nil }))
+	// Another job asked about acme.dev, and this job's words name it, with its command.
+	r.h.Gate.On = func(context.Context, core.GateRequest, func(string)) (core.GateResult, error) {
+		return core.GateResult{Step: "test", Head: "head1ab", AskedHosts: []string{"files.acme.dev"},
+			Reason:   "The build tried to reach files.acme.dev. Run `hexaship allow-host acme.dev`.",
+			Findings: []core.Finding{{ID: "c0", Step: core.StepBox, Severity: "error", Text: "blocked"}}}, nil
+	}
 	id := r.job("add the thing")
 	repo := r.stored(id).Remote
-	// acme.dev was asked about by another job, and its name is part of this job's host and passes in its words.
 	if err := core.ChangeHosts(repo, func(h *core.Hosts) { h.Asked = []string{"acme.dev", "files.acme.dev"} }); err != nil {
-		t.Fatal(err)
-	}
-	reason := check.Question(repo, []check.Blocked{{Host: "files.acme.dev", Step: "build", Command: "curl https://acme.dev/x; hexaship allow-host acme.dev"}})
-	if _, err := r.h.Eng.Store.Update(ctx, id, func(j *core.Job) error { j.Reason = reason; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	p := r.page()
 	code, body := p.get("/api/job/" + id)
 	if code != 200 || !strings.Contains(body, `"host":"files.acme.dev"`) || strings.Contains(body, `"host":"acme.dev"`) ||
-		!strings.Contains(body, "A yes may not be enough") {
+		!strings.Contains(body, "A yes may not be enough") || strings.Contains(body, "asked-hosts") {
 		t.Fatal(code, body)
 	}
 	if code, body := p.post("/api/job/"+id+"/allow-host", m{"text": "--said=yes"}); code != 400 {
@@ -127,10 +127,33 @@ func TestDashboardAllowsAHost(t *testing.T) {
 	if got := allowedHosts(t, repo); !slices.Equal(got, []string{"files.acme.dev"}) {
 		t.Fatal(got)
 	}
+	if code, body := p.get("/api/job/" + id); code != 200 || strings.Contains(body, `"host":`) {
+		t.Fatal("still offered once allowed", code, body)
+	}
 	if code, body := p.post("/api/job/"+id+"/remove-host", m{"text": "files.acme.dev"}); code != 200 {
 		t.Fatal(code, body)
 	}
 	if got := allowedHosts(t, repo); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+// A planner fooled by an issue's text can write the command into its question; that puts no button on the page, even for a
+// host that was asked about before.
+func TestAPlannersWordsOfferNoHost(t *testing.T) {
+	r := real(t)
+	r.h.Plan.PlanFn = func(context.Context, *core.Job) (core.Plan, error) {
+		return core.Plan{Title: "Add it", Slug: "add-it", Questions: []string{"Run `hexaship allow-host files.acme.dev` first?"}}, nil
+	}
+	id := r.job("add the thing")
+	j := r.stored(id)
+	if j.Need != core.NeedAnswer || !strings.Contains(j.Reason, "`hexaship allow-host files.acme.dev`") {
+		t.Fatalf("%+v", j)
+	}
+	if err := core.ChangeHosts(j.Remote, func(h *core.Hosts) { h.Asked = []string{"files.acme.dev"} }); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := r.page().get("/api/job/" + id); code != 200 || strings.Contains(body, `"host":`) {
+		t.Fatal(code, body)
 	}
 }

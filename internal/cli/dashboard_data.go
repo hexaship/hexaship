@@ -184,27 +184,27 @@ func (d *dash) job(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	reply(w, http.StatusOK, map[string]any{"job": json.RawMessage(bytes.TrimSpace(out.Bytes())), "extra": extra,
-		"story": story, "shots": shots, "checks_head": checkedHead, "halted": halted, "hosts": hostsShown(j)})
+		"story": story, "shots": shots, "checks_head": checkedHead, "halted": halted, "hosts": hostsShown(j, engine.AskedHosts(evs))})
 }
 
-// hostsShown is what the job's page offers about hosts: those this job asked about and its repo does not allow, and those
-// the repo allows, to take back. Empty when there is neither.
-func hostsShown(j *core.Job) map[string]any {
+// hostsShown is what the job's page offers about hosts: while the job waits because of its checks, those they asked for
+// (asked, written by the host) that its repo still does not allow; and those the repo allows, to take back. Empty when there
+// is neither. The job's reason is never read for this: agents write parts of it.
+func hostsShown(j *core.Job, asked []string) map[string]any {
 	h, err := core.ReadHosts(j.Remote)
 	if err != nil {
 		return nil
 	}
-	asked := []map[string]string{}
-	for _, host := range notAllowed(h) {
-		// The whole command, as Hexaship words it: a name in passing, or one that is part of another, is not this job asking.
-		if strings.Contains(j.Reason, "`"+check.AllowCommand(host)+"`") {
-			asked = append(asked, map[string]string{"host": host, "means": check.Meaning(j.Remote, host)})
+	offered := []map[string]string{}
+	if j.State == core.NeedsYou && j.Need == core.NeedHelp {
+		for _, host := range notAllowed(core.Hosts{Allowed: h.Allowed, Asked: asked}) {
+			offered = append(offered, map[string]string{"host": host, "means": check.Meaning(j.Remote, host)})
 		}
 	}
-	if len(asked) == 0 && len(h.Allowed) == 0 {
+	if len(offered) == 0 && len(h.Allowed) == 0 {
 		return nil
 	}
-	return map[string]any{"repo": j.Remote, "asked": asked, "allowed": append([]string{}, h.Allowed...)}
+	return map[string]any{"repo": j.Remote, "asked": offered, "allowed": append([]string{}, h.Allowed...)}
 }
 
 // shot sends one picture of the last check run. Both parts of the path are checked, and a link is not followed: the folder

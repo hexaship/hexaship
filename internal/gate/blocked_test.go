@@ -25,11 +25,17 @@ func TestABlockedHostIsAskedAboutOnce(t *testing.T) {
 		slices.ContainsFunc(res.Findings, func(f core.Finding) bool { return f.Step != core.StepBox }) {
 		t.Fatalf("%d fixes: %+v", len(f.fixes()), res)
 	}
+	if !slices.Equal(res.AskedHosts, []string{"files.acme.dev"}) {
+		t.Fatalf("asked %v", res.AskedHosts)
+	}
 	if h, err := core.ReadHosts("acme/app"); err != nil || !slices.Equal(h.Asked, []string{"files.acme.dev"}) || len(h.Allowed) != 0 {
 		t.Fatalf("%+v %v", h, err)
 	}
 	res = f.blocked("test")
 	if len(f.fixes()) != tries || strings.Contains(res.Reason, "To allow it") || !strings.Contains(res.Reason, "not allowed for acme/app") {
 		t.Fatalf("%d fixes: %s", len(f.fixes()), res.Reason)
+	}
+	if !slices.Equal(res.AskedHosts, []string{"files.acme.dev"}) { // still offered to the person, though only mentioned
+		t.Fatalf("asked %v", res.AskedHosts)
 	}
 }

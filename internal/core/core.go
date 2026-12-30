@@ -343,6 +343,9 @@ type GateResult struct {
 	Builder, Reviewer, Review string
 	// BuilderProfile and ReviewerProfile name the soul (souls.go) each of those runs had; empty when none ran.
 	BuilderProfile, ReviewerProfile string
+	// AskedHosts are the hosts the last check of this run asked for and was not given: what the person may be offered to
+	// allow. Set by the gate from the box proxy's own record, never from anything an agent or a command wrote.
+	AskedHosts []string
 }
 
 // TimeoutError is a box that ran out of time: its own, box.timeout_minutes, or with Making the longer one podman has to

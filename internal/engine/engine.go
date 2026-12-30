@@ -890,6 +890,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		e.note(ctx, j.ID, modelEvent, builderSaid+res.Builder)
 		e.note(ctx, j.ID, profileEvent, builderSaid+res.BuilderProfile)
 	}
+	e.keepAskedHosts(ctx, j.ID, res.AskedHosts)
 	if res.SessionID != "" && res.SessionID != j.SessionID {
 		if _, uerr := e.upd(context.WithoutCancel(ctx), j.ID, func(j *core.Job) { j.SessionID = res.SessionID }); uerr != nil {
 			return false, uerr
