@@ -2,7 +2,7 @@
 
 **Know what you're merging.**
 
-Open-source CLI and MCP server for your coding agents (Claude Code, Codex): plan, build in a locked container, review, and open pull requests with proof of what was checked.
+A small delivery team for your coding agent. CLI and MCP server for Claude Code and Codex: plans, builds in a locked container, tests, reviews, and opens pull requests with a receipt of what was checked. Free and open source.
 
 https://github.com/user-attachments/assets/17fdd8ab-5c23-4d00-a9a1-673b12d8d4ee
 
