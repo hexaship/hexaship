@@ -193,8 +193,12 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 func (a *App) showSources(p core.Proposal) {
 	line := func(s string) { a.noteLine("  "+s, s) }
 	for _, k := range []struct{ key, label string }{{learn.Install, "install"}, {learn.Build, "build"}, {learn.Test, "tests"}} {
-		if from := p.Sources[k.key]; from != "" {
-			line(fmt.Sprintf("%-7s from %s", k.label, dropControls(from)))
+		switch from := dropControls(p.Sources[k.key]); {
+		case from == "":
+		case strings.HasPrefix(from, learn.NoTestsFound): // not a file the command came from
+			line(fmt.Sprintf("%-7s %s", k.label, from))
+		default:
+			line(fmt.Sprintf("%-7s from %s", k.label, from))
 		}
 	}
 	if len(p.Packages) == 0 {

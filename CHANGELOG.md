@@ -10,7 +10,7 @@
 
 - In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
 - A command your CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repository: a box has no git history to tell what changed. The source line says so.
-- When there is a start command and the proposed build leaves out what CI builds, CI's build goes before it; for an app that starts from its source, it goes before the tests.
+- When there is a start command and the proposed build leaves out what CI builds, CI's build goes before it; for an app that starts from its source, it goes before the tests; with no tests, it is left out, so a build is never reported as tests that passed.
 
 ## 0.1.1
 

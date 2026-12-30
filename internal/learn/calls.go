@@ -20,7 +20,8 @@ const (
 	other = "other"
 )
 
-// call is one command understood: what it does, and which packages of a monorepo it is narrowed to.
+// call is one command understood: what it does, and which packages of a monorepo it is narrowed to. A target or task that
+// is not recognised is a call too, with no verb: it may be the tests.
 type call struct {
 	part
 	verb, family string
@@ -114,9 +115,22 @@ func fromWords(p part, words, refs []string) []call {
 				out.refs = append(out.refs, unquote(v))
 			}
 		}
+		if words[0] == "make" && targets(words[1:]) > 1 {
+			return []call{out, {part: p, tool: "make"}}
+		}
 		return []call{out}
 	}
 	return nil
+}
+
+// targets counts the targets make is given; flags and variables are not targets.
+func targets(args []string) (n int) {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && !strings.Contains(a, "=") {
+			n++
+		}
+	}
+	return n
 }
 
 func unquote(s string) string { return strings.Trim(s, `"'`) }
@@ -216,6 +230,10 @@ func fromManager(p part, words, refs []string) []call {
 	return inner(words[at[0]:]) // pnpm turbo …, yarn vitest
 }
 
+// turboValue are the flags of turbo whose value may be the next word.
+var turboValue = map[string]bool{"--concurrency": true, "--output-logs": true, "--log-order": true, "--log-prefix": true,
+	"--cache-dir": true, "--cache": true, "--env-mode": true, "--ui": true, "--cwd": true}
+
 // fromTurbo reads `turbo run build test`: a call for each task.
 func fromTurbo(p part, words, refs []string) []call {
 	var tasks []string
@@ -235,6 +253,8 @@ func fromTurbo(p part, words, refs []string) []call {
 			}
 		case name == "--affected":
 			affected = true
+		case turboValue[name] && !has:
+			i++ // its value is not a task
 		case strings.HasPrefix(name, "-") || name == "run":
 		default:
 			tasks = append(tasks, name)
@@ -246,9 +266,8 @@ func fromTurbo(p part, words, refs []string) []call {
 		if pkg, task, ok := strings.Cut(t, "#"); ok {
 			c.script, c.refs = task, append(slices.Clone(refs), pkg)
 		}
-		if c.verb = scriptVerb(c.script); c.verb != "" {
-			out = append(out, c)
-		}
+		c.verb = scriptVerb(c.script)
+		out = append(out, c)
 	}
 	return out
 }
@@ -271,8 +290,9 @@ func fromNx(p part, words, refs []string) []call {
 			name, v, has := strings.Cut(w, "=")
 			switch {
 			case name == "-t" || name == "--target" || name == "--targets":
-				taking = !has
-				tasks = append(tasks, strings.Split(v, ",")...)
+				if taking = !has; has {
+					tasks = append(tasks, strings.Split(v, ",")...)
+				}
 			case name == "-p" || name == "--projects":
 				for _, x := range strings.Split(v, ",") {
 					refs = narrow(refs, x)
@@ -297,9 +317,7 @@ func fromNx(p part, words, refs []string) []call {
 	}
 	var out []call
 	for _, t := range tasks {
-		if v := scriptVerb(t); v != "" {
-			out = append(out, call{part: p, verb: v, family: js, tool: "nx", script: t, refs: refs, affected: affected})
-		}
+		out = append(out, call{part: p, verb: scriptVerb(t), family: js, tool: "nx", script: t, refs: refs, affected: affected})
 	}
 	return out
 }

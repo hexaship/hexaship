@@ -585,8 +585,11 @@ func TestProfileMakesNoTestsOutOfABuild(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"build": "", "start": "node apps/api/server.js", "test": test, "env": []any{}})
 		f := &fake{replies: []core.AgentResult{{JSON: b}}}
 		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
-		if err != nil || p.Build != "" || p.Test != "" || len(f.reqs) != 1 || len(p.Sources) != 0 {
+		if err != nil || p.Build != "" || p.Test != "" || len(f.reqs) != 1 || len(p.Sources) != 1 {
 			t.Errorf("%q: %+v %v", test, p, err)
+		}
+		if got := p.Sources["test"]; got != "no tests found: CI's install and build (.github/workflows/ci.yml) are not run" {
+			t.Error(got)
 		}
 	}
 	// A test of the agent's own is one: the build goes in front, and CI's is never called the agent's.

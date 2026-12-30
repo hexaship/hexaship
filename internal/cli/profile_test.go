@@ -264,3 +264,14 @@ func TestInitSaysWhereTheCommandsCameFrom(t *testing.T) {
 		}
 	}
 }
+
+// With no tests, the line says so: it is not a file a command came from.
+func TestInitSaysThereAreNoTests(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.Profile = ""
+	s.h.Plan.Sources = map[string]string{"test": "no tests found: CI's install and build (.github/workflows/ci.yml) are not run"}
+	s.code(0, "init")
+	if got := s.out.String(); !strings.Contains(got, "tests   no tests found: CI's install and build (.github/workflows/ci.yml) are not run") {
+		t.Fatal(got)
+	}
+}

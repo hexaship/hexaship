@@ -537,14 +537,14 @@ func (l Learned) byHand(c call) bool {
 	return !same(l.repo.root.script(c.verb)) && !slices.ContainsFunc(list, func(x Command) bool { return x.CI && x.Dir == "" && same(x.Text) })
 }
 
-// NoTest says nothing in the line is a test: it is empty, or all it does is install and build. A command that is not
-// understood may be one, and so may a Maven or Gradle build, which runs the tests.
+// NoTest says nothing in the line is a test: it is empty, or all it does is install and build. A command, target or task
+// that is not recognised may be one, and so may a Maven or Gradle build, which runs the tests.
 func NoTest(line string) bool {
 	parts, _ := split(line, "")
 	for _, p := range parts {
 		found := understand(p)
 		if len(found) == 0 || slices.ContainsFunc(found, func(c call) bool {
-			return c.verb == Test || strings.HasPrefix(c.tool, "mvn") || strings.HasPrefix(c.tool, "gradle")
+			return c.verb != Install && c.verb != Build || strings.HasPrefix(c.tool, "mvn") || strings.HasPrefix(c.tool, "gradle")
 		}) {
 			return false
 		}
@@ -567,6 +567,9 @@ func (l Learned) OnlyLearned(line string) bool {
 	return len(parts) > 0
 }
 
+// NoTestsFound begins the source of tests when there are none, and so what CI installs and builds is left out.
+const NoTestsFound = "no tests found"
+
 // FromAgent is the source of a command that no file of the repo gave.
 const FromAgent = "the agent, from the repo's files"
 
@@ -580,6 +583,18 @@ func (l Learned) Sources(p core.Profile) map[string]string {
 	build, note := p.Build, ""
 	if BuildsWithTests(p) {
 		build, note = p.Test, " (the app starts from its source: the build runs as part of the tests line, so a build failure shows as a test failure)"
+	}
+	// With no tests to run it in front of, what CI builds is not run at all: the person is told.
+	if BuildsWithTests(p) && p.Test == "" {
+		var from []string
+		for _, c := range slices.Concat(l.Install, l.Build) {
+			if c.CI && !slices.Contains(from, c.From) {
+				from = append(from, c.From)
+			}
+		}
+		if len(from) > 0 {
+			out[Test] = NoTestsFound + ": CI's install and build (" + strings.Join(from, " and ") + ") are not run"
+		}
 	}
 	for _, s := range []struct {
 		verb string
