@@ -44,7 +44,7 @@ func TestMemoryCommand(t *testing.T) {
 	if c := r.run("memory", "where", "repo"); c != 0 {
 		t.Fatalf("%d %s", c, r.errb)
 	}
-	if c := r.run("memory", "path"); c != 0 || strings.TrimSpace(r.out.String()) != filepath.Join(repo, ".hexaship", "memory", "notes.md") {
+	if c := r.run("memory", "path"); c != 0 || strings.TrimSpace(r.out.String()) != filepath.Join(realPath(t, repo), ".hexaship", "memory", "notes.md") {
 		t.Fatalf("%d %q", c, r.out)
 	}
 	if c := r.run("memory", "path", "--person"); c != 0 || strings.TrimSpace(r.out.String()) != filepath.Join(core.Home(), "memory", "person.md") {
@@ -121,7 +121,7 @@ func TestDashboardMemory(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	code, body = p.get("/api/memory?repo=acme/shop")
-	if json.Unmarshal([]byte(body), &got); got.Where != "repo" || got.Project.Path != filepath.Join(repo, ".hexaship", "memory", "notes.md") {
+	if json.Unmarshal([]byte(body), &got); got.Where != "repo" || got.Project.Path != filepath.Join(realPath(t, repo), ".hexaship", "memory", "notes.md") {
 		t.Fatalf("%d %s", code, body)
 	}
 	if code, body := p.post("/api/memory/settings", map[string]any{"on": false}); code != 200 || !core.ReadSettings().Memory.Off {
@@ -142,4 +142,15 @@ func TestDashboardMemory(t *testing.T) {
 	if code, _ := p.post("/api/memory/text", map[string]any{"repo": "acme/elsewhere", "text": "x"}); code != 400 {
 		t.Fatalf("no checkout: %d", code)
 	}
+}
+
+// realPath is dir with its links resolved: on a Mac the temp folder is under /var, a link to /private/var, and the notes'
+// path is reported resolved.
+func realPath(t *testing.T, dir string) string {
+	t.Helper()
+	p, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
