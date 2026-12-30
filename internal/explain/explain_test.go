@@ -103,14 +103,14 @@ func TestBoxesThatCannotRunOrBeMade(t *testing.T) {
 			Podman, "install it so agents, builds and tests can run in a container. Run `hexaship doctor` for what to fix."},
 		"image missing": {NotReady(errors.New("the box image x is missing: run `hexaship doctor --install` to get it")),
 			Image, "run `hexaship doctor --install` to get it."},
-		"made: image gone": {NotMade("build", said("Error: localhost/hexaship-box: image not known")), Image,
+		"made: image gone": {NotMade("build", said("Error: localhost/hexaship-box: image not known"), ""), Image,
 			"so nothing was built. The box image is missing. Run `hexaship doctor --install`"},
-		"made: disk full": {NotMade("tests", said("Error: write /var/tmp/x: no space left on device")), Disk,
+		"made: disk full": {NotMade("tests", said("Error: write /var/tmp/x: no space left on device"), ""), Disk,
 			"so they did not run. There is no room left on the disk where podman keeps its boxes."},
-		"made: podman down": {NotMade("build", said("Cannot connect to Podman. Please verify your connection")), Podman, "`hexaship doctor`"},
-		"made: odd": {NotMade("build", said("Error: something odd\nmore")), NoBox,
+		"made: podman down": {NotMade("build", said("Cannot connect to Podman. Please verify your connection"), ""), Podman, "`hexaship doctor`"},
+		"made: odd": {NotMade("build", said("Error: something odd\nmore"), ""), NoBox,
 			"podman create: Error: something odd. Run `hexaship doctor` for what to fix, then run it again."},
-		"made: not podman": {NotMade("build", errors.New("box: never mount /etc")), NoBox, "box: never mount /etc."},
+		"made: not podman": {NotMade("build", errors.New("box: never mount /etc"), ""), NoBox, "box: never mount /etc."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.f.Cause != c.cause || !c.f.Box || !strings.Contains(c.f.String(), c.has) {
@@ -128,7 +128,7 @@ func TestTheHomeFolderIsNotSpelledOut(t *testing.T) {
 	if got != want {
 		t.Fatal(got)
 	}
-	made := NotMade("build", said("Error: statfs "+filepath.Join(home, "work")+": permission denied"))
+	made := NotMade("build", said("Error: statfs "+filepath.Join(home, "work")+": permission denied"), "")
 	if strings.Contains(made.Text, home) || !strings.Contains(made.Text, "~") {
 		t.Fatal(made.Text)
 	}
@@ -141,5 +141,35 @@ func TestQuoteIsOneShortCleanLine(t *testing.T) {
 	}
 	if n := len([]rune(Quote(strings.Repeat("é", 500)))); n != quoteMax+3 {
 		t.Fatal(n)
+	}
+}
+
+// The disk may be full because of what ran a moment before: then nobody says the change had no part in it.
+func TestAFullDiskAfterAStepRanSaysSo(t *testing.T) {
+	const want = "This computer is out of disk space"
+	made := NotMade("tests", said("Error: no space left on device"), "the build")
+	if made.Used != "the build" || !made.Box || !strings.Contains(made.Text, want+"; the build may have used it.") {
+		t.Errorf("%+v", made)
+	}
+	low := Stage(Facts{Stage: "tests", Exit: 1, FreeDiskMB: 5, DiskKnown: true, Earlier: "the build"})
+	if !low.Short || low.Used != "the build" || !strings.Contains(low.Text, want+" (5 MB free); the build may have used it.") {
+		t.Errorf("%+v", low)
+	}
+	if first := Stage(Facts{Stage: "build", Exit: 1, FreeDiskMB: 5, DiskKnown: true}); !first.Short || first.Used != "" {
+		t.Errorf("%+v", first)
+	}
+	if oom := Stage(Facts{Stage: "build", OutOfMemory: "Out of memory.", FreeDiskMB: 5, DiskKnown: true}); oom.Short {
+		t.Errorf("%+v", oom)
+	}
+	// A missing image is not put down to what ran.
+	if image := NotMade("tests", said("Error: x: image not known"), "the build"); image.Used != "" {
+		t.Errorf("%+v", image)
+	}
+}
+
+func TestWhatPodmanCheckSaidIsCleaned(t *testing.T) {
+	f := NotReady(errors.New("podman does not work for this user: \x1b[31mbad\x1b[0m\r\u202e thing"))
+	if strings.ContainsAny(f.Text, "\x1b\r\u202e") || !strings.Contains(f.Text, "this user: bad  thing.") {
+		t.Fatalf("%q", f.Text)
 	}
 }

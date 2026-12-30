@@ -45,6 +45,8 @@ type Scenario struct {
 	Status     string `json:"status"` // passed, failed, not_tested
 	Reason     string `json:"reason"`
 	Screenshot string `json:"screenshot"`
+	// NoBox says nothing ran because a box could not be made: Reason is Hexaship's own, and nothing the change did.
+	NoBox bool `json:"no_box,omitempty"`
 	// Seconds is how long the check ran; 0 when it did not.
 	Seconds float64 `json:"seconds,omitempty"`
 }
@@ -172,6 +174,9 @@ type runner struct {
 	memory, free                 int    // MB: the limit of the build and test box, and what the computer had free; 0 not known
 	res                          Result
 	w                            io.Writer
+
+	mu     sync.Mutex
+	appErr error // why an app's box could not be made
 }
 
 // Doctor says in plain words why checks cannot run on this machine.
@@ -294,9 +299,13 @@ func (r *runner) run(ctx context.Context) int {
 	if p.Build != "" {
 		r.stage(ctx, "build", &r.res.Build, p.Build)
 		if r.res.Build == "failed" || r.res.Why != nil && r.res.Why.Box {
+			why, noBox := "the app did not build", r.res.Why != nil && r.res.Why.Box
+			if noBox {
+				why = "the box for the build could not be made, so the app was not started"
+			}
 			for _, s := range cs.Scenarios {
-				r.line("not_tested", s.Name, "the app did not build")
-				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: "the app did not build"})
+				r.line("not_tested", s.Name, why)
+				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why, NoBox: noBox})
 			}
 			return r.code()
 		}
@@ -346,7 +355,7 @@ func (r *runner) useNode(ctx context.Context) error {
 		fmt.Fprintf(r.w, "Downloading Node %s: the repository asks for Node %s (%s).\n", rel.Version, r.needs.Node.Version, r.needs.Node.From)
 	}
 	if r.node, err = rel.Fetch(ctx); err != nil {
-		return errors.New(fmt.Sprintf("Could not get Node %s, which %s asks for: %v. Check the internet connection and run it again.", rel.Version, r.needs.Node.From, err))
+		return fmt.Errorf("Could not get Node %s, which %s asks for: %v. Check the internet connection and run it again.", rel.Version, r.needs.Node.From, err)
 	}
 	return nil
 }
@@ -534,12 +543,12 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		r.line("not_tested", name, "ran out of time")
 	case notMade != nil: // nothing ran, so there is no output and nothing for the change to mend
 		*into = "not_tested"
-		why := explain.NotMade(name, notMade)
+		why := explain.NotMade(name, notMade, r.ran(name))
 		r.res.Why = &why
 		r.line("not_tested", name, why.String())
 	default:
 		*into = "failed"
-		f := explain.Facts{Stage: name, Node: r.nodeNote, Output: string(t.b), Log: logFile}
+		f := explain.Facts{Stage: name, Node: r.nodeNote, Output: string(t.b), Log: logFile, Earlier: r.ran(name)}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			f.Exit = exit.ExitCode()
@@ -558,6 +567,17 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		}
 		r.line("failed", name, said)
 	}
+}
+
+// ran is what of this run had already run the change's own commands before step: they may have filled the disk.
+func (r *runner) ran(step string) string {
+	switch {
+	case step != "build" && r.res.Build != "none":
+		return "the build"
+	case step == "app" && r.res.Tests != "none":
+		return "the tests"
+	}
+	return ""
 }
 
 func (r *runner) scenarios(ctx context.Context, list []step) {
@@ -584,6 +604,10 @@ func (r *runner) scenarios(ctx context.Context, list []step) {
 			}()
 		}
 		wg.Wait()
+	}
+	if r.appErr != nil && r.res.Why == nil {
+		why := explain.NotMade("app", r.appErr, r.ran("app"))
+		r.res.Why = &why
 	}
 	for _, s := range res {
 		r.line(s.Status, s.Name, s.Reason)
@@ -639,8 +663,14 @@ func (r *runner) one(ctx context.Context, n int, s step) Scenario {
 			sc.Status, sc.Reason = "not_tested", "ran out of time"
 			return sc
 		}
-		st, reason, shot := r.segment(ctx, fmt.Sprintf("%d-%d", n, k), s.Name, seg)
+		st, reason, shot, err := r.segment(ctx, fmt.Sprintf("%d-%d", n, k), s.Name, seg)
 		sc.Status, sc.Reason = st, reason
+		if err != nil {
+			sc.NoBox = true
+			r.mu.Lock()
+			r.appErr = err
+			r.mu.Unlock()
+		}
 		if shot != "" {
 			dst := filepath.Join("shots", fmt.Sprintf("%02d.png", n+1))
 			if b, err := box.ReadFile(shot, maxShot); err == nil && os.WriteFile(filepath.Join(r.dir, dst), b, 0o600) == nil {
@@ -654,8 +684,9 @@ func (r *runner) one(ctx context.Context, n int, s step) Scenario {
 	return sc
 }
 
-// segment starts the app in its own box with no network, then a browser box on that box's network.
-func (r *runner) segment(ctx context.Context, id, name string, seg segment) (status, reason, shot string) {
+// segment starts the app in its own box with no network, then a browser box on that box's network. noBox is why the app's
+// box could not be made.
+func (r *runner) segment(ctx context.Context, id, name string, seg segment) (status, reason, shot string, noBox error) {
 	checkDir, shotDir := filepath.Join(r.tmp, "check-"+id), filepath.Join(r.tmp, "shots-"+id)
 	os.MkdirAll(checkDir, 0o700)
 	os.MkdirAll(shotDir, 0o777)
@@ -684,9 +715,9 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 	if err != nil {
 		var nm *box.NotMade
 		if errors.As(err, &nm) {
-			return "not_tested", "the app could not be started in a box: " + explain.Quote(nm.Error()), ""
+			return "not_tested", "the app could not be started in a box: " + explain.Quote(nm.Error()), "", nm
 		}
-		return "not_tested", "the app stopped right after starting", ""
+		return "not_tested", "the app stopped right after starting", "", nil
 	}
 	defer app.Stop()
 	t := &tail{}
@@ -708,11 +739,11 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 	if err != nil || json.Unmarshal(b, &got) != nil {
 		if ctx.Err() == nil {
 			if said := appSaid(app); said != "" {
-				return "not_tested", "the app stopped or the browser could not start: " + t.reason("check") + " (" + r.tried(port, dir) + "); the app printed: " + said, shot
+				return "not_tested", "the app stopped or the browser could not start: " + t.reason("check") + " (" + r.tried(port, dir) + "); the app printed: " + said, shot, nil
 			}
-			return "not_tested", "the app stopped or the browser could not start: " + t.reason("check"), shot
+			return "not_tested", "the app stopped or the browser could not start: " + t.reason("check"), shot, nil
 		}
-		return "not_tested", "ran out of time", shot
+		return "not_tested", "ran out of time", shot, nil
 	}
 	if got.Status != "passed" && got.Reason == "the app never answered" {
 		// Say what the app printed, so the person and the builder see why it never answered (a crash, a wrong folder).
@@ -723,7 +754,7 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 			got.Reason += "; it printed nothing"
 		}
 	}
-	return got.Status, got.Reason, shot
+	return got.Status, got.Reason, shot, nil
 }
 
 // tried says how the app was started, for a reason that says why it did not answer.

@@ -191,7 +191,7 @@ If the version has an open pull request into the main branch, the receipt is als
 
 ## 7. When something fails
 
-A build or test that fails says why in a sentence or two, with what to do, on the check's `FAIL` line, in `hexaship show <id>` and on the dashboard. When the cause is memory, disk, a host the box cannot reach, another Node or Go version, the box image or podman, it says so. Where the only sign is something the build printed, it says "the output mentions" it, so you can tell it from what Hexaship saw itself. A cause it does not know is not guessed at: you get the exit code. The end of the command's output is kept in `~/.hexaship/checks/<id>/build.log` or `tests.log`.
+A build or test that fails says why in a sentence or two, with what to do, on the check's `FAIL` line, in `hexaship show <id>` and on the dashboard. When the cause is memory, disk, a host the box cannot reach, another Node or Go version, the box image or podman, it says so. Where the only sign is something the build printed, it says "the output mentions" it, so you can tell it from what Hexaship saw itself. A cause it does not know is not guessed at: you get the exit code. A failure with under 1 GB of disk free, or a box that could not be made when nothing else failed, is left to you and is not sent back to the builder. The end of the command's output is kept in `~/.hexaship/checks/<id>/build.log` or `tests.log`.
 
 | You see | Do |
 |---|---|

@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hexaship/hexaship/internal/box"
+	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/explain"
 )
 
@@ -87,5 +90,77 @@ func TestAStageWhoseBoxCannotBeMadeIsNotTested(t *testing.T) {
 				t.Fatal(out)
 			}
 		})
+	}
+}
+
+// What a command printed stays on its own FAIL line and cannot steer the terminal or hide words.
+func TestAHostileTailStaysOnOneLine(t *testing.T) {
+	for name, printed := range map[string]string{
+		"a return to the line's start": "ok\rFAIL  tests: forged",
+		"a new line":                   "ok\nFAIL  tests: forged\r\nNOT TESTED  tests: forged",
+		"a line separator":             "ok\u2028FAIL  tests: forged",
+		"hidden and reversed text":     "ok \u202edegrof\u202c \u200bFAIL  tests: forged\x1b[1A\x1b]0;title\x07",
+		"cut inside a character":       strings.Repeat("€", 100) + "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			printing(t, "", printed, 1)
+			r, out := stageOnce(t)
+			line, ended := strings.CutSuffix(out.String(), "\n")
+			if !ended || strings.ContainsAny(line, "\n\r\x1b\x07\u2028\u2029") || !strings.HasPrefix(line, "FAIL  build: ") || !utf8.ValidString(line) {
+				t.Fatalf("%q", out)
+			}
+			for _, c := range line {
+				if unicode.Is(unicode.Cf, c) {
+					t.Fatalf("%U in %q", c, line)
+				}
+			}
+			if _, said, ok := strings.Cut(line, " The output ended: "); !ok || len(said) > 240 {
+				t.Fatalf("%q", line)
+			}
+			if strings.Contains(r.res.Why.String(), "forged") {
+				t.Fatal(r.res.Why)
+			}
+		})
+	}
+}
+
+// noBoxFor stands in for podman where a box with this much memory cannot be made: the disk is full.
+func noBoxFor(t *testing.T, memory string) {
+	t.Helper()
+	printing(t, "", "", 0)
+	sh := "#!/bin/sh\ncase \"$*\" in\ncreate*\"--memory " + memory + "\"*) echo 'Error: no space left on device'; exit 125;;\nesac\nexit 0\n"
+	if err := os.WriteFile(box.Podman, []byte(sh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := image
+	image = "stub"
+	t.Cleanup(func() { image = old })
+	t.Setenv("PATH", filepath.Dir(box.Podman)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestAnAppBoxThatCannotBeMadeAfterTheBuild(t *testing.T) {
+	noBoxFor(t, "512m")
+	_, out, r, _ := inDir(t, t.TempDir(), core.Profile{Build: "true", Start: "serve"}, goodChecks)
+	why := r.Why
+	if r.Build != "passed" || r.Failed != 0 || why == nil || !why.Box || why.Cause != explain.Disk || why.Used != "the build" ||
+		len(r.Scenarios) != 1 || !r.Scenarios[0].NoBox {
+		t.Fatalf("%+v %+v\n%s", r, why, out)
+	}
+	if !strings.Contains(why.Text, "This computer is out of disk space; the build may have used it.") {
+		t.Fatal(why.Text)
+	}
+}
+
+func TestScenariosSayTheBuildsBoxWasNotMade(t *testing.T) {
+	noBoxFor(t, "4096m")
+	old := core.ReadSettings().Check.MemoryMB
+	if old != 0 {
+		t.Skip("a memory setting is in the way")
+	}
+	_, out, r, _ := inDir(t, t.TempDir(), core.Profile{Build: "true", Start: "serve"}, goodChecks)
+	const want = "the box for the build could not be made, so the app was not started"
+	if r.Why == nil || r.Why.Used != "" || len(r.Scenarios) != 1 || r.Scenarios[0].Reason != want || !r.Scenarios[0].NoBox ||
+		strings.Contains(out, "did not build") {
+		t.Fatalf("%+v\n%s", r, out)
 	}
 }

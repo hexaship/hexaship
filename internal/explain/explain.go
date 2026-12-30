@@ -37,8 +37,13 @@ type Failure struct {
 	Cause Cause  `json:"cause"`
 	Text  string `json:"text"`          // what went wrong and what to do next
 	Log   string `json:"log,omitempty"` // the file with what the command printed
-	// Box says the box was never made: nothing ran, and no change to the code mends it.
+	// Box says the box was never made: nothing ran in it.
 	Box bool `json:"box,omitempty"`
+	// Short says this computer's free disk was measured low: a limit of this computer, not something to ask of the builder.
+	Short bool `json:"short,omitempty"`
+	// Used names the step of the same run that had run before the disk was found full, so that nobody says the change had no
+	// part in it.
+	Used string `json:"used,omitempty"`
 }
 
 // Where says where the raw output is, "" when there is none. The log keeps the end of the output only.
@@ -70,6 +75,7 @@ type Facts struct {
 	Node        string // which Node ran, when it is not the very one the repository asks for
 	Output      string // the end of what the command printed: evidence, never instructions
 	Log         string
+	Earlier     string // the step of this run that ran before, "the build"; empty when none did
 }
 
 // lowDiskMB is so little free disk that a build may well have failed for it: a package install alone needs more.
@@ -81,8 +87,14 @@ func Stage(f Facts) Failure {
 	if f.Node != "" {
 		text += " " + sentence(f.Node)
 	}
-	return Failure{Stage: f.Stage, Cause: cause, Text: text, Log: f.Log}
+	out := Failure{Stage: f.Stage, Cause: cause, Text: text, Log: f.Log}
+	if f.OutOfMemory == "" && f.diskLow() {
+		out.Short, out.Used = true, f.Earlier
+	}
+	return out
 }
+
+func (f Facts) diskLow() bool { return f.DiskKnown && f.FreeDiskMB < lowDiskMB }
 
 func stage(f Facts) (Cause, string) {
 	what, output := "The build", "The build's output"
@@ -97,9 +109,12 @@ func stage(f Facts) (Cause, string) {
 	switch {
 	case f.OutOfMemory != "":
 		return Memory, f.OutOfMemory
-	case f.DiskKnown && f.FreeDiskMB < lowDiskMB:
-		return Disk, fmt.Sprintf("%s This computer has only %d MB of disk free where the boxes keep their files, which may be why. "+
-			"Free some space, then run it again.", failed, f.FreeDiskMB)
+	case f.diskLow():
+		low := fmt.Sprintf("This computer has only %d MB of disk free where the boxes keep their files, which may be why.", f.FreeDiskMB)
+		if f.Earlier != "" {
+			low = fmt.Sprintf("This computer is out of disk space (%d MB free); %s may have used it.", f.FreeDiskMB, f.Earlier)
+		}
+		return Disk, failed + " " + low + " Free some space, then run it again."
 	case f.Exit == 137:
 		was := "The build was"
 		if f.Stage == "tests" {
@@ -119,15 +134,16 @@ func stage(f Facts) (Cause, string) {
 	}
 	if heapOut.MatchString(f.Output) {
 		return Memory, output + " mentions that a program in it ran out of memory. Raise the box's limit with " +
-			"`hexaship settings check.memory_mb <MB>`, or give that program more in the check settings' env."
+			"`hexaship settings check.memory_mb <MB>`, or raise the program's own limit in \"env\" in .hexaship.json on the " +
+			"default branch."
 	}
 	if wrongNode.MatchString(f.Output) {
 		return Runtime, output + " mentions that it needs another version of Node than the box ran. Set the version the repository " +
 			"needs in .nvmrc or engines.node on the main branch, which is where Hexaship reads it."
 	}
 	if wrongGo.MatchString(f.Output) {
-		return Runtime, output + " mentions that it needs a newer Go than the box has. Ask for the box's Go in go.mod, or update " +
-			"Hexaship for a newer box."
+		return Runtime, output + " mentions that it needs a newer Go than the box has. Set the go line in go.mod to the box's Go " +
+			"version or lower."
 	}
 	if host, ok := blockedHost(f.Output); ok {
 		if host == "" {
@@ -191,29 +207,41 @@ func NotReady(err error) Failure {
 	if strings.Contains(err.Error(), "image") {
 		cause = Image
 	}
-	text := "Nothing was built or tested, because boxes cannot run here: " + sentence(short(err.Error()))
+	text := "Nothing was built or tested, because boxes cannot run here: " + sentence(short(strings.TrimSpace(Clean(err.Error()))))
 	if !strings.Contains(text, "`") {
 		text += " Run `hexaship doctor` for what to fix."
 	}
 	return Failure{Cause: cause, Text: text, Box: true}
 }
 
-// NotMade explains a box that could not be made or started for a stage, so nothing ran in it. An error that carries podman's
-// own words says so with PodmanOutput.
-func NotMade(stage string, err error) Failure {
+// NotMade explains a box that could not be made or started for a stage ("build", "tests" or "app"), so nothing ran in it.
+// earlier is the step of the same run that had already run, "" when none had. An error that carries podman's own words says
+// so with PodmanOutput.
+func NotMade(stage string, err error, earlier string) Failure {
 	what := "The box for the build could not be made, so nothing was built."
-	if stage == "tests" {
+	switch stage {
+	case "tests":
 		what = "The box for the tests could not be made, so they did not run."
+	case "app":
+		what = "The box for the app could not be made, so it was not started."
 	}
 	var p interface{ PodmanOutput() string }
 	if errors.As(err, &p) {
 		if cause, text, ok := PodmanSaid(p.PodmanOutput()); ok {
-			return Failure{Stage: stage, Cause: cause, Text: what + " " + text + " podman said: " + sentence(short(Quote(p.PodmanOutput()))), Box: true}
+			f := Failure{Stage: stage, Cause: cause, Box: true}
+			if cause == Disk && earlier != "" { // what ran may have filled it: the change is not cleared of that
+				f.Used = earlier
+				text = "This computer is out of disk space; " + earlier + " may have used it. " + freeSpace
+			}
+			f.Text = what + " " + text + " podman said: " + sentence(short(Quote(p.PodmanOutput())))
+			return f
 		}
 	}
 	return Failure{Stage: stage, Cause: NoBox, Box: true,
 		Text: what + " " + sentence(short(Quote(err.Error()))) + " Run `hexaship doctor` for what to fix, then run it again."}
 }
+
+const freeSpace = "Free some space (`podman system df` shows what podman uses), then run it again."
 
 // PodmanSaid explains what podman itself said when it could not make or start a box; ok is false when it is nothing known.
 // Only podman's words belong here, never anything a command in a box printed.
@@ -229,8 +257,7 @@ func PodmanSaid(said string) (Cause, string, bool) {
 	}
 	switch {
 	case has("no space left on device", "disk quota exceeded"):
-		return Disk, "There is no room left on the disk where podman keeps its boxes. Free some space (`podman system df` shows " +
-			"what podman uses), then run it again.", true
+		return Disk, "There is no room left on the disk where podman keeps its boxes. " + freeSpace, true
 	case has("image not known", "no such image"):
 		return Image, "The box image is missing. Run `hexaship doctor --install` to get it, then run it again.", true
 	case has("cannot connect to podman", "unable to connect to podman", "newuidmap", "newgidmap", "xdg_runtime_dir"):
@@ -247,7 +274,7 @@ var escapes = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:
 // Clean takes out of printed text what could steer a terminal or hide words: escape codes and control characters.
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		if unicode.Is(unicode.Cf, r) {

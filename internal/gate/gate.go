@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -257,6 +258,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 		if try == tries {
 			return s.stopped(step, reason, all), nil
 		}
+		problems = forBuilder(problems)
 		s.say("Sending %s back to the builder", things(len(withoutLogs(problems))))
 		changed, err := s.fix(ctx, problems)
 		if err != nil {
@@ -273,6 +275,11 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 			s.r.Lesson(ctx, withoutLogs(problems), lessons)
 		}
 	}
+}
+
+// forBuilder leaves out what only the person can act on: a box that could not be made.
+func forBuilder(in []core.Finding) []core.Finding {
+	return slices.DeleteFunc(slices.Clone(in), func(f core.Finding) bool { return f.Step == core.StepNotTested })
 }
 
 func (s *session) sentBack(ctx context.Context, head, why string) error {

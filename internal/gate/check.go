@@ -169,7 +169,28 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		}
 	}
 	out.reason = fmt.Sprintf("The final version did not pass our checks (%d failed, %d not tested).", cr.Failed, cr.NotTested)
+	// A box that was never made says nothing about the change. Its lines are for the person, and are not asked of the builder
+	// when something else did fail.
+	var ours []string
+	if cr.Why != nil && cr.Why.Box {
+		ours = append(ours, cr.Why.Text)
+	}
+	for _, sc := range cr.Scenarios {
+		if sc.NoBox {
+			ours = append(ours, sc.Reason)
+		}
+	}
+	for i, f := range out.findings {
+		if slices.ContainsFunc(ours, func(x string) bool { return strings.HasSuffix(f.Text, ": "+oneLine(x)) }) {
+			out.findings[i].Step = core.StepNotTested
+		}
+	}
 	switch {
+	case cr.Why != nil && cr.Why.Box && cr.Failed > 0: // what failed first, then what could not run
+		if i := slices.IndexFunc(out.findings, func(f core.Finding) bool { return f.Step != core.StepNotTested }); i >= 0 {
+			out.reason += " " + sentence(out.findings[i].Text)
+		}
+		out.reason += " " + cr.Why.String()
 	case cr.Why != nil: // Hexaship's own words for it; what the command printed stays in the findings and the log
 		out.reason += " " + cr.Why.String()
 	case len(out.findings) > 0:
@@ -198,6 +219,9 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	for _, sc := range cr.Scenarios {
 		seen += "\n" + sc.Reason
 	}
+	for _, x := range ours { // podman's words about a box it did not make are not a limit met inside one
+		seen = strings.ReplaceAll(seen, x, "")
+	}
 	// The box ran out of something, or could not be made as the repo asks: the builder cannot mend that by changing the code,
 	// so say what happened and stop.
 	why := explain.BoxLimit(seen)
@@ -207,8 +231,15 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	if cr.Blocked != "" { // nothing ran, the browser checks included, and the change has no say in it
 		why = cr.Blocked + " This comes from the main branch and this computer, not from the change, so it was not sent back to the builder."
 	}
-	if cr.Why != nil && cr.Why.Box { // the box was never made: podman's words about that are not a limit met inside it
+	switch {
+	case cr.Why == nil:
+	case cr.Why.Short: // measured on this computer
+		why = cr.Why.Text + " This is a limit of this computer, so it was not sent back to the builder."
+	case cr.Why.Box && cr.Failed == 0: // with a real failure beside it, the failure still goes to the builder
 		why = cr.Why.Text + " This is about the box on this computer, not the change, so it was not sent back to the builder."
+		if cr.Why.Used != "" {
+			why = cr.Why.Text + " It was not sent back to the builder."
+		}
 	}
 	if why != "" {
 		if cr.Why != nil && cr.Why.Log != "" {

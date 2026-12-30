@@ -244,3 +244,55 @@ func TestTheReasonSaysWhyInOurWords(t *testing.T) {
 		}
 	})
 }
+
+// A full disk or a box that was never made is for the person. A check that really failed beside it is still the builder's,
+// without the lines about the box.
+func TestWhatIsTheComputersAndWhatIsTheBuilders(t *testing.T) {
+	const made = "The box for the tests could not be made, so they did not run. Free some space."
+	run := func(t *testing.T, lines, result string) (*fixture, core.GateResult) {
+		f := newFixture(t, "BROKEN")
+		f.fix = func(dir string) { write(t, dir+"/page.txt", strings.Replace(page, "old line", "BROKEN again", 1)) }
+		write(t, f.checks+"/check.sh", "#!/bin/sh\ndir=$(dirname \"$0\")\n"+lines+"\n"+
+			`echo '{`+result+`,"head":"'$HEXASHIP_CHECK_HEAD'"}' > "$dir/result.json"; exit 1`+"\n")
+		os.Chmod(f.checks+"/check.sh", 0o755)
+		return f, f.blocked("test")
+	}
+	stopped := func(t *testing.T, f *fixture, res core.GateResult) {
+		t.Helper()
+		if len(f.fixes()) != 0 || slices.ContainsFunc(res.Findings, func(f core.Finding) bool { return f.Step != core.StepBox }) {
+			t.Fatalf("%d fixes: %+v", len(f.fixes()), res)
+		}
+	}
+	t.Run("low disk", func(t *testing.T) {
+		f, res := run(t, "echo 'FAIL  tests: The tests failed (exit 1). Free some space.'; echo 'ENOSPC: no space left on device'",
+			`"failed":1,"tests":"failed","why":{"stage":"tests","cause":"disk","short":true,"used":"the build","text":"This computer is out of disk space; the build may have used it. Free some space."}`)
+		stopped(t, f, res)
+		if !strings.HasPrefix(res.Reason, "This computer is out of disk space; the build may have used it.") || strings.Contains(res.Reason, "not the change") ||
+			strings.Contains(res.Reason, "not a mistake in the change") {
+			t.Fatal(res.Reason)
+		}
+	})
+	t.Run("disk full after the build", func(t *testing.T) {
+		f, res := run(t, "echo 'NOT TESTED  tests: "+made+"'",
+			`"not_tested":1,"tests":"not_tested","why":{"stage":"tests","cause":"disk","box":true,"used":"the build","text":"`+made+`"}`)
+		stopped(t, f, res)
+		if res.Reason != made+" It was not sent back to the builder." {
+			t.Fatal(res.Reason)
+		}
+	})
+	t.Run("a failed browser check beside it", func(t *testing.T) {
+		f, res := run(t, "echo 'NOT TESTED  tests: "+made+"'; echo 'FAIL  the page shows the line: no new line'",
+			`"failed":1,"not_tested":1,"tests":"not_tested","why":{"stage":"tests","cause":"disk","box":true,"used":"the build","text":"`+made+`"},`+
+				`"scenarios":[{"name":"the page shows the line","status":"failed","reason":"no new line"}]`)
+		fixes := f.fixes()
+		if len(fixes) == 0 || !strings.Contains(fixes[0].Prompt, "no new line") || strings.Contains(fixes[0].Prompt, "Free some space") {
+			t.Fatalf("%d fixes: %+v", len(fixes), res)
+		}
+		if !strings.Contains(res.Reason, "FAIL the page shows the line: no new line.") || !strings.Contains(res.Reason, "could not be made") ||
+			!slices.ContainsFunc(res.Findings, func(f core.Finding) bool {
+				return f.Step == core.StepNotTested && strings.Contains(f.Text, "could not be made")
+			}) {
+			t.Fatalf("%+v", res)
+		}
+	})
+}
