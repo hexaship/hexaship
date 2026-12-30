@@ -369,7 +369,8 @@ func (r repo) widen(verb string, f found) []Command {
 	case js:
 		if f.tool == "turbo" && f.dir == "" {
 			// Its own command without the filter, when that is all that held it.
-			text := onlyTask(filterFlags.ReplaceAllString(f.text, ""), script)
+			head, tail := beforeDashes(f.text)
+			text := onlyTask(filterFlags.ReplaceAllString(head, "")+tail, script)
 			if !slices.ContainsFunc(calls(text), func(c call) bool { return len(r.narrowedTo(c)) > 0 }) {
 				return []Command{to(text, "")}
 			}
@@ -539,14 +540,22 @@ func (l Learned) byHand(c call) bool {
 // FromAgent is the source of a command that no file of the repo gave.
 const FromAgent = "the agent, from the repo's files"
 
+// BuildsWithTests says an app starts from its source: with a start command and no build, what has to be built is built in
+// front of the tests, for a build command would have to put the app in {out}.
+func BuildsWithTests(p core.Profile) bool { return p.Start != "" && p.Build == "" }
+
 // Sources says, for the install, build and test commands of p, which file each came from.
 func (l Learned) Sources(p core.Profile) map[string]string {
 	out := map[string]string{}
+	build, note := p.Build, ""
+	if BuildsWithTests(p) {
+		build, note = p.Test, " (run before the tests: the app starts from its source)"
+	}
 	for _, s := range []struct {
 		verb string
 		list []Command
 		line []string
-	}{{Install, l.Install, []string{p.Build, p.Test}}, {Build, l.Build, []string{p.Build}}, {Test, l.Test, []string{p.Test}}} {
+	}{{Install, l.Install, []string{p.Build, p.Test}}, {Build, l.Build, []string{build}}, {Test, l.Test, []string{p.Test}}} {
 		var from []string
 		for _, c := range s.list {
 			if slices.ContainsFunc(s.line, func(line string) bool { return Has(line, c) }) && !slices.Contains(from, c.From) {
@@ -556,7 +565,10 @@ func (l Learned) Sources(p core.Profile) map[string]string {
 		switch {
 		case len(from) > 0:
 			out[s.verb] = strings.Join(from, " and ")
-		case s.verb != Install && s.line[0] != "":
+			if s.verb == Build {
+				out[s.verb] += note
+			}
+		case s.verb != Install && s.line[0] != "" && (s.verb != Build || p.Build != ""):
 			out[s.verb] = FromAgent
 		}
 	}

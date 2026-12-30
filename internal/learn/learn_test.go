@@ -323,6 +323,11 @@ func TestWholeRepo(t *testing.T) {
 	l := Read(monorepo("", ""), "main")
 	for line, want := range map[string]string{
 		"pnpm i && turbo run build --filter=...[origin/main] && cp -r x {out}": "pnpm i && turbo run build && cp -r x {out}",
+		"pnpm test -- --filter=[slow]":                                         "pnpm test -- --filter=[slow]",
+		"turbo run test --affected -- --affected":                              "turbo run test -- --affected",
+		`pnpm -w --filter="...[origin/main]" test`:                             "pnpm -w test",
+		"pnpm --workspace-root --filter=[HEAD^1] build":                        "pnpm --workspace-root build",
+		`turbo  run test --affected  --log-order "a  b"`:                       `turbo run test --log-order "a  b"`,
 		`grep -F "[error]" log && tool --affected`:                             `grep -F "[error]" log && tool --affected`,
 		"turbo run test --filter [HEAD^1]":                                     "turbo run test",
 		"(cd a && turbo run build --affected)":                                 "(cd a && turbo run build)",
@@ -395,5 +400,12 @@ func TestACompilerByHandIsNotTheWholeRepo(t *testing.T) {
 		if got := Read(repo, "main").Missed(Build, "npx next build"); got != nil {
 			t.Errorf("%v", got)
 		}
+	}
+}
+
+func TestAFilterAfterDashesStays(t *testing.T) {
+	l := Read(monorepo(steps("pnpm install", "pnpm turbo run build --filter=@acme/web -- --filter=x"), ""), "main")
+	if got := Join(l.Build); got != "pnpm turbo run build -- --filter=x" {
+		t.Error(got)
 	}
 }

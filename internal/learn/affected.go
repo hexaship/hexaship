@@ -17,6 +17,8 @@ var (
 	nxAffected   = regexp.MustCompile(`\bnx(@\S+)?\s+affected(?::([\w-]+))?`)
 	nxRange      = regexp.MustCompile(`\s+--(?:base|head)(?:=|\s+)[^\s)]+|\s+--(?:uncommitted|untracked)\b`)
 	takesRange   = regexp.MustCompile(`^\(*(?:pnpm|turbo|yarn|npm|bun|bunx)(?:@\S+)?$`)
+	dashes       = regexp.MustCompile(`\s--(?:\s|$)`)
+	spaces       = regexp.MustCompile(`"[^"]*"|'[^']*'| {2,}`)
 	rangeVars    = regexp.MustCompile(`\b(?:TURBO_SCM_BASE|TURBO_SCM_HEAD|NX_BASE|NX_HEAD)=\S*\s+`)
 )
 
@@ -25,17 +27,28 @@ func gitRange(v string) bool {
 	return strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(unquote(v), "..."), "^"), "[")
 }
 
+// beforeDashes cuts a command at its --: what follows is for the program it runs.
+func beforeDashes(command string) (head, tail string) {
+	if at := dashes.FindStringIndex(command); at != nil {
+		return command[:at[0]], command[at[0]:]
+	}
+	return command, ""
+}
+
 // wholeRepo is a line of shell with what holds its commands to the changed packages taken out. In a monorepo pnpm, which
 // without a filter runs the top package only, is told to run every one.
 func wholeRepo(line string, monorepo bool) string {
-	return segments.ReplaceAllStringFunc(line, func(s string) string {
+	return segments.ReplaceAllStringFunc(line, func(segment string) string {
+		s, rest := beforeDashes(segment)
 		out, words := s, strings.Fields(s)
+		has := func(any ...string) bool {
+			return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(any, w) })
+		}
 		// --filter, -F and --affected mean something else to other programs, as in grep -F '[x]'.
 		if slices.ContainsFunc(words, func(w string) bool { return takesRange.MatchString(w) }) {
 			out = affectedFlag.ReplaceAllString(gitFilter.ReplaceAllString(s, ""), "$1")
 		}
-		if out != s && monorepo && slices.Contains(words, "pnpm") && !slices.Contains(words, "turbo") && !slices.Contains(words, "nx") &&
-			!slices.Contains(words, "-r") && !slices.Contains(words, "--recursive") && !slices.Contains(words, "install") {
+		if out != s && monorepo && has("pnpm") && !has("turbo", "nx", "install", "-r", "--recursive", "-w", "--workspace-root") {
 			out = strings.Replace(out, "pnpm", "pnpm -r", 1)
 		}
 		if nxAffected.MatchString(out) {
@@ -48,15 +61,30 @@ func wholeRepo(line string, monorepo bool) string {
 			})
 			out = nxRange.ReplaceAllString(out, "")
 		}
-		if out != s {
-			out = rangeVars.ReplaceAllString(out, "")
+		if out == s {
+			return segment
 		}
-		return out
+		out = spaces.ReplaceAllStringFunc(rangeVars.ReplaceAllString(out, ""), func(m string) string {
+			if m[0] == ' ' {
+				return " "
+			}
+			return m // quoted: as written
+		})
+		return out + rest
 	})
 }
 
 // WholeRepo is a proposed line with every affected-only command in it made to run over the whole repo.
 func (l Learned) WholeRepo(line string) string { return wholeRepo(line, len(l.repo.members) > 0) }
+
+// Widened is the source of an agent's command that had an affected-only filter taken out, so the person sees it is not as
+// the agent wrote it.
+func Widened(source string) string {
+	if strings.Contains(source, "no git history") { // already said, for CI's own
+		return source
+	}
+	return source + " (affected-only filter taken out: the box has no git history, so every package is built and tested)"
+}
 
 // unaffected is the whole-repo form of an affected-only command of CI.
 func (r repo) unaffected(verb string, f found) found {

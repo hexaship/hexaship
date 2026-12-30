@@ -530,3 +530,47 @@ func TestProfileRejectsACompilerByHandInAMonorepo(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+// An app that starts from its source has no build command: one would have to fill {out}, or the app starts in an empty
+// folder. What CI builds goes in front of the tests.
+func TestProfileBuildsBeforeTheTestsForAnAppThatRunsFromSource(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build"))
+	const install = "pnpm install --frozen-lockfile"
+	const ci = ".github/workflows/ci.yml"
+	answer := func(test string) core.AgentResult {
+		b, _ := json.Marshal(map[string]any{"build": "", "start": "node apps/api/server.js", "test": test, "env": []any{}})
+		return core.AgentResult{JSON: b}
+	}
+	want := install + " && pnpm turbo run build && pnpm test"
+	// Dropped twice: the host puts it in. Given in the tests at once: taken as it is.
+	for _, replies := range [][]core.AgentResult{{answer("pnpm test"), answer("pnpm test")}, {answer(want)}} {
+		f := &fake{replies: replies}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil || p.Build != "" || p.Test != want || len(f.reqs) != len(replies) {
+			t.Fatalf("%+v %v", p, err)
+		}
+		if got := p.Sources["build"]; got != ci+" (run before the tests: the app starts from its source)" {
+			t.Fatal(got)
+		}
+		if p.Sources["test"] != ci || p.Sources["install"] != ci {
+			t.Fatal(p.Sources)
+		}
+		if len(replies) > 1 && !strings.Contains(f.reqs[1].Prompt, "put it in test, before the tests, leaving build empty") {
+			t.Error(f.reqs[1].Prompt)
+		}
+	}
+}
+
+// The person sees when the agent's own command was changed.
+func TestProfileSaysAnAgentsFilterWasTakenOut(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	delete(list, ".github/workflows/ci.yml")
+	commitFiles(t, clone, list)
+	f := &fake{replies: []core.AgentResult{answer("pnpm turbo run build --affected", "pnpm test")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != "pnpm turbo run build" || !strings.Contains(p.Sources["build"], "affected-only filter taken out") || strings.Contains(p.Sources["test"], "affected") {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
