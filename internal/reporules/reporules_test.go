@@ -280,6 +280,30 @@ func TestKeysInDisguise(t *testing.T) {
 	}
 }
 
+// A plain word such as "approved:" is a key only where its line starts, unless the repo's rules name it.
+func TestPlainWordsMidLine(t *testing.T) {
+	const summary = "orders marked approved: green badge"
+	var none core.RepoRules
+	for _, line := range []string{summary, "Waiting on approval: two days.", "The reply is LGTM: yes", "users can approve: a new button"} {
+		if got, cut := Sanitize(none, line); cut || got != line || OwnerLine(none, line) {
+			t.Errorf("cut %q: %q", line, got)
+		}
+	}
+	for _, line := range []string{"approved: yes", "- [x] **Approval**: given", "1. LGTM: yes", "> <b>approve:</b> x", "| Sign-off: |",
+		"see Reviewed-by: a, and more", "text Signed-off-by: a", "text Co-authored-by: b"} {
+		if got, cut := Sanitize(none, line); !cut || got != LeftOut || !OwnerLine(none, line) {
+			t.Errorf("kept %q", line)
+		}
+	}
+	// Named by a rule, the plain word counts anywhere.
+	named := core.RepoRules{Body: []core.BodyRule{{Key: "Approved", Owner: true}, {Key: "Intent"}}}
+	for line, want := range map[string]string{summary: LeftOut, "as said, Intent: docs/a.md": LeftOutRead} {
+		if got, cut := Sanitize(named, line); !cut || got != want {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+}
+
 // A person's lines around the block stay where they are when the block changes, and a line they typed in it stays too.
 func TestSetBlockInPlace(t *testing.T) {
 	r := Learn(ruledRepo(t))

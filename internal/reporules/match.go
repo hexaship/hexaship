@@ -1,7 +1,8 @@
 package reporules
 
-// Finding a key on a line the way a reader, or a loose check, would see it: behind any markup, anywhere on the line, and
-// written with characters that only look like the plain ones.
+// Finding a key on a line the way a reader, or a loose check, would see it: behind any markup, and written with characters
+// that only look like the plain ones. A hyphenated key, or one the repo's rules name, counts anywhere on the line. A plain
+// word such as "approved:" counts only where the line starts, so that ordinary writing about approvals stays.
 
 import (
 	"html"
@@ -61,6 +62,8 @@ func fold(line string, letters bool) string {
 const gap = "(?:\\]\\([^()]*\\)|[ *_~`|()\\[\\]{}\"'=]|<[^<>]*>)*"
 
 var (
+	// startRe is what may stand before a key that is still where its line starts: bullets, numbers, boxes and markup.
+	startRe = regexp.MustCompile("^(?:\\[x\\]|\\d+[.)]|<[^<>]*>|[ *_~`|()\\[\\]{}\"'>#+=/•·◦-])*$")
 	gapRe   = regexp.MustCompile("^" + gap + ":")
 	tokenRe = regexp.MustCompile(`([\p{L}\p{N}-]+)` + gap + ":")
 )
@@ -69,7 +72,7 @@ var (
 // the line, folded.
 type keyHit struct{ key, rest string }
 
-// keyHits finds every owner key and every key the repo's checks read that line holds, wherever it stands.
+// keyHits finds the owner keys and the keys the repo's checks read that line holds, each where it counts.
 func keyHits(r core.RepoRules, line string) []keyHit {
 	keys := slices.Clone(ownerKeys)
 	for _, b := range r.Body {
@@ -79,6 +82,7 @@ func keyHits(r core.RepoRules, line string) []keyHit {
 	var out []keyHit
 	for _, key := range keys {
 		low := strings.ToLower(key)
+		anywhere := strings.Contains(key, "-") || slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, key) })
 		for from := 0; ; {
 			i := strings.Index(f[from:], low)
 			if i < 0 {
@@ -86,7 +90,7 @@ func keyHits(r core.RepoRules, line string) []keyHit {
 			}
 			i += from
 			from = i + 1
-			if i > 0 && asciiWord(rune(f[i-1])) { // part of a longer word
+			if i > 0 && asciiWord(rune(f[i-1])) || !anywhere && !startRe.MatchString(f[:i]) { // part of a longer word, or of a sentence
 				continue
 			}
 			if m := gapRe.FindString(f[i+len(low):]); m != "" {
