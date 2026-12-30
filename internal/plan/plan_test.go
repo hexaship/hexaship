@@ -393,3 +393,85 @@ func TestPlanPromptCarriesThePlannersSoul(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// commitFiles puts files on the origin's main branch.
+func commitFiles(t *testing.T, clone string, list map[string]string) {
+	t.Helper()
+	gitRun(t, clone, "checkout", "-q", "a.txt")
+	for name, body := range list {
+		os.MkdirAll(filepath.Dir(filepath.Join(clone, name)), 0o755)
+		os.WriteFile(filepath.Join(clone, name), []byte(body), 0o644)
+		gitRun(t, clone, "add", name)
+	}
+	gitRun(t, clone, "commit", "-q", "-m", "more")
+	gitRun(t, clone, "push", "-q", "origin", "HEAD:main")
+}
+
+func monorepo(ciBuild string) map[string]string {
+	return map[string]string{
+		"package.json":                   `{"scripts":{"build":"turbo run build","test":"turbo run test"}}`,
+		"pnpm-lock.yaml":                 "lockfileVersion: '9.0'\n",
+		"pnpm-workspace.yaml":            "packages:\n  - apps/*\n  - packages/*\n",
+		"turbo.json":                     `{"tasks":{"build":{},"test":{}}}`,
+		"apps/web/package.json":          `{"name":"@acme/web","scripts":{"build":"next build","test":"vitest run"}}`,
+		"apps/api/package.json":          `{"name":"@acme/api","scripts":{"build":"tsc","test":"vitest run"}}`,
+		"packages/renderer/package.json": `{"name":"@acme/renderer","scripts":{"build":"tsc"}}`,
+		".github/workflows/ci.yml": "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: pnpm install --frozen-lockfile\n" +
+			"      - run: " + ciBuild + "\n      - run: pnpm test\n",
+	}
+}
+
+func answer(build, test string) core.AgentResult {
+	b, _ := json.Marshal(map[string]any{"build": build, "start": "", "test": test, "env": []any{}})
+	return core.AgentResult{JSON: b}
+}
+
+func TestProfileHoldsAMonorepoToEveryPackage(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build --filter=@acme/web"))
+	const install = "pnpm install --frozen-lockfile"
+	narrow, whole := answer(install+" && pnpm turbo run build --filter=@acme/web", "pnpm test"), answer(install+" && pnpm turbo run build", "pnpm test")
+
+	// One app is rejected and asked again.
+	f := &fake{replies: []core.AgentResult{narrow, whole}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != install+" && pnpm turbo run build" || p.Test != "pnpm test" || len(f.reqs) != 2 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, want := range []string{`"run": "pnpm turbo run build"`, `"from": ".github/workflows/ci.yml"`, "apps/api", "packages/renderer"} {
+		if !strings.Contains(f.reqs[0].Prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+	if p.Sources["build"] != ".github/workflows/ci.yml" || p.Sources["test"] != ".github/workflows/ci.yml" || p.Sources["install"] == "" || len(p.Packages) != 3 {
+		t.Fatalf("%v %v", p.Sources, p.Packages)
+	}
+
+	// Twice the same: with no app to start, the host puts in what CI runs.
+	f = &fake{replies: []core.AgentResult{narrow, narrow}}
+	if p, err = New(f).Profile(context.Background(), clone, "main", "claude"); err != nil || p.Build != install+" && pnpm turbo run build" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if !strings.Contains(f.reqs[1].Prompt, "was rejected: the CI pipeline runs `pnpm turbo run build`") {
+		t.Error(f.reqs[1].Prompt)
+	}
+
+	// A filter beside CI's commands still leaves packages out, and is never taken.
+	web := answer(install+" && pnpm turbo run build", "pnpm test")
+	web.JSON = json.RawMessage(`{"build":"pnpm --filter web build && cp -r apps/web/.next {out}","start":"next start","test":"pnpm test","env":[]}`)
+	f = &fake{replies: []core.AgentResult{web, web}}
+	if _, err = New(f).Profile(context.Background(), clone, "main", "claude"); err == nil || !strings.Contains(err.Error(), "leaves out @acme/") {
+		t.Fatal(err)
+	}
+}
+
+func TestProfileTakesTheTestsCIRuns(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, map[string]string{"go.mod": "module example/app\n",
+		".github/workflows/ci.yml": "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: go test ./...\n"})
+	f := &fake{replies: []core.AgentResult{answer("", "go test ./pkg"), answer("", "go test ./pkg")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Test != "go test ./..." || p.Sources["test"] != ".github/workflows/ci.yml" || len(p.Packages) != 0 {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

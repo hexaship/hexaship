@@ -54,6 +54,8 @@ The `box` sizes are for the agents' boxes (planner, builder, reviewer). The boxe
 
 `.hexaship.json` says how a repo is built, started and tested. Hexaship reads it from your main branch, never from the change being checked. While main has none, it reads `~/.hexaship/profiles/<owner>/<repo>.json` (names in lower case), which `hexaship init` or `hexaship setup` writes. You may edit that file; no agent's container can reach it. The first job's pull request adds a copy of it to the repo. Once main has `.hexaship.json`, main's is used and the file on this computer is ignored.
 
+What `init` proposes comes from your CI workflows first ([how](quickstart.md#3-check-the-settings)). Where a command came from is shown when it is proposed (`sources` and `packages` with `--json`); it is not saved in the file.
+
 `hexaship doctor` shows which is in use: `main`, or `local: <path>`. `hexaship status` says when a file is saved on this computer for the repo you are in.
 
 ## Package installs in a box

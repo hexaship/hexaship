@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+
+### New
+
+- **Commands from your CI.** `hexaship init` takes the install, build and test commands from your repository's GitHub Actions workflows, and says which file each came from. Without CI it reads `package.json`, `turbo.json` and the `Makefile`, and the lockfile says which package manager installs.
+
+### Fixed
+
+- In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
+
 ## 0.1.1
 
 For Linux (amd64, arm64) and Mac (Apple silicon). Released through the new release gate (docs/releasing.md); its report for this commit is attached to the release.

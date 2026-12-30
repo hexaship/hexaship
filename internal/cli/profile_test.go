@@ -236,3 +236,31 @@ type brokenBase struct{ engine.Workspace }
 func (brokenBase) ReadBase(context.Context, string, string, string) ([]byte, error) {
 	return nil, errors.New("git ls-remote: could not resolve host")
 }
+
+// init says which file each command came from, and which packages of a monorepo are covered.
+func TestInitSaysWhereTheCommandsCameFrom(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.Profile = ""
+	s.h.Plan.Sources = map[string]string{"build": ".github/workflows/ci.yml", "test": "package.json"}
+	s.h.Plan.Packages = []core.Package{{Name: "@acme/api", Dir: "apps/api"}, {Name: "@acme/web", Dir: "apps/web"}}
+	m := s.json("init", "--json")
+	got, _ := json.Marshal([]any{m["sources"], m["packages"]})
+	if want := `[{"build":".github/workflows/ci.yml","test":"package.json"},[{"dir":"apps/api","name":"@acme/api"},{"dir":"apps/web","name":"@acme/web"}]]`; string(got) != want {
+		t.Fatalf("%s", got)
+	}
+	path, _ := core.LocalProfilePath("acme/app")
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "apps/api") || strings.Contains(string(b), "ci.yml") {
+		t.Fatalf("the sources are shown, not saved: %s", b)
+	}
+	// What is saved was not proposed now: nothing to say.
+	if m = s.json("init", "--json"); m["sources"] != nil || m["packages"] != nil {
+		t.Fatalf("%v", m)
+	}
+	os.Remove(path)
+	s.code(0, "init")
+	for _, want := range []string{"build   from .github/workflows/ci.yml", "tests   from package.json", "each to be built and tested: apps/api, apps/web"} {
+		if !strings.Contains(s.out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, s.out)
+		}
+	}
+}

@@ -11,6 +11,7 @@
 | `agent` | running claude and codex in a box | open claude's login, renew any login, or put a login file in a box |
 | `relay` | the way out of an agent box to its AI provider | forward anything but a model call; log a token |
 | `plan` | prompts for plan, checks and profile | run code |
+| `learn` | what a repo's committed files say about installing, building and testing it: workflows (the one reader of them, also for `repocheck`), lockfile, workspace settings | run anything; take a command from a change (it reads the default branch) |
 | `check` | builds, starts and uses the app in a browser; runs repo tests | pass when something was not tested |
 | `roadmap` | a goal as milestones and tickets: the saved draft, and publishing exactly that after a yes | publish without a yes |
 | `repocheck` | what keeps a repo's changes from being proven: measured on the host from the default branch and GitHub, by its own reads and by the pinned OpenSSF Scorecard binary (run on the host, not in a box, with your full `gh` sign-in token: see rule 3), explained by one read-only agent | write to the repo or GitHub; read a pull request or a job's copy; let the agent change a finding or add one without a file and line |

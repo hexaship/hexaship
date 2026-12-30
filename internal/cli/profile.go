@@ -15,6 +15,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/github"
+	"github.com/hexaship/hexaship/internal/learn"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -118,8 +119,9 @@ func savedLine(base string, already bool) string {
 type localSaved struct {
 	path      string
 	raw       []byte
-	written   bool // saved now; otherwise it was there
-	fromDraft bool // the person said yes to the file in their folder
+	written   bool          // saved now; otherwise it was there
+	fromDraft bool          // the person said yes to the file in their folder
+	proposed  core.Proposal // what was read from the repo, when one was proposed now
 	notes     []string
 }
 
@@ -161,8 +163,8 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 	if err != nil {
 		return s, noProposal(err)
 	}
-	b, _ := jsonIndent(p)
-	s.raw = []byte(string(b) + "\n")
+	b, _ := jsonIndent(p.Profile)
+	s.raw, s.proposed = []byte(string(b)+"\n"), p
 	if draft != nil {
 		if canAsk {
 			fmt.Fprintf(a.Out, "\nProposed from %s:\n%s\nThe %s in this folder, which is in no commit:\n%s\n", r.base, s.raw, core.ProfileFile, draft)
@@ -184,6 +186,25 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 	}
 	s.written = true
 	return s, nil
+}
+
+// showSources says, under a new proposal, which file each command came from, and in a monorepo which packages a change is
+// built and tested in. The person checks it before anything is used.
+func (a *App) showSources(p core.Proposal) {
+	line := func(s string) { a.noteLine("  "+s, s) }
+	for _, k := range []struct{ key, label string }{{learn.Install, "install"}, {learn.Build, "build"}, {learn.Test, "tests"}} {
+		if from := p.Sources[k.key]; from != "" {
+			line(fmt.Sprintf("%-7s from %s", k.label, dropControls(from)))
+		}
+	}
+	if len(p.Packages) == 0 {
+		return
+	}
+	var dirs []string
+	for _, m := range p.Packages {
+		dirs = append(dirs, dropControls(m.Dir))
+	}
+	line("Packages in this repo, each to be built and tested: " + strings.Join(dirs, ", "))
 }
 
 // folderDraft is the .hexaship.json at the top of the checkout while the default branch has none. draft is set only when it

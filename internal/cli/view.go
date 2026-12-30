@@ -942,6 +942,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		return 1, cannotTell(checksErr)
 	}
 	var saved localSaved
+	var learned core.Proposal // where a new proposal's commands were read from
 	proposal, written := string(existing), false
 	if local {
 		var err error
@@ -949,6 +950,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 			return 1, err
 		}
 		path, proposal, written, a.localProfile = saved.path, string(saved.raw), saved.written, true
+		if written && !saved.fromDraft {
+			learned = saved.proposed
+		}
 	} else if len(existing) == 0 {
 		have, err := a.readyTools(ctx, tools)
 		if err != nil {
@@ -958,8 +962,8 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		if err != nil {
 			return 1, noProposal(err)
 		}
-		b, _ := jsonIndent(p)
-		proposal = string(b) + "\n"
+		b, _ := jsonIndent(p.Profile)
+		proposal, learned = string(b)+"\n", p
 		if err := os.WriteFile(path, []byte(proposal), 0o644); err != nil {
 			return 1, err
 		}
@@ -972,6 +976,12 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 			"next": "git add .hexaship.json && git commit -m \"Add .hexaship.json\""}
 		if local || !a.uncommitted(ctx) { // nothing to commit: kept on this computer, or committed and unchanged
 			out["next"] = firstBuild
+		}
+		if len(learned.Sources) > 0 {
+			out["sources"] = learned.Sources
+		}
+		if len(learned.Packages) > 0 {
+			out["packages"] = learned.Packages
 		}
 		if local {
 			out["profile_source"] = "local"
@@ -1003,6 +1013,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		} else {
 			a.showProposal("\n"+title+":", proposal)
 		}
+		a.showSources(learned)
 		a.row(passed, "Check settings", savedLine(checks.base, !written))
 		if a.ui == nil || !a.inSetup {
 			a.noteLine("  File: "+path+" (test values only in env, never secrets: it goes into your repo).", "File: "+path+" (test values only in env, never secrets: it goes into your repo).")
@@ -1022,6 +1033,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 	} else {
 		a.showProposal("\n.hexaship.json already exists, left as it is:", proposal)
 	}
+	a.showSources(learned)
 	if !a.inSetup {
 		a.initNext(ctx, tools, gh)
 	}

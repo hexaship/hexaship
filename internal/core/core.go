@@ -182,6 +182,21 @@ type Profile struct {
 	Env   map[string]string `json:"env"`   // test-only values, never secrets
 }
 
+// Proposal is a proposed Profile and where its commands were read from. Only the Profile is saved.
+type Proposal struct {
+	Profile
+	// Sources names, for "install", "build" and "test", the file each command came from.
+	Sources map[string]string
+	// Packages are the parts of a repo that holds several (a monorepo): a change to any of them is built and tested.
+	Packages []Package
+}
+
+// Package is one part of a monorepo.
+type Package struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
 var (
 	ErrNotFound    = errors.New("not found")
 	ErrNotSignedIn = errors.New("not signed in")
@@ -256,7 +271,7 @@ type Planner interface {
 	ChecksWithNotes(ctx context.Context, j *Job) (checks json.RawMessage, notes []string, err error)
 	// Profile proposes a .hexaship.json for a repo that has none, from the committed files of the base branch on GitHub;
 	// with no base, from those of the checkout's HEAD.
-	Profile(ctx context.Context, repoDir, base, tool string) (Profile, error)
+	Profile(ctx context.Context, repoDir, base, tool string) (Proposal, error)
 }
 
 type GateRequest struct {

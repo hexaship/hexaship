@@ -280,12 +280,15 @@ func (a *Agents) Requests() []core.AgentRequest {
 }
 
 type Planner struct {
-	mu          sync.Mutex
-	PlanFn      func(ctx context.Context, j *core.Job) (core.Plan, error)
-	ChecksFn    func(ctx context.Context, j *core.Job) (json.RawMessage, error)
-	Notes       []string   // returned with the checks, as dropped checks
-	PlanJobs    []core.Job // copies of every job handed to Plan or ChecksWithNotes
-	ProfileFn   func(ctx context.Context, repoDir, tool string) (core.Profile, error)
+	mu        sync.Mutex
+	PlanFn    func(ctx context.Context, j *core.Job) (core.Plan, error)
+	ChecksFn  func(ctx context.Context, j *core.Job) (json.RawMessage, error)
+	Notes     []string   // returned with the checks, as dropped checks
+	PlanJobs  []core.Job // copies of every job handed to Plan or ChecksWithNotes
+	ProfileFn func(ctx context.Context, repoDir, tool string) (core.Profile, error)
+	// Sources and Packages are what was read from the repo's files, shown with the proposal.
+	Sources     map[string]string
+	Packages    []core.Package
 	ProfileBase []string // the base each Profile call was asked for
 	PlanCalls   int
 	ChecksCalls int
@@ -323,14 +326,15 @@ func (p *Planner) Jobs() []core.Job {
 	return append([]core.Job(nil), p.PlanJobs...)
 }
 
-func (p *Planner) Profile(ctx context.Context, repoDir, base, tool string) (core.Profile, error) {
+func (p *Planner) Profile(ctx context.Context, repoDir, base, tool string) (core.Proposal, error) {
 	p.mu.Lock()
 	p.ProfileBase = append(p.ProfileBase, base)
 	p.mu.Unlock()
 	if p.ProfileFn != nil {
-		return p.ProfileFn(ctx, repoDir, tool)
+		pr, err := p.ProfileFn(ctx, repoDir, tool)
+		return core.Proposal{Profile: pr, Sources: p.Sources, Packages: p.Packages}, err
 	}
-	return core.Profile{Build: "make", Start: "make run", Test: "make test"}, nil
+	return core.Proposal{Profile: core.Profile{Build: "make", Start: "make run", Test: "make test"}, Sources: p.Sources, Packages: p.Packages}, nil
 }
 
 // ---- workspace and checker

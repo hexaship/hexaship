@@ -14,6 +14,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/github"
+	"github.com/hexaship/hexaship/internal/learn"
 )
 
 func TestTestsSeen(t *testing.T) {
@@ -194,8 +195,8 @@ func TestPullRequestBranchFilters(t *testing.T) {
 		"    branches-ignore:\n      - dev\n":   true,
 		"    paths:\n      - src/**\n":          true,
 	} {
-		w := readWorkflow("ci.yml", "on:\n  push:\n    branches: [other]\n  pull_request:\n"+filter+"jobs: {}\n")
-		if got := w.covers("main"); got != want {
+		w := learn.ReadWorkflow("ci.yml", "on:\n  push:\n    branches: [other]\n  pull_request:\n"+filter+"jobs: {}\n")
+		if got := w.Covers("main"); got != want {
 			t.Errorf("%q: %v, want %v (%+v)", filter, got, want, w)
 		}
 	}
@@ -222,7 +223,7 @@ func TestRunsTestsComparesWholeCommands(t *testing.T) {
 		{"./scripts/test.sh", "shellcheck scripts/test.sh", false},
 		{"cd web && ./check.sh", "cd web && ./check.sh", true},
 	} {
-		w := []workflow{{name: "ci.yml", runs: []runLine{{1, c.ci}}}}
+		w := []learn.Workflow{{Name: "ci.yml", Runs: []learn.RunLine{{Line: 1, Text: c.ci}}}}
 		if _, got := runsTests(w, c.command); got != c.want {
 			t.Errorf("%q in %q: %v, want %v", c.command, c.ci, got, c.want)
 		}

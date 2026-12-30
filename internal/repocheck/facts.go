@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/hexaship/hexaship/internal/learn"
 )
 
 func reviewFinding(ctx context.Context, gh GitHub, remote, base string) Finding {
@@ -25,19 +27,6 @@ func reviewFinding(ctx context.Context, gh GitHub, remote, base string) Finding 
 		f.Fix = "Ask a repo admin to look at Settings > Rules for " + base + "."
 	}
 	return f
-}
-
-// readFile reads one plain file of the export; what is not there or too big is empty.
-func readFile(files fs.FS, name string) string {
-	fi, err := fs.Stat(files, name)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4<<20 {
-		return ""
-	}
-	b, err := fs.ReadFile(files, name)
-	if err != nil {
-		return ""
-	}
-	return string(b)
 }
 
 // repoFiles lists the files up to three folders deep, leaving out what other people wrote and test data.
@@ -65,11 +54,6 @@ func repoFiles(files fs.FS) []string {
 	return out
 }
 
-type packageJSON struct {
-	Dependencies    map[string]any `json:"dependencies"`
-	DevDependencies map[string]any `json:"devDependencies"`
-}
-
 var (
 	goRequire = regexp.MustCompile(`(?m)^require\b`)
 	// name -> the lockfiles that pin it; any one of them, beside it or in a folder above, counts.
@@ -95,12 +79,12 @@ func lockfileFinding(files fs.FS) Finding {
 		}
 		switch path.Base(p) {
 		case "go.mod":
-			if !goRequire.MatchString(readFile(files, p)) {
+			if !goRequire.MatchString(learn.ReadFile(files, p)) {
 				continue // nothing to pin
 			}
 		case "package.json":
-			var pj packageJSON
-			if json.Unmarshal([]byte(readFile(files, p)), &pj) != nil {
+			var pj learn.PackageJSON
+			if json.Unmarshal([]byte(learn.ReadFile(files, p)), &pj) != nil {
 				unread = append(unread, p)
 				continue
 			}
@@ -180,8 +164,8 @@ func browserFinding(files fs.FS, set inUse, base string) Finding {
 			continue
 		}
 		if file == "package.json" {
-			var pj packageJSON
-			if json.Unmarshal([]byte(readFile(files, name)), &pj) != nil {
+			var pj learn.PackageJSON
+			if json.Unmarshal([]byte(learn.ReadFile(files, name)), &pj) != nil {
 				continue
 			}
 			has := func(dep string) bool {
@@ -197,10 +181,10 @@ func browserFinding(files fs.FS, set inUse, base string) Finding {
 			}
 			continue
 		}
-		if re := webText[file]; re != nil && re.MatchString(readFile(files, name)) {
+		if re := webText[file]; re != nil && re.MatchString(learn.ReadFile(files, name)) {
 			web = append(web, name)
 		}
-		if re := browserText[file]; re != nil && re.MatchString(readFile(files, name)) {
+		if re := browserText[file]; re != nil && re.MatchString(learn.ReadFile(files, name)) {
 			tested = append(tested, name)
 		}
 	}
