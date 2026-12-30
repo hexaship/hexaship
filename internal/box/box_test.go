@@ -523,7 +523,7 @@ func TestBoxLogsAreCapped(t *testing.T) {
 // The relay answers requests made to the proxy itself; a request to be forwarded elsewhere never reaches it.
 func TestRelayTakesOnlyRequestsMadeToIt(t *testing.T) {
 	var got []string
-	px, err := startProxy(nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = append(got, r.URL.Path) }))
+	px, err := startProxy(nil, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = append(got, r.URL.Path) }), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

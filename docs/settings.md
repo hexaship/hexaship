@@ -119,6 +119,22 @@ Bun and PDM have not been tried.
 
 Yarn 1 also writes the box's local address (`127.0.0.1:3128`) into a `yarn.lock` it creates. The gate looks for that address in the lock files a change adds or changes (yarn, bun, npm, pnpm, uv, Pipfile, poetry, Cargo, and pip's requirements and constraints files; not links, and not settings files such as `.npmrc` or `pip.conf`), sends it back to the builder, and pushes nothing while it is there.
 
+### Downloads from another host
+
+A build or test that needs a host which is not on the lists above, such as one a postinstall script downloads a binary from, fails. The first time a host comes up for a repo, the job stops and asks you, naming the host and what tried to reach it. It is not sent back to the builder. Later jobs only mention it.
+
+Allowing it, for that repo only: run `hexaship allow-host files.example.org` in the repo's folder and type `yes`, or press the button on the job's page in the dashboard. Words passed on with `--said` are not accepted, and an agent is refused. `hexaship allow-host` lists what is allowed, and `hexaship allow-host --remove files.example.org` takes it back. The answer is kept in `~/.hexaship/hosts/`, outside every repo and box.
+
+What a yes means: Hexaship downloads files from that host for that repo's boxes, with `GET` and `HEAD` only. The only thing from the box it sends there is each file's address: no headers, no query, no body. Anyone who can change the repo's build can then make it download from that host, and can put words of their own in those addresses, so allow only hosts you trust.
+
+There is still no connection from the box to the host, so the build has to ask Hexaship for the file, at `http://127.0.0.1:3128/_host/<host>/<path>` in place of `https://<host>/<path>`. Set that in the `env` or `build` of the [check settings](#check-settings-of-a-repo). Many tools take a download address from the environment, for example:
+
+```json
+"env": { "ELECTRON_MIRROR": "http://127.0.0.1:3128/_host/files.example.org/electron/" }
+```
+
+A download address with no setting for it cannot be used this way. A redirect is followed only over `https` to a host that is allowed too; you are asked about the other one. A host must be one exact name on port 443: no IP address, no `*`, and no name that leads to your computer or private network. Hosts known to take uploads, shared storage such as `storage.googleapis.com`, AI providers and the registries Hexaship already fetches from are refused.
+
 ## Jobs over the limit
 
 A job over the limit is started and waits: `status` says it waits for a free slot and why, and `status --json` has `"queued": true`. It starts by itself when a running job finishes or needs you. Waiting jobs start in the order they queued, and a new job never jumps ahead of one that waits. A job that comes back for a slot (after it needed you, or a merge that goes back to checking) joins at the back. A waiting job whose process was stopped or got stuck is passed over after a few seconds. Merging after your yes does not wait. `stop` and `stop --all` work on a waiting job too.

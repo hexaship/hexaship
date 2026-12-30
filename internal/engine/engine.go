@@ -734,7 +734,7 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 			bj.Memory = e.notes(ctx, j)
 		}
 		req := core.AgentRequest{Tool: j.Builder, Model: core.RoleModel("builder", j.Builder), Dir: j.WorkDir,
-			Prompt: builderPrompt(&bj, note, j.SessionID != "")}
+			Prompt: builderPrompt(&bj, note, j.SessionID != ""), Repo: j.Remote}
 		if j.SessionID != "" {
 			req.Resume = j.SessionID
 		}
@@ -744,6 +744,9 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 		}
 		e.note(ctx, j.ID, modelEvent, builderSaid+receipt.Named(req.Tool, res.Model))
 		e.note(ctx, j.ID, profileEvent, builderSaid+core.RoleSoul("builder").Name)
+		for _, host := range res.Blocked { // said, not asked: the checks ask when the build or tests need it
+			e.note(ctx, j.ID, "info", "blocked: "+host+" (the builder's box tried to reach it; Hexaship does not fetch from it)")
+		}
 		if _, err := e.upd(ctx, j.ID, func(j *core.Job) {
 			if res.SessionID != "" {
 				j.SessionID = res.SessionID
@@ -942,7 +945,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 			return false, help(r)
 		}
 		if slices.ContainsFunc(res.Findings, func(f core.Finding) bool { return f.Step == core.StepBox }) {
-			return false, help(r + " Once the box has what the check needs (room, a raised limit), run `hexaship retry " + j.ID + "` to check the same version " +
+			return false, help(r + " Once the box has what the check needs (room, a raised limit, a host you allow), run `hexaship retry " + j.ID + "` to check the same version " +
 				"again; if the change itself has to work differently, run `hexaship retry " + j.ID + " --note \"what to change\"`.")
 		}
 		if res.Step != "" {

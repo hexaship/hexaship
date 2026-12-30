@@ -43,6 +43,7 @@ Pull requests
 Tools
   dashboard   Open a page of your jobs in the browser
   settings    Choose who runs your jobs and what Hexaship may do without asking
+  allow-host  Let a repo's builds download from one more host
   memory      See and switch the notes kept for each project
   mcp         Let an agent use Hexaship over MCP
 

@@ -39,7 +39,10 @@ func (e *LocalProfileError) Error() string {
 
 // LocalProfilePath is the file for remote ("owner/name"): a folder for each owner, so no two repos share one. GitHub ignores
 // case in both names, so the path does too.
-func LocalProfilePath(remote string) (string, error) {
+func LocalProfilePath(remote string) (string, error) { return repoFile("profiles", remote) }
+
+// repoFile is remote's file in Home/dir.
+func repoFile(dir, remote string) (string, error) {
 	owner, name, ok := strings.Cut(strings.ToLower(remote), "/")
 	for _, part := range []string{owner, name} {
 		ok = ok && repoPart.MatchString(part) && part != "." && part != ".."
@@ -47,7 +50,7 @@ func LocalProfilePath(remote string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%q is not a repo name", remote)
 	}
-	return filepath.Join(Home(), "profiles", owner, name+".json"), nil
+	return filepath.Join(Home(), dir, owner, name+".json"), nil
 }
 
 func readLocalProfile(remote string) (raw []byte, path string, err error) {

@@ -181,6 +181,9 @@ type Profile struct {
 	Start string            `json:"start"` // starts the web app on $PORT; empty when there is no page
 	Test  string            `json:"test"`  // the repo's own tests
 	Env   map[string]string `json:"env"`   // test-only values, never secrets
+	// Repo is "owner/name", set by the host so a check box can reach the hosts a person allowed for it (hosts.go). A
+	// repo's own file cannot set it.
+	Repo string `json:"-"`
 }
 
 // Proposal is a proposed Profile and where its commands were read from. Only the Profile is saved.
@@ -266,6 +269,8 @@ type AgentRequest struct {
 	Resume   string
 	ReadOnly bool
 	NoRun    bool // the material is untrusted: take away the tool's means to run commands or fetch pages, where it has a switch
+	// Repo, "owner/name", gives a builder's box the hosts a person allowed for that repo (hosts.go).
+	Repo string
 }
 
 type AgentResult struct {
@@ -275,6 +280,8 @@ type AgentResult struct {
 	// Model is the model the run used, by name: the one the tool reported, else the one it was told to use; empty when the tool
 	// chose its own and did not say.
 	Model string
+	// Blocked are the hosts the run's box asked for and was not given.
+	Blocked []string
 }
 
 // Agents runs the person's own signed-in tools, walled off from Home and from GitHub logins.

@@ -274,6 +274,7 @@ func (c Checker) check(ctx context.Context, repoDir string, o Options) (*Report,
 	defer root.Close()
 	files := root.FS()
 	set := settings(files, remote, base)
+	set.Profile.Repo = remote // its boxes get the hosts a person allowed for it
 	r := &Report{Repo: remote, Base: base, SHA: sha, Settings: set.source, File: set.file}
 	if set.ignored != "" {
 		r.Notes = append(r.Notes, base+" has "+core.ProfileFile+", so the settings in "+set.ignored+" are ignored.")

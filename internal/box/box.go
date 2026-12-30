@@ -8,7 +8,8 @@
 // small allow-list proxy that runs inside this process (see proxy.go), reached as 127.0.0.1:3128 through socat in the image.
 // The proxy tunnels only to the listed host names on port 443, checks the TLS server name, and refuses private addresses, so
 // the container cannot reach localhost services, the LAN or any other site. npm, PyPI and crates.io take uploads, so there is
-// no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). An
+// no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). A
+// host a person allowed for the repo is fetched the same way (hosts.go). An
 // agent's box also gets a Relay on the same address: the only way to its AI provider.
 //
 // Known limits: what a box asks for is itself sent out (a package name reaches the registry); the kernel is shared with the host (rootless, seccomp and dropped capabilities are the
@@ -74,14 +75,18 @@ type Mount struct {
 }
 
 type Spec struct {
-	Image    string // default DefaultImage
-	Mounts   []Mount
-	Dir      string // working folder inside the box
-	Env      map[string]string
-	Cmd      []string
-	Net      Net
-	Relay    http.Handler  // served to the box at RelayAddr; needs NetAgent
-	NetOf    string        // join the network of this running box instead (shares its localhost); Net is then ignored
+	Image  string // default DefaultImage
+	Mounts []Mount
+	Dir    string // working folder inside the box
+	Env    map[string]string
+	Cmd    []string
+	Net    Net
+	Relay  http.Handler // served to the box at RelayAddr; needs NetAgent
+	NetOf  string       // join the network of this running box instead (shares its localhost); Net is then ignored
+	// Repo, "owner/name", gives a box with a network the files of the hosts a person allowed for that repo (hosts.go).
+	Repo string
+	// Blocks, when set, is told what the box asked for and did not get.
+	Blocks   *Blocks
 	Name     string        // container name; random when empty
 	Timeout  time.Duration // how long the box may run, counted from when it is made
 	MemoryMB int
@@ -432,7 +437,7 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		// Joining another box's network needs its user namespace too, or the kernel refuses to mount /sys.
 		network, userns = "container:"+s.NetOf, "--userns=container:"+s.NetOf
 	case s.Net != NetNone:
-		px, err := startProxy(hostsFor(s.Net), s.Relay)
+		px, err := startProxy(hostsFor(s.Net), allowedFor(s.Repo), s.Relay, s.Blocks)
 		if err != nil {
 			return fail(err)
 		}

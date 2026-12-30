@@ -39,3 +39,10 @@ func SetPrepareSlow(d time.Duration) (restore func()) {
 	prepareSlow = d
 	return func() { prepareSlow = old }
 }
+
+// SetHostLookup replaces the looking up of a host that is being allowed; the func restores it.
+func SetHostLookup(f func(context.Context, string) error) (restore func()) {
+	old := checkHostAddresses
+	checkHostAddresses = f
+	return func() { checkHostAddresses = old }
+}

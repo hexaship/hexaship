@@ -177,6 +177,8 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 	if tmp != "" {
 		spec.Mounts = append(spec.Mounts, box.Mount{Host: tmp, Path: "/hx-out", Write: true})
 	}
+	blocks := &box.Blocks{}
+	spec.Repo, spec.Blocks = req.Repo, blocks
 	ranOut := false
 	spec.OnTimeout = func() { ranOut = true }
 	cmd, cleanup, err := box.Command(ctx, spec)
@@ -226,6 +228,9 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 		return res, err
 	}
 	res.Model = usedModel(model, res.Model, req.Tool == "claude")
+	for _, b := range blocks.List() {
+		res.Blocked = append(res.Blocked, b.Host)
+	}
 	return res, nil
 }
 

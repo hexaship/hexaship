@@ -70,6 +70,8 @@ type Result struct {
 	// Why says in plain words what stopped the build or the tests, or kept boxes from running, and what to do (package
 	// explain).
 	Why *explain.Failure `json:"why,omitempty"`
+	// Blocked are the hosts a build or tests that did not pass asked for and were not given (blocked.go).
+	BlockedHosts []Blocked `json:"blocked_hosts,omitempty"`
 }
 
 type step struct {
@@ -106,6 +108,10 @@ func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "profile.json"), pj, 0o600); err != nil {
+		return "", err
+	}
+	// Which repo's allowed hosts the boxes get. From the host, never from a file of the change.
+	if err := os.WriteFile(filepath.Join(dir, repoName), []byte(p.Repo), 0o600); err != nil {
 		return "", err
 	}
 	script := filepath.Join(dir, "check.sh")
@@ -248,6 +254,10 @@ func (r *runner) run(ctx context.Context) int {
 	if b, err := os.ReadFile(filepath.Join(r.dir, "needs.json")); err == nil && json.Unmarshal(b, &r.needs) != nil {
 		r.line("not_tested", "everything", "what the repository needs is not readable")
 		return 2
+	}
+	// Without it the boxes get no allowed hosts, which is the safe side.
+	if b, err := os.ReadFile(filepath.Join(r.dir, repoName)); err == nil {
+		r.prof.Repo = strings.TrimSpace(string(b))
 	}
 	p := r.prof
 	if p.Build == "" && p.Test == "" && p.Start == "" && len(cs.Scenarios) == 0 {
@@ -507,9 +517,11 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		strings.ReplaceAll(cmdline, "{out}", outPath))
 	boxName := box.NamePrefix + randHex(6)
 	oom := false
+	blocks := &box.Blocks{}
 	cmd, done, err := box.Command(ctx, box.Spec{
 		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: r.memory, CPUs: 4,
 		Name: boxName, Keep: true, // asked about below, before done removes it
+		Repo: r.prof.Repo, Blocks: blocks,
 		Mounts: mounts,
 		Cmd:    []string{"sh", "-c", script},
 	})
@@ -568,6 +580,9 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 			said += " The output ended: " + last
 		}
 		r.line("failed", name, said)
+	}
+	if err != nil { // a step that passed did without what it was refused
+		r.blocked(name, cmdline, blocks.List())
 	}
 }
 

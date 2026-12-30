@@ -908,6 +908,20 @@ function sidebar(d, x) {
 	return side;
 }
 
+// hostsCard allows a host the build asked for, or takes one back. Pressing the button is the person's yes: what it means
+// is written above it.
+function hostsCard(d) {
+	const h = d.hosts, id = d.job.id;
+	if (!h) return null;
+	const asked = h.asked.map((a) => el("div", "stack",
+		el("p", "", "The build asked for ", el("span", "mono", a.host), ". ", a.means),
+		el("div", "btns", sure("Allow " + a.host, "Press again to allow " + a.host, "", id + ":allow:" + a.host,
+			() => act(post(id, "allow-host"), { text: a.host })))));
+	const allowed = h.allowed.map((host) => el("div", "btns", el("span", "mono", host),
+		button("Take back", "", () => act(post(id, "remove-host"), { text: host }))));
+	return card("Downloads allowed for " + h.repo, "", el("div", "pad stack", ...asked, ...allowed));
+}
+
 function jobView(d) {
 	const job = d.job, x = d.extra, mode = modeOf(job, x);
 	const back = el("a", "back", icon("back", 13), "Jobs");
@@ -919,7 +933,7 @@ function jobView(d) {
 	else body = conversation(d, x, mode);
 	const page = el("div", "prpage", back, prHead(d, x, mode), prTabs(d, x));
 	if (d.halted) page.append(haltedCard());
-	page.append(el("div", "prcols", el("div", "prmain", body), sidebar(d, x)));
+	page.append(el("div", "prcols", el("div", "prmain", body, hostsCard(d)), sidebar(d, x)));
 	return page;
 }
 

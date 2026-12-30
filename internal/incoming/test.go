@@ -128,6 +128,7 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		v.Complete = true
 		return fail("not tested: a clean copy of this version could not be made: %v", err)
 	}
+	prof.Repo = remote // its boxes get the hosts a person allowed for the repo
 	// What the boxes need is read from the main branch, like the settings, never from the pull request.
 	needs, err := w.needs(ctx, remote, tip, filepath.Join(dir, "main"))
 	if err != nil {

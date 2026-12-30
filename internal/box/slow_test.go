@@ -113,7 +113,7 @@ func TestSweepOfPrivateFolders(t *testing.T) {
 	dead := strconv.Itoa(gone.Process.Pid) + ".1"
 	reused := strconv.Itoa(os.Getpid()) + ".1" // this pid, another start time
 
-	px, err := startProxy(nil, nil)
+	px, err := startProxy(nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestProxyUnderALongTempFolder(t *testing.T) {
 	}
 	as(t, "linux")
 	ownName()
-	px, err := startProxy(nil, nil)
+	px, err := startProxy(nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

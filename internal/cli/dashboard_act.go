@@ -2,8 +2,8 @@ package cli
 
 // What the page may change. A job is only ever changed by running the command the person would type, so there is one
 // implementation of every rule. That command has no terminal: approving and lifting a stop need the person's own words.
-// Approving runs inside this process instead of as a child, so that it counts as the person's own (core.ViaDashboard):
-// nothing on a command line can claim that.
+// Approving, and allowing a host, run inside this process instead of as a child, so that they count as the person's own
+// (core.ViaDashboard): nothing on a command line can claim that.
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/github"
 	"github.com/hexaship/hexaship/internal/mcp"
@@ -58,7 +59,7 @@ var versionShape = regexp.MustCompile(`^[0-9a-zA-Z]{7,64}$`) // the engine match
 // act runs one job command. Free text is one argument that cannot be read as an option.
 func (d *dash) act(w http.ResponseWriter, r *http.Request, id, action string) {
 	switch action {
-	case "approve", "answer", "retry", "reject", "stop", "resume":
+	case "approve", "answer", "retry", "reject", "stop", "resume", "allow-host", "remove-host":
 	default:
 		fail(w, http.StatusNotFound, "There is nothing to do there.")
 		return
@@ -99,8 +100,17 @@ func (d *dash) act(w http.ResponseWriter, r *http.Request, id, action string) {
 		}
 	case "stop", "resume":
 		args = []string{action, id}
+	case "allow-host", "remove-host": // the job says which repo; the words are the host
+		if err := box.CheckHost(t.Text); err != nil {
+			fail(w, http.StatusBadRequest, "Not done: "+err.Error()+".")
+			return
+		}
+		args = []string{"allow-host", "--job=" + id, t.Text}
+		if action == "remove-host" {
+			args = append(args, "--remove")
+		}
 	}
-	if action == "approve" {
+	if action == "approve" || action == "allow-host" { // both count only from the person at the page
 		d.commandBy(d.ctx, w, d.pressed, args)
 		return
 	}

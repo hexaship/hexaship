@@ -276,17 +276,59 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		if cr.Why != nil && cr.Why.Log != "" {
 			why += " " + cr.Why.Where()
 		}
-		out.fixable = false
-		out.reason = why
-		// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry
-		// sends none of them to the builder (engine RetryAs) and checks the same version again.
-		box := []core.Finding{{ID: "c0", Step: core.StepBox, Severity: "error", Text: why}}
-		for _, f := range out.findings {
-			f.Step = core.StepBox
-			box = append(box, f)
-		}
-		out.findings = box
-		out.logs = nil
+		out.stopForBox(why)
+	} else {
+		s.blockedHosts(&out, cr.BlockedHosts)
 	}
 	return out, nil
+}
+
+// stopForBox leaves the failure to the person: why is what only they can change.
+func (c *checked) stopForBox(why string) {
+	c.fixable = false
+	c.reason = why
+	// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry
+	// sends none of them to the builder (engine RetryAs) and checks the same version again.
+	box := []core.Finding{{ID: "c0", Step: core.StepBox, Severity: "error", Text: why}}
+	for _, f := range c.findings {
+		f.Step = core.StepBox
+		box = append(box, f)
+	}
+	c.findings = box
+	c.logs = nil
+}
+
+// blockedHosts handles hosts a failed build or test asked for and was not given. Only a person can allow one, so the first
+// time a host comes up for a repo the job stops and asks. After that it is only mentioned, and the failure goes to the
+// builder as any other: a tool that reaches for a host it can do without must not stop every job.
+func (s *session) blockedHosts(out *checked, list []check.Blocked) {
+	if len(list) == 0 {
+		return
+	}
+	repo := s.r.Job.Remote
+	known, err := core.ReadHosts(repo)
+	if err != nil {
+		out.reason += " " + sentence(err.Error())
+	}
+	var ask []check.Blocked
+	var notes []string
+	for _, b := range list {
+		allowed := slices.Contains(known.Allowed, b.Host)
+		if err == nil && !allowed && !slices.Contains(known.Asked, b.Host) {
+			ask = append(ask, b)
+			continue
+		}
+		notes = append(notes, check.Note(repo, b, allowed))
+	}
+	if len(ask) == 0 {
+		out.reason = strings.Join(append([]string{out.reason}, notes...), " ")
+		return
+	}
+	// Should this fail, the question is only asked once more.
+	_ = core.ChangeHosts(repo, func(h *core.Hosts) {
+		for _, b := range ask {
+			h.Asked = append(h.Asked, b.Host)
+		}
+	})
+	out.stopForBox(strings.Join(append([]string{check.Question(repo, ask)}, notes...), " "))
 }

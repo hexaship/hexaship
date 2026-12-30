@@ -184,7 +184,26 @@ func (d *dash) job(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	reply(w, http.StatusOK, map[string]any{"job": json.RawMessage(bytes.TrimSpace(out.Bytes())), "extra": extra,
-		"story": story, "shots": shots, "checks_head": checkedHead, "halted": halted})
+		"story": story, "shots": shots, "checks_head": checkedHead, "halted": halted, "hosts": hostsShown(j)})
+}
+
+// hostsShown is what the job's page offers about hosts: those this job asked about and its repo does not allow, and those
+// the repo allows, to take back. Empty when there is neither.
+func hostsShown(j *core.Job) map[string]any {
+	h, err := core.ReadHosts(j.Remote)
+	if err != nil {
+		return nil
+	}
+	asked := []map[string]string{}
+	for _, host := range notAllowed(h) {
+		if strings.Contains(j.Reason, host) {
+			asked = append(asked, map[string]string{"host": host, "means": check.Meaning(j.Remote, host) + " " + check.HowToUse(host)})
+		}
+	}
+	if len(asked) == 0 && len(h.Allowed) == 0 {
+		return nil
+	}
+	return map[string]any{"repo": j.Remote, "asked": asked, "allowed": append([]string{}, h.Allowed...)}
 }
 
 // shot sends one picture of the last check run. Both parts of the path are checked, and a link is not followed: the folder

@@ -22,7 +22,7 @@ var groups = []group{
 	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
 	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
 	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
-	{"Tools", []string{"dashboard", "settings", "memory", "mcp"}},
+	{"Tools", []string{"dashboard", "settings", "allow-host", "memory", "mcp"}},
 }
 
 // hidden are older names that still work, and what Hexaship runs for itself. The global help does not list them.
@@ -408,6 +408,29 @@ Options:
 Examples:
   hexaship settings approve-for-me off
   hexaship settings approvals
+`},
+	"allow-host": {"Let a repo's builds download from one more host", `Usage: hexaship allow-host [<host>]
+       hexaship allow-host --remove <host>
+
+A box has no internet. Hexaship fetches package files for it, and nothing else unless you allow a host. A build or
+test that needs another host fails, and the job asks you. Without a host it lists what is allowed for the repo of the
+folder you are in.
+
+Allowing a host: Hexaship downloads files from it for that repository's builds, and the only thing from the box it
+sends there is each file's address: no headers, no query, no body, and only GET and HEAD. Anyone who can change the
+repository's build can then make it download from that host, and put words of their own in those addresses. It is one
+exact name, port 443. The build asks for a file at http://127.0.0.1:3128/_host/<host>/<path>.
+
+Only you can allow one, at a terminal by typing yes, or in the dashboard: --said is not enough, and an agent is
+refused. Anyone may take one back.
+
+Options:
+  --remove     take a host back
+  --job <id>   for the repo of that job, instead of this folder's
+
+Examples:
+  hexaship allow-host files.example.org
+  hexaship allow-host --remove files.example.org
 `},
 	"memory": {"See and switch the notes kept for each project", `Usage: hexaship memory
        hexaship memory on|off [--all]

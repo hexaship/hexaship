@@ -41,7 +41,7 @@ An agent working in the job folder can also read the job's git objects. These ar
 **Network.**
 
 - Agent boxes, builds and tests can connect to `proxy.golang.org` and `sum.golang.org`, on port 443 only.
-- For npm, PyPI, crates.io, Go module files and Prisma's engine files they ask Hexaship on your computer, which fetches from `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io`, `proxy.golang.org`, `storage.googleapis.com` and `binaries.prisma.sh`. Only downloads: a box cannot publish to them. None of the box's headers, such as a registry token, is passed on. Some projects cannot install this way: see [Package installs in a box](settings.md#package-installs-in-a-box).
+- For npm, PyPI, crates.io, Go module files and Prisma's engine files they ask Hexaship on your computer, which fetches from `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io`, `proxy.golang.org`, `storage.googleapis.com` and `binaries.prisma.sh`. Only downloads: a box cannot publish to them. A host you allow for a repo with `hexaship allow-host` is fetched the same way; the address of each file asked for, which the repo's build chooses, reaches it. None of the box's headers, such as a registry token, is passed on. Some projects cannot install this way: see [Package installs in a box](settings.md#package-installs-in-a-box).
 - Agent boxes also reach their AI provider, only through the relay.
 - Your app during browser checks: no network.
 
