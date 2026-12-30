@@ -1019,7 +1019,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		why := ""
 		if err != nil {
 			why = "the record of your switching it on could not be read"
-		} else if why = e.leftToYou(ctx, j, prof, res, rc, files, listed, touches, risk); why == "" {
+		} else if why = e.leftToYou(ctx, j, prof, res, rc, files, listed, touches, risk, rr); why == "" {
 			// The version this check clears, so that nothing later is merged in its place.
 			if e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: clearedEvent, Text: res.Head}) != nil {
 				why = "the job's history could not be written"
@@ -1161,7 +1161,7 @@ func (e *Engine) describe(ctx context.Context, j *core.Job, res core.GateResult,
 	now, err := e.GitHub.PR(ctx, j.Remote, res.PR)
 	if err != nil {
 		e.note(ctx, j.ID, "info", "The pull request keeps its first description: it could not be read: "+err.Error())
-		if slices.ContainsFunc(rr.Body, func(b core.BodyRule) bool { return reporules.IsOwnerKey(rr, b.Key) }) {
+		if rr.Unreadable || slices.ContainsFunc(rr.Body, func(b core.BodyRule) bool { return reporules.IsOwnerKey(rr, b.Key) }) {
 			extra = append(extra, core.Finding{ID: "description-unread", Step: repoRulesStep, Severity: "warning",
 				Text: "The pull request description could not be read, so check that any approval line in it is for this version."})
 		}

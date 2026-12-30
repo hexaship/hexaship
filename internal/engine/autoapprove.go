@@ -132,9 +132,12 @@ func sameRoles(j *core.Job) bool {
 
 // leftToYou says why a job that passed the gate still waits for the person. Empty means nothing does.
 func (e *Engine) leftToYou(ctx context.Context, j *core.Job, prof core.Profile, res core.GateResult, rc receipt.Receipt, files []string, listed bool,
-	touches []string, risk string) string {
+	touches []string, risk string, rr core.RepoRules) string {
 	if why := rc.Delta.Blocks(); len(why) > 0 { // said first: it is about what the checks themselves cover
 		return strings.Join(why, "; ")
+	}
+	if rr.Unreadable { // who may approve what is not known, so an approval line cannot be judged
+		return "the repo's rules could not be read"
 	}
 	if len(res.Findings) > 0 {
 		return "the review or the checks left something for you to read"

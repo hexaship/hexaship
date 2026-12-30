@@ -1,8 +1,9 @@
 package reporules
 
 // Finding a key on a line the way a reader, or a loose check, would see it: behind any markup, and written with characters
-// that only look like the plain ones. A hyphenated key, or one the repo's rules name, counts anywhere on the line. A plain
-// word such as "approved:" counts only where the line starts, so that ordinary writing about approvals stays.
+// that only look like the plain ones. A hyphenated key, or an owner's key the repo's rules name, counts anywhere on the
+// line. A plain word such as "approved:" or a check's "Testing:" counts only where the line starts, so that ordinary writing
+// stays.
 
 import (
 	"html"
@@ -62,8 +63,9 @@ func fold(line string, letters bool) string {
 const gap = "(?:\\]\\([^()]*\\)|[ *_~`|()\\[\\]{}\"'=]|<[^<>]*>)*"
 
 var (
-	// startRe is what may stand before a key that is still where its line starts: bullets, numbers, boxes and markup.
-	startRe = regexp.MustCompile("^(?:\\[x\\]|\\d+[.)]|<[^<>]*>|[ *_~`|()\\[\\]{}\"'>#+=/•·◦-])*$")
+	// startRe is what may stand before a key that is still where its line starts: anything that is no word (bullets, signs,
+	// markup), a list number, a ticked box and a tag.
+	startRe = regexp.MustCompile(`^(?:\[x\]|\d+[.)]|<[^<>]*>|[^\p{L}\p{N}])*$`)
 	gapRe   = regexp.MustCompile("^" + gap + ":")
 	tokenRe = regexp.MustCompile(`([\p{L}\p{N}-]+)` + gap + ":")
 )
@@ -79,26 +81,47 @@ func keyHits(r core.RepoRules, line string) []keyHit {
 		keys = append(keys, b.Key)
 	}
 	f := fold(line, true)
+	texts := []string{f}
+	// Emphasis inside a word is not seen: "Appr**oved-by**" reads as the key. Both forms are looked at.
+	if j := joinWords(f); j != f {
+		texts = append(texts, j)
+	}
 	var out []keyHit
-	for _, key := range keys {
-		low := strings.ToLower(key)
-		anywhere := strings.Contains(key, "-") || slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, key) })
-		for from := 0; ; {
-			i := strings.Index(f[from:], low)
-			if i < 0 {
-				break
-			}
-			i += from
-			from = i + 1
-			if i > 0 && asciiWord(rune(f[i-1])) || !anywhere && !startRe.MatchString(f[:i]) { // part of a longer word, or of a sentence
-				continue
-			}
-			if m := gapRe.FindString(f[i+len(low):]); m != "" {
-				out = append(out, keyHit{key: key, rest: f[i+len(low)+len(m):]})
+	for _, f := range texts {
+		for _, key := range keys {
+			low := strings.ToLower(key)
+			anywhere := strings.Contains(key, "-") ||
+				IsOwnerKey(r, key) && slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, key) })
+			for from := 0; ; {
+				i := strings.Index(f[from:], low)
+				if i < 0 {
+					break
+				}
+				i += from
+				from = i + 1
+				if i > 0 && asciiWord(rune(f[i-1])) || !anywhere && !startRe.MatchString(f[:i]) { // part of a longer word, or of a sentence
+					continue
+				}
+				if m := gapRe.FindString(f[i+len(low):]); m != "" {
+					out = append(out, keyHit{key: key, rest: f[i+len(low)+len(m):]})
+				}
 			}
 		}
 	}
 	return out
+}
+
+// emphasisRe is markdown emphasis with a word on each side of it.
+var emphasisRe = regexp.MustCompile(`([\p{L}\p{N}-])[*_~]+([\p{L}\p{N}-])`)
+
+func joinWords(s string) string {
+	for {
+		t := emphasisRe.ReplaceAllString(s, "$1$2")
+		if t == s {
+			return s
+		}
+		s = t
+	}
 }
 
 func asciiWord(c rune) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
@@ -141,13 +164,26 @@ func OwnerLine(r core.RepoRules, line string) bool {
 func Sanitize(r core.RepoRules, text string) (string, bool) {
 	lines := strings.Split(breaks.Replace(text), "\n")
 	cut := false
-	for i, l := range lines {
+	for i := 0; i < len(lines); i++ {
+		l, n := lines[i], 1
+		// A key may end its line and have the colon open the next: the two are read as one, and both go.
+		if i+1 < len(lines) && gapRe.MatchString(fold(lines[i+1], true)) && len(keyHits(r, l+":")) > len(keyHits(r, l)) {
+			l, n = l+":", 2
+		}
+		says := ""
 		switch {
 		case OwnerLine(r, l) || mixed(l):
-			lines[i], cut = LeftOut, true
+			says = LeftOut
 		case len(keyHits(r, l)) > 0:
-			lines[i], cut = LeftOutRead, true
+			says = LeftOutRead
+		default:
+			continue
 		}
+		for k := range n {
+			lines[i+k] = says
+		}
+		cut = true
+		i += n - 1
 	}
 	return strings.Join(lines, "\n"), cut
 }
@@ -157,18 +193,26 @@ var (
 	markupRe = regexp.MustCompile("<[^<>]*>|[ *_~`|\\[\\]()\"'>-]")
 )
 
+// trailers are owner keys that credit or certify and approve nothing.
+var trailers = []string{"co-authored-by", "signed-off-by"}
+
 // Stale is the keys, of the lines only a person may write that the repo's checks read, that body holds with no line naming
-// head: each such line may be left from an earlier version.
+// head: each such line may be left from an earlier version. When the rules could not be read, which lines the checks read is
+// not known, and every key that always means an approval counts.
 func Stale(r core.RepoRules, body, head string) []string {
 	var keys []string
 	held, current := map[string]bool{}, map[string]bool{}
 	for _, l := range strings.Split(breaks.Replace(body), "\n") {
 		for _, h := range keyHits(r, l) {
+			key := h.key
 			i := slices.IndexFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, h.key) })
-			if i < 0 || !IsOwnerKey(r, h.key) || markupRe.ReplaceAllString(h.rest, "") == "" {
+			if i >= 0 {
+				key = r.Body[i].Key // as the repo spells it
+			}
+			if i < 0 && (!r.Unreadable || slices.Contains(trailers, h.key)) || !IsOwnerKey(r, h.key) ||
+				markupRe.ReplaceAllString(h.rest, "") == "" {
 				continue
 			}
-			key := r.Body[i].Key
 			if !held[key] {
 				held[key], keys = true, append(keys, key)
 			}

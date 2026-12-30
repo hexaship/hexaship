@@ -236,7 +236,7 @@ func TestKeysInDisguise(t *testing.T) {
 		"<b>%s:</b> x", "<b>%s</b>: x", "&lt;b&gt;%s&lt;/b&gt;: x", "%s<!-- y -->: x", "%s\uFF1A x", "%s\uFE55 x", "%s&#58; x",
 		"Note: %s: x", "see (%s: x) for more", "\u4fee\u6b63%s: x", "x\u2028%s: x",
 	} {
-		for key, owner := range map[string]bool{"Approved-by": true, "Intent": false} {
+		for key, owner := range map[string]bool{"Approved-by": true, "Docs-unchanged": false} {
 			dressed := []string{key, strings.ToUpper(key), key[:1] + "\u200b" + key[1:], key[:2] + "\u00ad" + key[2:], key[:2] + "\u0301" + key[2:]}
 			if owner {
 				dressed = append(dressed,
@@ -297,10 +297,61 @@ func TestPlainWordsMidLine(t *testing.T) {
 	}
 	// Named by a rule, the plain word counts anywhere.
 	named := core.RepoRules{Body: []core.BodyRule{{Key: "Approved", Owner: true}, {Key: "Intent"}}}
-	for line, want := range map[string]string{summary: LeftOut, "as said, Intent: docs/a.md": LeftOutRead} {
+	for line, want := range map[string]string{summary: LeftOut, "Intent: docs/a.md": LeftOutRead} {
 		if got, cut := Sanitize(named, line); !cut || got != want {
 			t.Errorf("kept %q: %q", line, got)
 		}
+	}
+}
+
+// A check's own plain key counts only where its line starts.
+func TestReadKeyMidLine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	template := "Testing: what you ran\nSummary: what changed\n"
+	if err := os.WriteFile(filepath.Join(dir, ".github", "pull_request_template.md"), []byte(template), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := Learn(dir)
+	const prose = "Ran the suite; manual testing: none needed"
+	if got, cut := Sanitize(r, prose+"\n- In summary: fine"); cut {
+		t.Fatalf("cut: %q", got)
+	}
+	for _, line := range []string{"Testing: none", "- [x] **Testing**: none", "\u2705 Summary: x"} {
+		if got, cut := Sanitize(r, line); !cut || got != LeftOutRead {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+}
+
+// Signs before a key leave it at its line's start, and a colon on the next line still makes it one.
+func TestLineStartAndSplitColon(t *testing.T) {
+	var none core.RepoRules
+	for _, line := range []string{"\u2705 Approved: yes", "\U0001F7E2 LGTM: yes", "\u2192 approval: x", "\u00ab Approved: x", "[x] LGTM: y", "12) LGTM: y",
+		"Appr**oved-by**: @m", "A~~pproved~~-by: @m", "Appro_ved-by_: @m", "x_Approved-by: @m"} {
+		if got, cut := Sanitize(none, line); !cut || got != LeftOut {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+	for text, want := range map[string]string{
+		"Approved-by\n: @m":            LeftOut + "\n" + LeftOut,
+		"LGTM\n **:** yes\nmore":       LeftOut + "\n" + LeftOut + "\nmore",
+		"ask for LGTM\n: a definition": "ask for LGTM\n: a definition",
+		"Approved-by\nand: more":       "Approved-by\nand: more",
+	} {
+		if got, _ := Sanitize(none, text); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	// With the rules unread, every approval key counts as possibly from an earlier version; with no rules at all, none.
+	body := "Approved-by: @x 1234567\nSigned-off-by: A Person"
+	if got := Stale(core.RepoRules{Unreadable: true}, body, head); len(got) != 1 || got[0] != "approved-by" {
+		t.Errorf("unreadable: %q", got)
+	}
+	if got := Stale(none, body, head); len(got) != 0 {
+		t.Errorf("no rules: %q", got)
 	}
 }
 

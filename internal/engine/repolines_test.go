@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,6 +227,31 @@ func TestStaleOwnerLineIsNotMerged(t *testing.T) {
 				t.Fatalf("the person's line went:\n%s", h.GH.Body)
 			}
 		})
+	}
+}
+
+// Rules that cannot be read are not the same as no rules: an approval line that does not name the version is flagged, and
+// Approve for me merges nothing.
+func TestUnreadableRulesAreNotMerged(t *testing.T) {
+	for _, line := range []string{"Approved-by: @x 1234567\n\n", ""} {
+		h := forMe(t)
+		h.Work.ExportFn = func(dir string) error {
+			if strings.HasSuffix(dir, ".rules") {
+				return errors.New("disk")
+			}
+			return nil
+		}
+		j := start(t, h)
+		h.GH.Body = line
+		j = advance(t, h, j.ID)
+		waits(t, h, j)
+		if !strings.Contains(j.Reason, "the repo's rules could not be read") {
+			t.Fatalf("reason %q", j.Reason)
+		}
+		flagged := slices.ContainsFunc(j.Findings, func(f core.Finding) bool { return strings.Contains(f.Text, "approved-by line") })
+		if flagged != (line != "") {
+			t.Fatalf("findings %+v", j.Findings)
+		}
 	}
 }
 

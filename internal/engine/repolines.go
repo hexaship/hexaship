@@ -32,14 +32,15 @@ func (e *Engine) rulesPoll() time.Duration { return or(e.RulesPoll, 15*time.Seco
 func (e *Engine) rulesSettle() time.Duration { return or(e.RulesSettle, 45*time.Second) }
 
 // repoRules reads the rules from a plain export of the main branch, never from the change, and asks GitHub which checks the
-// branch requires. A repo whose rules cannot be read has none: nothing is written, and the checks still decide.
+// branch requires. When they cannot be read, nothing is written and the result says so (Unreadable): the checks still
+// decide, and Approve for me leaves the job to the person.
 func (e *Engine) repoRules(ctx context.Context, j *core.Job) core.RepoRules {
 	dir := filepath.Join(core.Home(), "work", j.ID+".rules")
 	_ = os.RemoveAll(dir)
 	defer os.RemoveAll(dir)
 	if _, err := e.Work.Export(ctx, j.RepoDir, j.Base, dir); err != nil {
 		e.note(ctx, j.ID, "info", "Could not read the repo's CI rules from the main branch: "+err.Error())
-		return core.RepoRules{}
+		return core.RepoRules{Unreadable: true}
 	}
 	return e.rulesFrom(ctx, j, dir)
 }

@@ -147,13 +147,23 @@ func rerunParts(l string) (cmd, note string) {
 	return l, ""
 }
 
+// noHTML shows angle brackets as themselves: nothing anybody wrote can open a tag or a comment in a description.
+var noHTML = strings.NewReplacer("<", "&lt;", ">", "&gt;")
+
+// tagRe is what opens a tag or a comment. A redirect ("< file") does not.
+var tagRe = regexp.MustCompile(`<[!/?A-Za-z]`)
+
 // codeBlock is s as an indented fenced block under a list item, on one line, with a fence no backtick run in s can close. s is
 // cleaned first: the block is pasted into a shell, so no bidi override or invisible character may make it read as other than
-// it runs. A command over max is not cut (a cut command still looks runnable): it says where to find it instead.
+// it runs. A command over max is not cut (a cut command still looks runnable): it says where to find it instead. So does one
+// holding what would open a tag or a comment, since escaping it would change what runs.
 func codeBlock(s string, max int) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ", "\u2028", " ", "\u2029", " ").Replace(clean(s)) // spaces inside the command are kept as they are
 	if len([]rune(s)) > max {
 		return "  The command is too long to show here; run `hexaship show` on this job, or use the build and test commands in `.hexaship.json`.\n\n"
+	}
+	if tagRe.MatchString(s) {
+		return "  The command reads as HTML and is not shown here; run `hexaship show` on this job.\n\n"
 	}
 	fence := "```"
 	for strings.Contains(s, fence) {
@@ -272,7 +282,7 @@ func Body(j core.Job, r check.Result, pics []Picture, private bool, notRun ...st
 
 	if req := strings.TrimSpace(j.Request); req != "" && private {
 		b.WriteString("<details>\n<summary>Request</summary>\n\n")
-		b.WriteString(fence(clip(req, 2000)))
+		b.WriteString(fence(noHTML.Replace(clip(req, 2000))))
 		b.WriteString("\n</details>\n\n")
 	}
 	if j.Ticket > 0 {
