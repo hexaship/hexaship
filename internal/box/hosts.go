@@ -1,6 +1,7 @@
 package box
 
-// Hosts a person allowed for one repo, besides the package registries. Nothing here opens a tunnel: a box asks the proxy in
+// Hosts a person allowed for one repo, besides the package registries, for its build and test boxes only: an agent's box
+// gets none. Nothing here opens a tunnel: a box asks the proxy in
 // this process at /_host/<host>/<path>, and this process fetches, as for the registries (registry.go): GET and HEAD only,
 // nothing of the box's request but the path passed on (no header, no query, no body), public addresses only.
 //
@@ -46,8 +47,13 @@ var refusedHosts = []struct {
 	{"is already fetched by Hexaship, so there is nothing to allow", []string{"proxy.golang.org", "sum.golang.org", "registry.npmjs.org",
 		"pypi.org", "files.pythonhosted.org", "index.crates.io", "static.crates.io", "binaries.prisma.sh"}},
 	{"takes uploads", []string{"registry.yarnpkg.com", "upload.pypi.org", "test.pypi.org", "upload.test.pypi.org", "crates.io",
-		"api.github.com", "uploads.github.com", "gist.github.com", "webhook.site", "requestbin.com", "pastebin.com", "transfer.sh",
-		"hooks.slack.com", "discord.com"}},
+		"api.github.com", "uploads.github.com", "gist.github.com", "pastebin.com", "transfer.sh"}},
+	// Where anyone can have an address of their own and read what is sent to it: request catchers, hooks, web scripts.
+	{"lets anyone collect what is sent to an address of their own on it", []string{"webhook.site", "webhook.cool", "requestbin.com",
+		"requestbin.net", "requestcatcher.com", "pipedream.net", "hookb.in", "beeceptor.com", "mockbin.io", "ptsv2.com", "ptsv3.com",
+		"typedwebhook.tools", "oastify.com", "burpcollaborator.net", "interact.sh", "oast.pro", "oast.live", "oast.site", "oast.online",
+		"oast.fun", "oast.me", "canarytokens.com", "script.google.com", "script.googleusercontent.com", "hooks.zapier.com",
+		"make.com", "hooks.slack.com", "discord.com", "discordapp.com", "api.telegram.org"}},
 	{"is shared storage where anyone can have a space of their own and take uploads", []string{"storage.googleapis.com",
 		"amazonaws.com", "blob.core.windows.net", "r2.cloudflarestorage.com", "r2.dev", "digitaloceanspaces.com"}},
 	{"is an AI provider, which a box reaches only through Hexaship's relay", []string{"anthropic.com", "claude.ai", "openai.com", "chatgpt.com"}},
@@ -175,7 +181,7 @@ func (p *proxy) serveHost(w http.ResponseWriter, r *http.Request) {
 	}
 	if !p.fetch[host] {
 		p.blocks.note(host, r.Method, "/"+rest)
-		http.Error(w, "Hexaship does not fetch from "+host+" for this repository", http.StatusForbidden)
+		http.Error(w, "Hexaship does not fetch from "+host+" for this box", http.StatusForbidden)
 		return
 	}
 	u, err := url.Parse("https://" + host + "/" + rest)

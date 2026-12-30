@@ -413,13 +413,17 @@ Examples:
        hexaship allow-host --remove <host>
 
 A box has no internet. Hexaship fetches package files for it, and nothing else unless you allow a host. A build or
-test that needs another host fails, and the job asks you. Without a host it lists what is allowed for the repo of the
-folder you are in.
+test that needs another host fails, and the job asks you. Only the boxes that build and test get an allowed host,
+never an agent's. Without a host it lists what is allowed for the repo of the folder you are in.
 
 Allowing a host: Hexaship downloads files from it for that repository's builds, and the only thing from the box it
 sends there is each file's address: no headers, no query, no body, and only GET and HEAD. Anyone who can change the
 repository's build can then make it download from that host, and put words of their own in those addresses. It is one
-exact name, port 443. The build asks for a file at http://127.0.0.1:3128/_host/<host>/<path>.
+exact name, port 443.
+
+A yes may not be enough: the build has to fetch a file at http://127.0.0.1:3128/_host/<host>/<path>, set in
+.hexaship.json on the default branch or this computer's settings. A tool with no setting for its download address
+still fails.
 
 Only you can allow one, at a terminal by typing yes, or in the dashboard: --said is not enough, and an agent is
 refused. Anyone may take one back.

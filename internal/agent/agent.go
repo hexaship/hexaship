@@ -178,7 +178,7 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 		spec.Mounts = append(spec.Mounts, box.Mount{Host: tmp, Path: "/hx-out", Write: true})
 	}
 	blocks := &box.Blocks{}
-	spec.Repo, spec.Blocks = req.Repo, blocks
+	spec.Blocks = blocks // noted for the job's log; an agent's box never gets the hosts allowed for a repo
 	ranOut := false
 	spec.OnTimeout = func() { ranOut = true }
 	cmd, cleanup, err := box.Command(ctx, spec)

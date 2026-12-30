@@ -326,7 +326,7 @@ func (s *session) fix(ctx context.Context, problems []core.Finding) (changed boo
 	if err != nil {
 		return false, err
 	}
-	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems), Repo: s.r.Job.Remote})
+	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems)})
 	if err != nil {
 		return false, err
 	}
@@ -519,7 +519,7 @@ func (s *session) agent(ctx context.Context, req core.AgentRequest) (core.AgentR
 		return res, &core.AgentError{Tool: req.Tool, Err: err}
 	}
 	for _, host := range res.Blocked {
-		s.say("blocked: %s (the builder's box tried to reach it; Hexaship does not fetch from it)", host)
+		s.say("blocked: %s (the builder's box tried to reach it; an agent's box gets package files only)", host)
 	}
 	// For the receipt: the review is the one read-only run that answers to a schema; the others are the builder's.
 	if named := receipt.Named(req.Tool, res.Model); req.ReadOnly && len(req.Schema) > 0 {

@@ -196,8 +196,9 @@ func hostsShown(j *core.Job) map[string]any {
 	}
 	asked := []map[string]string{}
 	for _, host := range notAllowed(h) {
-		if strings.Contains(j.Reason, host) {
-			asked = append(asked, map[string]string{"host": host, "means": check.Meaning(j.Remote, host) + " " + check.HowToUse(host)})
+		// The whole command, as Hexaship words it: a name in passing, or one that is part of another, is not this job asking.
+		if strings.Contains(j.Reason, "`"+check.AllowCommand(host)+"`") {
+			asked = append(asked, map[string]string{"host": host, "means": check.Meaning(j.Remote, host)})
 		}
 	}
 	if len(asked) == 0 && len(h.Allowed) == 0 {

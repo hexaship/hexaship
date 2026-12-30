@@ -734,7 +734,7 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 			bj.Memory = e.notes(ctx, j)
 		}
 		req := core.AgentRequest{Tool: j.Builder, Model: core.RoleModel("builder", j.Builder), Dir: j.WorkDir,
-			Prompt: builderPrompt(&bj, note, j.SessionID != ""), Repo: j.Remote}
+			Prompt: builderPrompt(&bj, note, j.SessionID != "")}
 		if j.SessionID != "" {
 			req.Resume = j.SessionID
 		}
@@ -745,7 +745,7 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 		e.note(ctx, j.ID, modelEvent, builderSaid+receipt.Named(req.Tool, res.Model))
 		e.note(ctx, j.ID, profileEvent, builderSaid+core.RoleSoul("builder").Name)
 		for _, host := range res.Blocked { // said, not asked: the checks ask when the build or tests need it
-			e.note(ctx, j.ID, "info", "blocked: "+host+" (the builder's box tried to reach it; Hexaship does not fetch from it)")
+			e.note(ctx, j.ID, "info", "blocked: "+host+" (the builder's box tried to reach it; an agent's box gets package files only)")
 		}
 		if _, err := e.upd(ctx, j.ID, func(j *core.Job) {
 			if res.SessionID != "" {

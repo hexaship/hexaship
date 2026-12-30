@@ -269,8 +269,6 @@ type AgentRequest struct {
 	Resume   string
 	ReadOnly bool
 	NoRun    bool // the material is untrusted: take away the tool's means to run commands or fetch pages, where it has a switch
-	// Repo, "owner/name", gives a builder's box the hosts a person allowed for that repo (hosts.go).
-	Repo string
 }
 
 type AgentResult struct {

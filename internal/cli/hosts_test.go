@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/cli"
 	"github.com/hexaship/hexaship/internal/core"
 )
@@ -72,7 +73,8 @@ func TestAllowAHostAndTakeItBack(t *testing.T) {
 	r := hostRig(t)
 	r.tty = true
 	r.code(0, "allow-host", "Files.acme.dev")
-	for _, want := range []string{"Hexaship will download files from files.acme.dev for acme/app", "Type yes"} {
+	for _, want := range []string{"Hexaship will download files from files.acme.dev for the builds and tests of acme/app", "Type yes",
+		"A yes may not be enough", "/_host/files.acme.dev/", "still fails"} {
 		if !strings.Contains(r.errb.String(), want) {
 			t.Errorf("the person was not told %q: %s", want, r.errb)
 		}
@@ -102,14 +104,18 @@ func TestDashboardAllowsAHost(t *testing.T) {
 	t.Cleanup(cli.SetHostLookup(func(context.Context, string) error { return nil }))
 	id := r.job("add the thing")
 	repo := r.stored(id).Remote
-	if err := core.ChangeHosts(repo, func(h *core.Hosts) { h.Asked = []string{"files.acme.dev"} }); err != nil {
+	// acme.dev was asked about by another job, and its name is part of this job's host and passes in its words.
+	if err := core.ChangeHosts(repo, func(h *core.Hosts) { h.Asked = []string{"acme.dev", "files.acme.dev"} }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.h.Eng.Store.Update(ctx, id, func(j *core.Job) error { j.Reason = "The build tried to reach files.acme.dev."; return nil }); err != nil {
+	reason := check.Question(repo, []check.Blocked{{Host: "files.acme.dev", Step: "build", Command: "curl https://acme.dev/x; hexaship allow-host acme.dev"}})
+	if _, err := r.h.Eng.Store.Update(ctx, id, func(j *core.Job) error { j.Reason = reason; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	p := r.page()
-	if code, body := p.get("/api/job/" + id); code != 200 || !strings.Contains(body, `"host":"files.acme.dev"`) {
+	code, body := p.get("/api/job/" + id)
+	if code != 200 || !strings.Contains(body, `"host":"files.acme.dev"`) || strings.Contains(body, `"host":"acme.dev"`) ||
+		!strings.Contains(body, "A yes may not be enough") {
 		t.Fatal(code, body)
 	}
 	if code, body := p.post("/api/job/"+id+"/allow-host", m{"text": "--said=yes"}); code != 400 {

@@ -177,7 +177,7 @@ func (s *session) solve(ctx context.Context, clash *work.Clash) error {
 		"Keep what this work was asked to do AND what the main branch added. Edit only those files and remove every marker. " +
 		"A listed file may have been deleted on one side: then keep it or delete it, whichever is right. There is no git here.\n\n" +
 		"What this work was asked to do:\n" + s.r.Intent + core.SoulPrompt("builder", core.RoleSoul("builder"))
-	if _, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: dir, Prompt: prompt, Repo: s.r.Job.Remote}); err != nil {
+	if _, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: dir, Prompt: prompt}); err != nil {
 		return err
 	}
 	return work.Solve(ctx, s.clean, clash, dir)

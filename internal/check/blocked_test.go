@@ -23,7 +23,8 @@ func TestTheQuestionAboutABlockedHost(t *testing.T) {
 	q := Question("acme/app", r.res.BlockedHosts)
 	for _, want := range []string{"files.acme.dev", "`pnpm install` in the build step, GET `/a.tgz`", "Nothing was downloaded",
 		"for acme/app only", "`hexaship allow-host files.acme.dev`", "dashboard", "no headers, no query, no body",
-		"Anyone who can change the repository's build", "http://127.0.0.1:3128/_host/files.acme.dev/"} {
+		"Anyone who can change the repository's build", "A yes may not be enough", "http://127.0.0.1:3128/_host/files.acme.dev/",
+		"on the default branch (or this computer's settings)", "an edit in the change is ignored", "still fails"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the question lacks %q: %s", want, q)
 		}

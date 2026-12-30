@@ -177,7 +177,8 @@ func TestWhichHostsMayBeAllowed(t *testing.T) {
 		"10.0.0.1", "169.254.169.254", "::1", "[::1]", "127.1", "0x7f.0.0.1", "2130706433", "*.acme.dev", "acme.*", "files.acme.dev:443",
 		"files.acme.dev:8080", "https://files.acme.dev", "files.acme.dev/x", "user@files.acme.dev", "files.acme.dev.", "FILES.acme.dev",
 		"files acme.dev", "acme", ".acme.dev", "storage.googleapis.com", "bucket.s3.amazonaws.com", "upload.pypi.org", "registry.npmjs.org",
-		"proxy.golang.org", "api.openai.com", "api.anthropic.com", "uploads.github.com"} {
+		"proxy.golang.org", "api.openai.com", "api.anthropic.com", "uploads.github.com", "script.google.com", "script.googleusercontent.com",
+		"webhook.site", "eo1.m.pipedream.net", "requestbin.net", "x.oastify.com", "a.requestcatcher.com", "hook.eu1.make.com"} {
 		if CheckHost(h) == nil {
 			t.Errorf("%q may be allowed", h)
 		}
@@ -237,10 +238,17 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 	upstream(t, func(*http.Request) *http.Response { return answer(200, "FILE", "") })
 	allow(t, "acme/app", "files.acme.dev")
 	log := fakePodman(t, "")
-	for repo, want := range map[string]int{"acme/app": 200, "acme/other": 403} {
+	for name, c := range map[string]struct {
+		net  Net
+		repo string
+		want int
+	}{
+		"its build": {NetPackages, "acme/app", 200}, "another repo's build": {NetPackages, "acme/other", 403},
+		"an agent's box": {NetAgent, "acme/app", 403}, // whatever repo it is told, an agent's box gets no allowed host
+	} {
 		os.Remove(log)
 		blocks := &Blocks{}
-		_, done, err := Command(context.Background(), Spec{Net: NetPackages, Repo: repo, Blocks: blocks, Cmd: []string{"true"}})
+		_, done, err := Command(context.Background(), Spec{Net: c.net, Repo: c.repo, Blocks: blocks, Cmd: []string{"true"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,9 +266,38 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != want || (len(blocks.List()) != 0) != (want == 403) {
-			t.Errorf("%s: %d, noted %v", repo, res.StatusCode, blocks.List())
+		if res.StatusCode != c.want || (len(blocks.List()) != 0) != (c.want == 403) {
+			t.Errorf("%s: %d, noted %v", name, res.StatusCode, blocks.List())
 		}
 		done()
+	}
+}
+
+// A real build box gets an allowed host's file through Hexaship and has no tunnel to the host; an agent's box gets neither.
+func TestARealBoxReachesAnAllowedHostOnlyThroughHexaship(t *testing.T) {
+	needPodman(t)
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	upstream(t, func(r *http.Request) *http.Response { return answer(200, "FILE "+r.URL.String(), "") })
+	allow(t, "acme/app", "files.acme.dev")
+	const script = `python3 - <<'EOF'
+import urllib.request as u
+for url in ("http://127.0.0.1:3128/_host/files.acme.dev/a.tgz", "https://files.acme.dev/a.tgz"):
+    try:
+        print(u.urlopen(url, timeout=20).read().decode())
+    except Exception as e:
+        print("refused:", e)
+EOF`
+	for _, c := range []struct {
+		net     Net
+		fetched bool
+	}{{NetPackages, true}, {NetAgent, false}} {
+		blocks := &Blocks{}
+		out, code := run(t, Spec{Net: c.net, Repo: "acme/app", Blocks: blocks}, script)
+		if code != 0 || strings.Contains(out, "FILE https://files.acme.dev/a.tgz") != c.fetched || !strings.Contains(out, "refused:") {
+			t.Errorf("net %d: code %d:\n%s", c.net, code, out)
+		}
+		if !slices.ContainsFunc(blocks.List(), func(b Blocked) bool { return b.Host == "files.acme.dev" }) {
+			t.Errorf("net %d: noted %v", c.net, blocks.List())
+		}
 	}
 }

@@ -23,6 +23,10 @@ type Blocked struct {
 	Path    string `json:"path,omitempty"`
 }
 
+// AllowCommand is what a person types to allow host. Question and Note quote it in backticks, which nothing a box or a
+// build wrote can add to them: it is also how a job's reason is known to ask about that host.
+func AllowCommand(host string) string { return "hexaship allow-host " + host }
+
 // What says what tried to reach the host: the command and step, and the file asked for when it could be seen.
 func (b Blocked) What() string {
 	cmd := []rune(strings.Join(strings.Fields(strings.ReplaceAll(b.Command, "`", "'")), " "))
@@ -49,17 +53,19 @@ func (r *runner) blocked(step, command string, list []box.Blocked) {
 	}
 }
 
-// Meaning is what allowing host means, in the words the person reads before their yes.
+// Meaning is what allowing host means, in the words the person reads before their yes, and that a yes may not be enough.
 func Meaning(repo, host string) string {
-	return fmt.Sprintf("Hexaship will download files from %s for %s's builds; the only thing from the box it sends there is the address "+
-		"of each file (no headers, no query, no body). Anyone who can change the repository's build can then make it download from %s, "+
-		"and can put words of their own in those addresses.", host, repo, host)
+	return fmt.Sprintf("Hexaship will download files from %s for the builds and tests of %s; the only thing from the box it sends "+
+		"there is the address of each file (no headers, no query, no body). Anyone who can change the repository's build can then "+
+		"make it download from %s, and can put words of their own in those addresses. A yes may not be enough. %s",
+		host, repo, host, HowToUse(host))
 }
 
 // HowToUse says how a build gets an allowed host's files: a box has no connection to the host itself.
 func HowToUse(host string) string {
-	return fmt.Sprintf("The build has to ask for them at %s instead of https://%s/ (set that in the \"env\" or \"build\" of "+
-		".hexaship.json).", box.HostURL(host), host)
+	return fmt.Sprintf("The build has to fetch through Hexaship's address, %s, instead of https://%s/: set that in the \"env\" or "+
+		"\"build\" of .hexaship.json on the default branch (or this computer's settings); an edit in the change is ignored. A tool "+
+		"with no setting for its download address still fails.", box.HostURL(host), host)
 }
 
 // Question asks the person about the hosts in list, none of them allowed for repo.
@@ -67,8 +73,8 @@ func Question(repo string, list []Blocked) string {
 	var said []string
 	for _, b := range list {
 		said = append(said, fmt.Sprintf("The build tried to reach %s (%s), which Hexaship does not fetch from. Nothing was "+
-			"downloaded from it. To allow it for %s only, run `hexaship allow-host %s` at a terminal in the repo, or use the "+
-			"dashboard. %s %s", b.Host, b.What(), repo, b.Host, Meaning(repo, b.Host), HowToUse(b.Host)))
+			"downloaded from it. To allow it for %s only, run `%s` at a terminal in the repo, or use the "+
+			"dashboard. %s", b.Host, b.What(), repo, AllowCommand(b.Host), Meaning(repo, b.Host)))
 	}
 	return strings.Join(said, " ")
 }
@@ -79,6 +85,6 @@ func Note(repo string, b Blocked, allowed bool) string {
 		return fmt.Sprintf("%s is allowed for %s, but the build tried to connect to it directly, which a box cannot do. %s",
 			b.Host, repo, HowToUse(b.Host))
 	}
-	return fmt.Sprintf("The build also tried to reach %s, which is not allowed for %s (`hexaship allow-host %s` allows it).",
-		b.Host, repo, b.Host)
+	return fmt.Sprintf("The build also tried to reach %s, which is not allowed for %s (`%s` allows it).",
+		b.Host, repo, AllowCommand(b.Host))
 }

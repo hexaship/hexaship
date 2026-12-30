@@ -230,6 +230,24 @@ func TestBoxSizesAreSettings(t *testing.T) {
 	}
 }
 
+// An agent's box is never of the kind that gets a repo's allowed hosts (package box gives them to NetPackages alone), and
+// is told no repo.
+func TestAnAgentsBoxAsksForNoAllowedHost(t *testing.T) {
+	e := newEnv(t, "", "", 0)
+	for _, readOnly := range []bool{false, true} {
+		p, err := newSpec(context.Background(), opts{tool: "claude", dir: e.dir, cmd: []string{"true"}, readOnly: readOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.spec.Net != box.NetAgent || p.spec.Repo != "" {
+			t.Errorf("read only %v: net %d, repo %q", readOnly, p.spec.Net, p.spec.Repo)
+		}
+		if err := p.done(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A run whose box ran out of time says so, whatever the tool had printed by then.
 func TestARunOutOfTime(t *testing.T) {
 	e := newEnv(t, "", "", 0)

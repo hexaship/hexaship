@@ -338,3 +338,14 @@ func TestStartOnlyProvesTheAppStarts(t *testing.T) {
 		})
 	}
 }
+
+// A build in a real box that asks for a host nobody allowed fails, and the result names the host and the step.
+func TestARealBuildNotesABlockedHost(t *testing.T) {
+	setupBrowser(t)
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	p := core.Profile{Repo: "acme/app", Build: `python3 -c 'import urllib.request as u; u.urlopen("https://files.acme.dev/a", timeout=20)'`}
+	code, out, r, _ := inDir(t, t.TempDir(), p, "")
+	if code != 1 || r.Build != "failed" || len(r.BlockedHosts) != 1 || r.BlockedHosts[0].Host != "files.acme.dev" || r.BlockedHosts[0].Step != "build" {
+		t.Fatalf("code %d, %+v\n%s", code, r, out)
+	}
+}
