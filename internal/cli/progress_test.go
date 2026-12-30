@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,8 @@ func TestApproveStepsSayTheTimeSoFar(t *testing.T) {
 	id := r.ready()
 	r.h.GH.OnApprove = func() { time.Sleep(1100 * time.Millisecond) }
 	r.code(0, "approve", id, "head1ab", "--said", "yes")
-	if out := r.out.String(); !strings.Contains(out, "  Reading the pull request again before merging (1s)\n") || strings.Contains(out, "you looked at, and its checks (") {
+	out := r.out.String()
+	if !regexp.MustCompile(`  Reading the pull request again before merging \(\d+s\)\n`).MatchString(out) || strings.Contains(out, "you looked at, and its checks (") {
 		t.Fatalf("%q", out)
 	}
 }

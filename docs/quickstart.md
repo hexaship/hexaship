@@ -142,7 +142,7 @@ Type `yes` when asked.
 
 A change to payments, sign-in, customer data or the pipeline is approved only here or in the dashboard, not through an agent. A change to the pipeline asks first whether it may be pushed (`needs_you/push`): the same command allows that, and asks again later before merging. This stops an agent from passing on your yes; it does not stop a program on your computer that pretends to be you.
 
-You should see: `Merged. Job <id> is done.` Then update your checkout with `git pull`.
+You should see each step as it goes, ending with `Merged. Job <id> is done.` Then update your checkout with `git pull`.
 
 If not:
 
