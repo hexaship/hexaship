@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.1
+
+For Linux (amd64, arm64) and Mac (Apple silicon). Released through the new release gate (docs/releasing.md); its report for this commit is attached to the release.
+
+### New
+
+- **Roles.** Choose the agent and model that plans, builds and reviews, from the live model list, and add your own instructions for each role. The receipt and the pull request name the instructions used. Change them in `hexaship setup`, `hexaship settings` or the dashboard's Settings pages. With nothing chosen, 0.1.0's behaviour holds: when Claude Code and Codex are both ready, the other one reviews.
+- **Your repository's rules.** Hexaship reads the repository's CI and pull request rules and follows them, in the work and in the pull request description. Lines only an owner may write are never written; Hexaship asks for them.
+- **Project memory.** Plain notes per repository, which you can read and edit: conventions learned, and why a job was rejected or sent back. Later jobs get them. Stored on your computer, never with logins, and can be turned off (`docs/memory.md`). What a change's own code prints is never kept, and the independent reviewer reads only your own notes.
+- **Progress.** `hexaship approve` says at once that it is checking, then each step; the dashboard's job page shows the step running now while a job is checking or merging.
+
+### Fixed
+
+- A job checked again keeps the lines you added to its pull request description. A line you wrote for an older version is kept but never counts for the new one: Hexaship asks again, and Approve for me leaves that merge to you.
+- Approve for me does not merge when the repository's rules cannot be read.
+- No message says the box image is private any more; it is public, and the download is checked against its pinned digest. A rate limit has its own message.
+- docs/support.md: issues for bugs and questions, security reports through SECURITY.md.
+
+### Good to know
+
+- Pull requests to Hexaship itself are now checked on GitHub-hosted runners, Linux (x64, arm64) and macOS.
+- On the first check after upgrading, a pull request description written by 0.1.0 can keep some of 0.1.0's text.
+- **Mac:** the box's way out is still the 0.1.0 bridge. Large parallel downloads through it may fail on a Mac; a change to Podman's own network is tested on Linux and waits for a real Mac.
+
 ## 0.1.0
 
 The first release, for Linux (amd64, arm64) and Mac (Apple silicon). Linux is where it is tested most. On one M3 MacBook Pro (28 and 29-12-2026) the one-line install, setup and the download of the ready-made Apple silicon image worked, a job opened a pull request, and the container tests of the box and the check passed, apart from one test-only failure.
