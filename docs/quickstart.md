@@ -90,9 +90,11 @@ If `.hexaship.json` is already on your main branch, that one is used. `hexaship 
 
 The settings are proposed from your main branch, and `init` says where each command came from, for example `build   from .github/workflows/ci.yml`:
 
-- What your CI runs comes first: the install, build and test steps of the GitHub Actions workflows that run on pull requests, else on push. Lint, deploy, release and image steps are left out, and so are end-to-end and integration test scripts.
+- What your CI runs comes first: the install, build and test steps of the GitHub Actions workflows that run on pull requests, else on push (not a push of a tag). Lint, deploy, release and image steps are left out, and so are end-to-end and integration test scripts.
 - Where CI does not say, `package.json` scripts, `turbo.json` and the `Makefile` do. The lockfile says whether npm, pnpm, yarn or bun installs.
 - In a monorepo (pnpm, npm or yarn workspaces, `go.work`, a Cargo workspace) every package is built and tested. A filter to one app is dropped unless your CI reaches the other packages another way. The packages are listed with the proposal.
+- A command CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repo, because a box has the files and no git history. The source line says so.
+- If your app has a start command and the agent's build leaves out CI's, CI's is put before it, and both are named as the source.
 
 This is read line by line, not run, so check it before you use it. A command that only GitHub can fill in (`${{ ... }}`) is not taken. A `.hexaship.json` you have in the folder and have not committed is used only if you say yes when `init` shows it to you at a terminal.
 

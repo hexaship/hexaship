@@ -268,7 +268,7 @@ func (p *Planner) Profile(ctx context.Context, repoDir, base, t string) (core.Pr
 	if data := learned.Data(); data != "" {
 		req.Prompt += learnedPrompt + data
 	}
-	answers := 0
+	answers, both := 0, false
 	err = p.ask(ctx, req,
 		func(raw json.RawMessage) error {
 			var v struct {
@@ -292,12 +292,18 @@ func (p *Planner) Profile(ctx context.Context, repoDir, base, t string) (core.Pr
 				out.Env[e.Name] = e.Value
 			}
 			answers++
-			return holdTo(learned, &out, answers > 1)
+			var err error
+			both, err = holdTo(learned, &out, answers > 1)
+			return err
 		})
 	if err != nil {
 		return core.Proposal{}, err
 	}
-	return core.Proposal{Profile: out, Sources: learned.Sources(out), Packages: learned.Packages}, nil
+	sources := learned.Sources(out)
+	if both {
+		sources[learn.Build] += " and " + learn.FromAgent
+	}
+	return core.Proposal{Profile: out, Sources: sources, Packages: learned.Packages}, nil
 }
 
 // fromCI is the commands of list that a workflow runs.
@@ -311,9 +317,11 @@ func fromCI(list []learn.Command) (out []learn.Command) {
 }
 
 // holdTo rejects an answer that leaves out what CI runs, or that builds or tests only some packages of a monorepo. At the
-// second answer what CI runs is put in by the host instead: its tests always, its build only when there is no app to start,
-// whose build also has to fill {out}.
-func holdTo(l learn.Learned, p *core.Profile, last bool) error {
+// second answer what CI runs is put in by the host instead: its tests in place of the agent's; its build in place of the
+// agent's too, or before it when there is an app to start, whose build has to fill {out}. both says the build is then CI's
+// and the agent's. An affected-only command is taken for the whole repo and is never a reason to reject.
+func holdTo(l learn.Learned, p *core.Profile, last bool) (both bool, err error) {
+	p.Build, p.Test = l.WholeRepo(p.Build), l.WholeRepo(p.Test)
 	missing := func(list []learn.Command, lines ...string) (out []learn.Command) {
 		for _, c := range fromCI(list) {
 			if !slices.ContainsFunc(lines, func(line string) bool { return learn.Has(line, c) }) {
@@ -331,7 +339,7 @@ func holdTo(l learn.Learned, p *core.Profile, last bool) error {
 			into string
 		}{{test(), "test"}, {build(), "build"}, {install(), "build (or test, when build is empty)"}} {
 			if len(m.list) > 0 {
-				return fmt.Errorf("the CI pipeline runs `%s` (%s): put it in %s as written", m.list[0].Run(), m.list[0].From, m.into)
+				return false, fmt.Errorf("the CI pipeline runs `%s` (%s): put it in %s as written", m.list[0].Run(), m.list[0].From, m.into)
 			}
 		}
 	}
@@ -339,16 +347,25 @@ func holdTo(l learn.Learned, p *core.Profile, last bool) error {
 		if len(list) == 0 {
 			return line
 		}
+		first := learn.Join(list)
 		if line == "" {
-			return learn.Join(list)
+			return first
 		}
-		return learn.Join(list) + " && " + line
+		if len(list) == 1 && list[0].Dir != "" { // its cd must not hold for what follows
+			first = "(" + first + ")"
+		}
+		return first + " && " + line
 	}
 	if len(test()) > 0 {
 		p.Test = learn.Join(fromCI(l.Test))
 	}
-	if p.Start == "" && len(build()) > 0 {
+	switch dropped := build(); {
+	case len(dropped) == 0:
+	case p.Start == "":
 		p.Build = prefix(learn.Join(fromCI(l.Build)), missing(l.Install, learn.Join(fromCI(l.Build))))
+	default: // the install goes first even when the agent's build has its own: CI's build needs it
+		both = p.Build != ""
+		p.Build = prefix(p.Build, append(slices.Clone(l.Install), dropped...))
 	}
 	if p.Build != "" {
 		p.Build = prefix(p.Build, install())
@@ -357,10 +374,10 @@ func holdTo(l learn.Learned, p *core.Profile, last bool) error {
 	}
 	for _, c := range []struct{ verb, name, line string }{{learn.Build, "build", p.Build}, {learn.Test, "test", p.Test}} {
 		if left := l.Missed(c.verb, c.line); len(left) > 0 {
-			return fmt.Errorf("this repo holds several packages and the %s command leaves out %s (%s): %s every package, with no filter that names one", c.name, left[0].Name, left[0].Dir, c.name)
+			return false, fmt.Errorf("this repo holds several packages and the %s command leaves out %s (%s): %s every package, with no filter that names one", c.name, left[0].Name, left[0].Dir, c.name)
 		}
 	}
-	return nil
+	return both, nil
 }
 
 // ---- Checks ----

@@ -27,6 +27,7 @@ type call struct {
 	tool         string   // npm, pnpm, yarn, bun, turbo, nx, go, cargo, …
 	script       string   // the package script or task
 	refs         []string // the packages it names; empty: every package
+	affected     bool     // it runs only what git says changed
 }
 
 // scriptVerb is what a package script or a task of this name does. Ones that need a browser, services or never end are
@@ -131,7 +132,7 @@ func narrow(refs []string, v string) []string {
 
 // fromManager reads an npm, pnpm, yarn or bun command.
 func fromManager(p part, words, refs []string) []call {
-	tool, all, global := words[0], false, false
+	tool, all, global, affected := words[0], false, false, false
 	var pos []string
 	at := []int{} // where each of pos is in words
 	for i := 1; i < len(words) && words[i] != "--"; i++ {
@@ -145,7 +146,11 @@ func fromManager(p part, words, refs []string) []call {
 		}
 		switch {
 		case name == "--filter" || name == "-F" || tool == "npm" && (name == "-w" || name == "--workspace"):
-			refs = narrow(refs, takes())
+			if v := takes(); gitRange(v) {
+				affected = true
+			} else {
+				refs = narrow(refs, v)
+			}
 		case name == "-C" || name == "--dir" || name == "--prefix" || name == "--cwd":
 			refs = narrow(refs, takes())
 		case name == "-r" || name == "--recursive" || name == "--workspaces" || name == "--ws":
@@ -167,7 +172,17 @@ func fromManager(p part, words, refs []string) []call {
 			pos, at = pos[1:], at[1:]
 		}
 	}
-	install := func() []call { return []call{{part: p, verb: Install, family: js, tool: tool, refs: refs}} }
+	install := func() []call {
+		return []call{{part: p, verb: Install, family: js, tool: tool, refs: refs, affected: affected}}
+	}
+	// what a command inside this one does is held to what this one's filters say
+	inner := func(words []string) []call {
+		out := fromWords(p, words, refs)
+		for i := range out {
+			out[i].affected = out[i].affected || affected
+		}
+		return out
+	}
 	if len(pos) == 0 {
 		if tool == "yarn" && !all && !slices.Contains(words, "--version") && !slices.Contains(words, "-v") {
 			return install()
@@ -185,7 +200,7 @@ func fromManager(p part, words, refs []string) []call {
 		if len(at) < 2 {
 			return nil
 		}
-		return fromWords(p, words[at[1]:], refs)
+		return inner(words[at[1]:])
 	case "run", "run-script":
 		if len(pos) < 2 {
 			return nil
@@ -196,14 +211,15 @@ func fromManager(p part, words, refs []string) []call {
 		if sub == "t" {
 			sub = Test
 		}
-		return []call{{part: p, verb: verb, family: js, tool: tool, script: sub, refs: refs}}
+		return []call{{part: p, verb: verb, family: js, tool: tool, script: sub, refs: refs, affected: affected}}
 	}
-	return fromWords(p, words[at[0]:], refs) // pnpm turbo …, yarn vitest
+	return inner(words[at[0]:]) // pnpm turbo …, yarn vitest
 }
 
 // fromTurbo reads `turbo run build test`: a call for each task.
 func fromTurbo(p part, words, refs []string) []call {
 	var tasks []string
+	affected := false
 	for i := 1; i < len(words) && words[i] != "--"; i++ {
 		name, v, has := strings.Cut(words[i], "=")
 		switch {
@@ -212,9 +228,13 @@ func fromTurbo(p part, words, refs []string) []call {
 				i++
 				v = words[i]
 			}
-			refs = narrow(refs, v)
+			if gitRange(v) {
+				affected = true
+			} else {
+				refs = narrow(refs, v)
+			}
 		case name == "--affected":
-			refs = append(refs, name)
+			affected = true
 		case strings.HasPrefix(name, "-") || name == "run":
 		default:
 			tasks = append(tasks, name)
@@ -222,7 +242,7 @@ func fromTurbo(p part, words, refs []string) []call {
 	}
 	var out []call
 	for _, t := range tasks {
-		c := call{part: p, family: js, tool: "turbo", script: t, refs: refs}
+		c := call{part: p, family: js, tool: "turbo", script: t, refs: refs, affected: affected}
 		if pkg, task, ok := strings.Cut(t, "#"); ok {
 			c.script, c.refs = task, append(slices.Clone(refs), pkg)
 		}
@@ -239,10 +259,12 @@ func fromNx(p part, words, refs []string) []call {
 		return nil
 	}
 	var tasks []string
-	switch sub := words[1]; sub {
+	sub, one, _ := strings.Cut(words[1], ":") // affected:test
+	affected := sub == "affected"
+	switch sub {
 	case "run-many", "affected":
-		if sub == "affected" {
-			refs = append(refs, sub)
+		if one != "" {
+			tasks = []string{one}
 		}
 		taking := false
 		for _, w := range words[2:] {
@@ -268,7 +290,7 @@ func fromNx(p part, words, refs []string) []call {
 			tasks, refs = []string{task}, narrow(refs, project)
 		}
 	default:
-		tasks = []string{sub}
+		tasks = []string{words[1]}
 		if len(words) > 2 && !strings.HasPrefix(words[2], "-") {
 			refs = narrow(refs, words[2])
 		}
@@ -276,7 +298,7 @@ func fromNx(p part, words, refs []string) []call {
 	var out []call
 	for _, t := range tasks {
 		if v := scriptVerb(t); v != "" {
-			out = append(out, call{part: p, verb: v, family: js, tool: "nx", script: t, refs: refs})
+			out = append(out, call{part: p, verb: v, family: js, tool: "nx", script: t, refs: refs, affected: affected})
 		}
 	}
 	return out

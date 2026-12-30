@@ -24,7 +24,7 @@ func (c Command) Run() string {
 	if c.Dir == "" {
 		return c.Text
 	}
-	return "cd " + c.Dir + " && " + c.Text
+	return "cd " + quote(c.Dir) + " && " + c.Text
 }
 
 // Join is the commands as one line of shell, each in its own folder.
@@ -153,7 +153,7 @@ func (r repo) ci(all []Workflow, base string) []map[string][]found {
 		tier := 1
 		if w.OnPR && (base == "" || w.Covers(base)) {
 			tier = 0
-		} else if !w.OnPush {
+		} else if !w.OnPush || w.TagsOnly { // a push of a tag builds a release
 			continue
 		}
 		if leftOut(path.Base(w.Name)) {
@@ -162,7 +162,7 @@ func (r repo) ci(all []Workflow, base string) []map[string][]found {
 		at, dir, text := -1, "", ""
 		for i, line := range w.Runs {
 			if line.step != at { // a new step starts in its working-directory again
-				at, dir = line.step, inside(line.Dir)
+				at, dir = line.step, workingDir(line.Dir)
 			}
 			if more, ok := strings.CutSuffix(line.Text, `\`); ok && i+1 < len(w.Runs) && w.Runs[i+1].step == at {
 				text += more + " "
@@ -190,7 +190,7 @@ func (r repo) ci(all []Workflow, base string) []map[string][]found {
 
 // expand says whether a command that runs a script of the top package.json is narrowed by what that script runs.
 func (r repo) expand(c call, depth int) call {
-	if len(r.members) == 0 || len(c.refs) > 0 || c.dir != "" || c.script == "" || c.tool == "turbo" || c.tool == "nx" || depth > 2 {
+	if len(c.refs) > 0 || c.dir != "" || c.script == "" || c.tool == "turbo" || c.tool == "nx" || depth > 2 {
 		return c
 	}
 	var refs []string
@@ -202,7 +202,11 @@ func (r repo) expand(c call, depth int) call {
 			}
 			in = r.expand(in, depth+1)
 			if len(r.narrowedTo(in)) == 0 {
-				return c // runs over everything
+				// The script runs over everything, or over what changed: then turbo and nx are run without their filter.
+				if c.affected = c.affected || in.affected; in.affected && (in.tool == "turbo" || in.tool == "nx") && r.manager != "" {
+					c.tool, c.text = in.tool, execute[r.manager]+" "+strings.TrimSpace(wholeRepo(in.text, false))
+				}
+				return c
 			}
 			refs = append(refs, r.narrowedTo(in)...)
 		}
@@ -233,7 +237,13 @@ func (r repo) partial(c call) bool {
 	case "tsc", "next", "vite":
 		return true
 	case "npm", "pnpm", "yarn", "bun":
-		return strings.Contains(c.script, ":")
+		if !strings.Contains(c.script, ":") {
+			return false
+		}
+		// Unless what it runs reaches them all, like build:all does with `turbo run build`.
+		return !slices.ContainsFunc(calls(r.root.script(c.script)), func(in call) bool {
+			return in.verb == c.verb && len(r.narrowedTo(in)) == 0 && (in.tool == "turbo" || in.tool == "nx" || !strings.Contains(in.script, ":") && in.script != "")
+		})
 	}
 	return false
 }
@@ -281,6 +291,9 @@ func (r repo) choose(verb string, list []found) (out []Command) {
 	held := map[string][]string{}
 	for i := range list {
 		list[i].call = r.expand(list[i].call, 0)
+		if list[i].affected {
+			list[i] = r.unaffected(verb, list[i])
+		}
 		if to := r.narrowedTo(list[i].call); len(to) > 0 {
 			held[list[i].family] = append(held[list[i].family], to...)
 		} else if !r.partial(list[i].call) {
@@ -395,7 +408,7 @@ func (r repo) everywhere(script string) string {
 	// The top script, when what it runs reaches every package.
 	if r.root.script(script) != "" {
 		c := r.expand(call{verb: scriptVerb(script), family: js, tool: r.manager, script: script}, 0)
-		if len(c.refs) == 0 {
+		if len(c.refs) == 0 && !c.affected {
 			return r.manager + " run " + script
 		}
 	}
@@ -418,6 +431,13 @@ func (r repo) declared(files fs.FS, verb string) []Command {
 	has := slices.ContainsFunc(r.members, func(m member) bool { return m.family == js && m.json.script(verb) != "" })
 	if r.manager != "" && r.root.script(verb) != "" {
 		c := r.expand(call{verb: verb, family: js, tool: r.manager, script: verb}, 0)
+		if c.affected {
+			text := c.text // turbo or nx, without its filter
+			if c.tool != "turbo" && c.tool != "nx" {
+				text = r.everywhere(verb)
+			}
+			return []Command{{Text: text, From: "package.json" + affectedNote}}
+		}
 		if len(c.refs) == 0 || len(r.left(verb, js, verb, c.refs)) == 0 {
 			text := r.manager + " run " + verb
 			if verb == Test {
@@ -474,6 +494,7 @@ func (l Learned) Missed(verb, line string) (out []core.Package) {
 		return nil
 	}
 	whole, held, script := map[string]bool{}, map[string][]string{}, map[string]string{}
+	byHand := false
 	for _, c := range calls(line) {
 		if c.verb != verb {
 			continue
@@ -483,14 +504,36 @@ func (l Learned) Missed(verb, line string) (out []core.Package) {
 			held[c.family], script[c.family] = append(held[c.family], to...), c.script
 		} else if !c.soft && !r.partial(c) { // one whose failure is hidden stands for nothing
 			whole[c.family] = true
+		} else {
+			byHand = byHand || l.byHand(c)
 		}
 	}
 	for _, family := range []string{js, golan, cargo} {
-		if len(held[family]) > 0 && !whole[family] && !whole[other] {
+		if (len(held[family]) > 0 || family == js && byHand) && !whole[family] && !whole[other] {
 			out = append(out, r.left(verb, family, script[family], held[family])...)
 		}
 	}
 	return out
+}
+
+// byHand says a compiler is run at the top of a monorepo and neither CI nor the top package's script of that name runs it:
+// it builds what is there, not every package.
+func (l Learned) byHand(c call) bool {
+	if c.tool != "tsc" && c.tool != "next" && c.tool != "vite" || c.dir != "" {
+		return false
+	}
+	words := Commands(c.text)
+	same := func(line string) bool {
+		return slices.ContainsFunc(calls(line), func(x call) bool {
+			got := Commands(x.text)
+			return x.dir == "" && len(got) > 0 && len(words) > 0 && slices.Equal(got[0], words[0])
+		})
+	}
+	list := l.Build
+	if c.verb == Test {
+		list = l.Test
+	}
+	return !same(l.repo.root.script(c.verb)) && !slices.ContainsFunc(list, func(x Command) bool { return x.CI && x.Dir == "" && same(x.Text) })
 }
 
 // FromAgent is the source of a command that no file of the repo gave.

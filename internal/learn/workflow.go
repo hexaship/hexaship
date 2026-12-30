@@ -16,6 +16,8 @@ type Workflow struct {
 	Name   string // the file's path
 	OnPR   bool   // on pull_request. pull_request_target is not counted: it runs what the base branch has, not the change.
 	OnPush bool
+	// TagsOnly says the push that starts it is of a tag only.
+	TagsOnly bool
 	// The branches and branches-ignore filters of pull_request: the branches a pull request must be into.
 	Branches, Ignore []string
 	Reuses           bool // a job is another workflow file
@@ -44,6 +46,8 @@ var (
 	stepName  = regexp.MustCompile(`^\s*(?:-\s+)?name\s*:\s*(.*)$`)
 	workDir   = regexp.MustCompile(`^\s*(?:-\s+)?working-directory\s*:\s*(.*)$`)
 	filterKey = regexp.MustCompile(`^(branches|branches-ignore)\s*:\s*(.*)$`)
+	tagsWord  = regexp.MustCompile(`(^|[{,\s])tags(-ignore)?\s*:`)
+	headsWord = regexp.MustCompile(`(^|[{,\s])branches(-ignore)?\s*:`)
 )
 
 // ReadWorkflow reads the text of the workflow file called name.
@@ -53,8 +57,9 @@ func ReadWorkflow(name, text string) Workflow {
 	indent := func(s string) int { return len(s) - len(strings.TrimLeft(s, " ")) }
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	inOn, onIndent, block := false, 0, -1
-	inPR := false
-	var filter *[]string // the list being read
+	inPR, inPush := false, false
+	tags, heads := false, false // what push is filtered by
+	var filter *[]string        // the list being read
 	entry := func(s string) {
 		if s = strings.Trim(strings.TrimSpace(s), `"'`); s != "" && filter != nil {
 			*filter = append(*filter, s)
@@ -85,8 +90,15 @@ func ReadWorkflow(name, text string) Workflow {
 				if n == onIndent {
 					inPR, filter = prKey.MatchString(key), nil
 					w.OnPR = w.OnPR || inPR
-					w.OnPush = w.OnPush || pushKey.MatchString(key)
+					inPush = pushKey.MatchString(key)
+					w.OnPush = w.OnPush || inPush
+					if inPush { // push: {tags: [v*]}
+						tags, heads = tags || tagsWord.MatchString(key), heads || headsWord.MatchString(key)
+					}
 					break
+				}
+				if inPush {
+					tags, heads = tags || tagsWord.MatchString(key), heads || headsWord.MatchString(key)
 				}
 				if !inPR {
 					break
@@ -134,6 +146,7 @@ func ReadWorkflow(name, text string) Workflow {
 			}
 		}
 	}
+	w.TagsOnly = tags && !heads
 	return w
 }
 

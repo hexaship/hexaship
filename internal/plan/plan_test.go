@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/learn"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -456,9 +457,10 @@ func TestProfileHoldsAMonorepoToEveryPackage(t *testing.T) {
 		t.Error(f.reqs[1].Prompt)
 	}
 
-	// A filter beside CI's commands still leaves packages out, and is never taken.
-	web := answer(install+" && pnpm turbo run build", "pnpm test")
-	web.JSON = json.RawMessage(`{"build":"pnpm --filter web build && cp -r apps/web/.next {out}","start":"next start","test":"pnpm test","env":[]}`)
+	// With no CI to put in, a filter that leaves packages out is never taken.
+	gitRun(t, clone, "rm", "-q", ".github/workflows/ci.yml")
+	commitFiles(t, clone, nil)
+	web := core.AgentResult{JSON: json.RawMessage(`{"build":"pnpm --filter web build && cp -r apps/web/.next {out}","start":"next start","test":"pnpm test","env":[]}`)}
 	f = &fake{replies: []core.AgentResult{web, web}}
 	if _, err = New(f).Profile(context.Background(), clone, "main", "claude"); err == nil || !strings.Contains(err.Error(), "leaves out @acme/") {
 		t.Fatal(err)
@@ -472,6 +474,59 @@ func TestProfileTakesTheTestsCIRuns(t *testing.T) {
 	f := &fake{replies: []core.AgentResult{answer("", "go test ./pkg"), answer("", "go test ./pkg")}}
 	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
 	if err != nil || p.Test != "go test ./..." || p.Sources["test"] != ".github/workflows/ci.yml" || len(p.Packages) != 0 {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// An affected-only filter has nothing to go by in a box: it is taken out, never a reason to fail init.
+func TestProfileWidensAffectedOnly(t *testing.T) {
+	const install = "pnpm install --frozen-lockfile"
+	for ci, build := range map[string]string{
+		"pnpm turbo run build --filter=...[origin/main]": "pnpm turbo run build --filter=...[origin/main]",
+		"pnpm turbo run build --filter=[HEAD^1]":         "pnpm turbo run build --filter=[HEAD^1]",
+		"pnpm turbo run build --affected":                "pnpm turbo run build --affected",
+		"pnpm nx affected -t build":                      "pnpm exec nx affected -t build",
+	} {
+		clone, _ := repo(t)
+		commitFiles(t, clone, monorepo(ci))
+		b, _ := json.Marshal(map[string]any{"build": install + " && " + build + " && cp -r x {out}", "start": "node x", "test": "pnpm test", "env": []any{}})
+		f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil {
+			t.Errorf("%s: %v", ci, err)
+			continue
+		}
+		if strings.ContainsAny(p.Build, "[") || strings.Contains(p.Build, "affected") || !strings.Contains(p.Sources["build"], "the box has no git history") {
+			t.Errorf("%s: %q %v", ci, p.Build, p.Sources)
+		}
+	}
+}
+
+func TestProfilePutsCIsBuildBeforeTheAgents(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build"))
+	const install = "pnpm install --frozen-lockfile"
+	b := json.RawMessage(`{"build":"pnpm install --frozen-lockfile && npx next build && cp -r .next {out}","start":"next start","test":"pnpm test","env":[]}`)
+	f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	want := install + " && pnpm turbo run build && " + install + " && npx next build && cp -r .next {out}"
+	if err != nil || p.Build != want {
+		t.Fatalf("%q %v", p.Build, err)
+	}
+	if got := p.Sources["build"]; got != ".github/workflows/ci.yml and "+learn.FromAgent {
+		t.Fatal(got)
+	}
+}
+
+// With no CI to go by, a compiler run at the top of a monorepo is asked again.
+func TestProfileRejectsACompilerByHandInAMonorepo(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	delete(list, ".github/workflows/ci.yml")
+	commitFiles(t, clone, list)
+	f := &fake{replies: []core.AgentResult{answer("npx next build", "pnpm test"), answer("pnpm run build", "pnpm test")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != "pnpm run build" || len(f.reqs) != 2 || !strings.Contains(f.reqs[1].Prompt, "leaves out @acme/") {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
