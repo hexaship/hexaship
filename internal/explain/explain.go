@@ -294,11 +294,21 @@ func Quote(s string) string {
 			break
 		}
 	}
-	line = strings.TrimSpace(Clean(line))
-	if r := []rune(line); len(r) > quoteMax {
-		line = string(r[:quoteMax]) + "..."
+	return cut(line, quoteMax)
+}
+
+// reasonMax is the longest reason of a check that is passed on: it may carry a few lines of what the app printed.
+const reasonMax = 1000
+
+// Line is all of s as one clean line, cut short. For words a box wrote that are shown as a reason.
+func Line(s string) string { return cut(s, reasonMax) }
+
+func cut(s string, most int) string {
+	s = strings.TrimSpace(Clean(s))
+	if r := []rune(s); len(r) > most {
+		s = string(r[:most]) + "..."
 	}
-	return line
+	return s
 }
 
 func sentence(s string) string {

@@ -203,6 +203,8 @@ func runIn(ctx context.Context, dir, cwd string, out io.Writer) int {
 }
 
 func (r *runner) line(status, name, reason string) {
+	// One result is one line: the gate reads them back, and neither a name nor a reason may start another.
+	name, reason = explain.Clean(name), explain.Clean(reason)
 	switch status {
 	case "passed":
 		r.res.Passed++
@@ -745,6 +747,7 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 		}
 		return "not_tested", "ran out of time", shot, nil
 	}
+	got.Reason = explain.Line(got.Reason) // the browser box wrote it, and the pages it opened are the change's
 	if got.Status != "passed" && got.Reason == "the app never answered" {
 		// Say what the app printed, so the person and the builder see why it never answered (a crash, a wrong folder).
 		got.Reason += " (" + r.tried(port, dir) + ", waited 15 s)"

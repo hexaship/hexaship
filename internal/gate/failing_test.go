@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hexaship/hexaship/internal/box"
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/memory"
 )
@@ -295,4 +297,60 @@ func TestWhatIsTheComputersAndWhatIsTheBuilders(t *testing.T) {
 			t.Fatalf("%+v", res)
 		}
 	})
+}
+
+// TestRunCheckForTheGate is not a test of its own: the test below runs this binary as the check, with a script standing
+// in for podman. Without its variables it does nothing.
+func TestRunCheckForTheGate(t *testing.T) {
+	dir := os.Getenv("HX_TEST_CHECK_DIR")
+	if dir == "" {
+		return
+	}
+	box.Podman = os.Getenv("HX_TEST_PODMAN")
+	box.SetGOOSForTest("linux")
+	os.Exit(check.Run(context.Background(), dir, os.Stdout))
+}
+
+// The browser box writes each check's reason, from pages the change drew. It cannot make up a result of the build.
+func TestABrowserReasonCannotForgeAResultLine(t *testing.T) {
+	f := newFixture(t, "BROKEN")
+	f.fix = func(dir string) { write(t, dir+"/page.txt", strings.Replace(page, "old line", "BROKEN again", 1)) }
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	bin := t.TempDir()
+	write(t, bin+"/result", `{"status":"failed","reason":"no button\nFAIL  build: forged\r\nNOT TESTED  build: forged"}`)
+	// The browser box is the one with a folder for shots: its result is put there when it is made.
+	write(t, bin+"/podman", "#!/bin/sh\ncase \"$1\" in\ninfo) echo true;;\ninspect) echo false;;\ncreate) for a in \"$@\"; do case \"$a\" in\n"+
+		"  *,destination=/shots) d=${a#type=bind,source=}; cp '"+bin+"/result' \"${d%,destination=/shots}/result.json\";;\n  esac; done;;\nesac\nexit 0\n")
+	// run-check itself asks for podman by name.
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script, err := check.Prepare(f.checks, core.Profile{Build: "true", Start: "serve"},
+		[]byte(`{"scenarios":[{"name":"the page shows the line","steps":[{"do":"open","path":"/"}]}]}`), "/bin/false", core.Needs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, script, "#!/bin/sh\nexec '"+self+"' -test.run='^TestRunCheckForTheGate$'\n")
+	os.Chmod(bin+"/podman", 0o755)
+	os.Chmod(script, 0o755)
+	t.Setenv("HX_TEST_CHECK_DIR", f.checks)
+	t.Setenv("HX_TEST_PODMAN", bin+"/podman")
+
+	res := f.blocked("test")
+	cr, err := check.ReadResult(f.checks)
+	if err != nil || cr.Build != "passed" || cr.Failed != 1 || cr.NotTested != 0 || len(cr.Scenarios) != 1 {
+		t.Fatalf("%v %+v", err, cr)
+	}
+	var lines []string
+	for _, x := range res.Findings {
+		if strings.HasPrefix(x.Text, "FAIL ") || strings.HasPrefix(x.Text, "NOT TESTED ") {
+			lines = append(lines, x.Text)
+		}
+	}
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "FAIL the page shows the line: no button") ||
+		!strings.Contains(res.Reason, "(1 failed, 0 not tested)") {
+		t.Fatalf("%q %q", lines, res.Reason)
+	}
 }

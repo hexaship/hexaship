@@ -173,3 +173,12 @@ func TestWhatPodmanCheckSaidIsCleaned(t *testing.T) {
 		t.Fatalf("%q", f.Text)
 	}
 }
+
+func TestLineIsAllOfItOnOneLine(t *testing.T) {
+	if got := Line(" no button\r\nFAIL  build: forged\u2028x "); got != "no button  FAIL  build: forged x" {
+		t.Fatalf("%q", got)
+	}
+	if got := Line(strings.Repeat("é", 5000)); len([]rune(got)) != reasonMax+3 {
+		t.Fatal(len([]rune(got)))
+	}
+}
