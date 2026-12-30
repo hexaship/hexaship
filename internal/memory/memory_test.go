@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -289,7 +290,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 }
 
-// Found in review: a quoted value, as escaping writes it, is still a key.
+// A quoted value, as escaping writes it, is still a key.
 func TestEscapedKeysAreKeys(t *testing.T) {
 	for _, s := range []string{`deploy with password=\"hunter2abcdef\"`, `{\"api_key\": \"abcdef123456\"}`, `{"api_key": "abcdef123456"}`} {
 		if _, found := Secret(s); !found {
@@ -298,7 +299,7 @@ func TestEscapedKeysAreKeys(t *testing.T) {
 	}
 }
 
-// Found in review: a file over the cap is neither cut on write nor half-read into a prompt.
+// A file over the cap is neither cut on write nor half-read into a prompt.
 func TestLongFileIsNeverCut(t *testing.T) {
 	_, repo := setup(t)
 	p := Locate(core.Memory{}, "acme/shop", repo)
@@ -334,7 +335,7 @@ func TestFitAndCut(t *testing.T) {
 
 func utf8Ok(s string) bool { return strings.ToValidUTF8(s, "?") == s }
 
-// Found in review round 2: a full file stays under the cap as it learns, and a backslash inside a value is still a key.
+// A full file stays under the cap as it learns, and a backslash inside a value is still a key.
 func TestFullFileStaysReadable(t *testing.T) {
 	_, repo := setup(t)
 	p := Locate(core.Memory{}, "acme/shop", repo)
@@ -352,5 +353,80 @@ func TestFullFileStaysReadable(t *testing.T) {
 	}
 	if _, found := Secret(`password=ab\cdefghijkl`); !found {
 		t.Fatal("a backslash in a value hid it")
+	}
+}
+
+// Jobs learning and a person saving at once: every line is kept, and the person's own words are not written over by a job that
+// had read the file before the save.
+func TestConcurrentWritesLoseNothing(t *testing.T) {
+	_, repo := setup(t)
+	p := Locate(core.Memory{}, "acme/shop", repo)
+	const jobs = 40
+	var wg sync.WaitGroup
+	for i := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := Learn(p, SentBack, fmt.Sprintf("j%d", i), fmt.Sprintf("line %d", i), true, day); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, path := range []string{p.Project, p.Person} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, learned := split(string(b)); len(learned) != jobs {
+			t.Fatalf("%s kept %d of %d lines:\n%s", path, len(learned), jobs, b)
+		}
+	}
+	// A save that holds the lock is what the next line is added to.
+	for i := range jobs {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := Save(p, p.Project, "## Your notes\nmine\n"); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if err := Learn(p, SentBack, fmt.Sprintf("k%d", i), fmt.Sprintf("more %d", i), false, day); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if b, _ := os.ReadFile(p.Project); !strings.HasPrefix(string(b), "## Your notes\nmine\n") {
+		t.Fatalf("the save was lost:\n%s", b)
+	}
+}
+
+// The lock is taken before the file is read: a line added while another holds it waits, then lands on what is there by then.
+func TestLearnWaitsForTheLock(t *testing.T) {
+	_, repo := setup(t)
+	p := Locate(core.Memory{}, "acme/shop", repo)
+	release, err := lock(p.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Learn(p, SentBack, "j1", "later", false, day) }()
+	select {
+	case err := <-done:
+		t.Fatalf("did not wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := p.write(p.Project, "## Your notes\nsaved meanwhile\n"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p.Project); !strings.Contains(string(b), "saved meanwhile") || !strings.Contains(string(b), "later") {
+		t.Fatalf("%s", b)
 	}
 }

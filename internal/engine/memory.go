@@ -24,13 +24,24 @@ func (e *Engine) notesPlace(j *core.Job) memory.Place {
 // The notes are read from Home or the person's checkout, never from the change.
 func (e *Engine) notes(ctx context.Context, j *core.Job) string {
 	text, problems := memory.Prompt(e.notesPlace(j))
+	e.saidNotUsed(ctx, j, problems)
+	return text
+}
+
+// reviewNotes is notes for the reviewer: only what a person wrote, no learned line (memory.ReviewPrompt).
+func (e *Engine) reviewNotes(ctx context.Context, j *core.Job) string {
+	text, problems := memory.ReviewPrompt(e.notesPlace(j))
+	e.saidNotUsed(ctx, j, problems)
+	return text
+}
+
+func (e *Engine) saidNotUsed(ctx context.Context, j *core.Job, problems []memory.Problem) {
 	for _, p := range problems {
 		said := fmt.Sprintf("Notes not used: %s %s.", p.Path, p.Text)
 		if !slices.ContainsFunc(e.events(ctx, j.ID), func(ev core.Event) bool { return ev.Kind == memoryEvent && ev.Text == said }) {
 			e.note(ctx, j.ID, memoryEvent, said)
 		}
 	}
-	return text
 }
 
 // learn adds a line to the notes after an outcome. A line that is not kept is said in the job's history; nothing else stops.
@@ -72,18 +83,25 @@ func shortLine(s string, most int) string {
 	return s
 }
 
-// learnSentBack keeps the first findings the builder was sent back with.
-func (e *Engine) learnSentBack(ctx context.Context, j *core.Job, findings []core.Finding) {
-	n := 0
+// learnSentBack keeps what the builder was sent back with: the reviewer's findings in its own words, and for checks only the
+// gate's fixed words for what failed. A check's findings carry the output of the change's own code, so their text is never
+// kept.
+func (e *Engine) learnSentBack(ctx context.Context, j *core.Job, findings []core.Finding, failed []string) {
+	var lines []string
 	for _, f := range findings {
-		if n == mostLearned || f.Text == "" {
+		if f.Step != "review" || f.Text == "" {
 			continue
 		}
-		n++
-		text := f.Step + ": " + f.Text
+		text := "review: " + f.Text
 		if f.File != "" {
 			text += " (" + f.File + ")"
 		}
+		lines = append(lines, text)
+	}
+	for _, what := range failed {
+		lines = append(lines, "test: "+what)
+	}
+	for _, text := range lines[:min(len(lines), mostLearned)] {
 		e.learn(ctx, j, memory.SentBack, text, false)
 	}
 }

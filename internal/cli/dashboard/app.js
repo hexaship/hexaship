@@ -1349,7 +1349,7 @@ function notesBox(key, title, what, view, save) {
 function memoryCard() {
 	if (!mem.data && !mem.reading && !mem.error) setTimeout(() => readMemory(), 0);
 	const body = el("div", "pad stack");
-	body.append(el("p", "muted", "Hexaship keeps plain notes from each job (what you rejected, notes you sent back, what the review found) and hands them to the planner, builder and reviewer as background. Nothing that decides what merges reads them."));
+	body.append(el("p", "muted", "Hexaship keeps plain notes from each job (what you rejected, notes you sent back, what the review found) and hands them to the planner and builder as background. The reviewer gets only what you wrote yourself. No rule that decides what merges reads them."));
 	if (mem.error) body.append(el("p", "banner err", "Could not read the notes: " + mem.error));
 	const m = mem.data;
 	if (!m) {

@@ -21,7 +21,7 @@
 | `box.cpus` | 2 | 1 to 64 | CPUs of each agent box |
 | `box.memory_mb` | 4096 | 512 to 262144 | Memory of each agent box, in MB |
 | `box.timeout_minutes` | 15 | 1 to 240 | The longest one run in an agent box may take |
-| `roles.planner`, `roles.builder`, `roles.reviewer` | Claude throughout: plans and builds on `claude-sonnet-5-5`, reviews on `claude-opus-5-5` | `tool`: `claude` or `codex` (the reviewer also `none`); `model`: a model name, `sonnet` or `opus` for Claude, or empty for the tool's own | [Who runs your jobs](#who-runs-your-jobs); set by `hexaship setup`, `hexaship settings roles` or the dashboard, not by hand |
+| `roles.planner`, `roles.builder`, `roles.reviewer` | Claude plans and builds on `claude-sonnet-5-5`; Codex reviews if it is there, else Claude on `claude-opus-5-5` | `tool`: `claude` or `codex` (the reviewer also `none`); `model`: a model name, `sonnet` or `opus` for Claude, or empty for the tool's own | [Who runs your jobs](#who-runs-your-jobs); set by `hexaship setup`, `hexaship settings roles` or the dashboard, not by hand |
 | `models.claude`, `models.codex` | the tool's own | a model name | The model each tool is asked for when no role names one (from before roles) |
 | `github.login` | none: Hexaship asks you to choose | `own` or `app` | Which GitHub login Hexaship writes with; set by `hexaship init --github own` or `--github app` ([two logins](../ARCHITECTURE.md#two-github-logins)) |
 | `memory` | on, `home` | `{"off": true, "where": "home"\|"repo", "repos": {"owner/repo": {"on": false, "where": "repo"}}}` | The [notes Hexaship keeps](memory.md) for each project; set by `hexaship memory` |
@@ -34,7 +34,7 @@ A missing value, or one outside its range, means the default. A file that is not
 
 ## Who runs your jobs
 
-Three roles: the planner reads the repo and writes the plan, the builder writes the change, the reviewer checks it before you see it. Each is a tool and a model. By default Claude does all three, building on Sonnet 5.5 and reviewing on Opus 5.5, so a stronger model checks the work. Codex as the reviewer is an option. `none` as the reviewer means the builder reviews its own work, on its own tool and model: every job still gets an agent review, but Approve for me never merges it.
+Three roles: the planner reads the repo and writes the plan, the builder writes the change, the reviewer checks it before you see it. Each is a tool and a model. Until you choose, Claude plans and builds on Sonnet 5.5; when Codex is ready too it reviews, so a second tool checks the work, and with Claude alone Claude reviews on Opus 5.5, a stronger model. A `models.claude` or `models.codex` you set is used in place of those. `hexaship setup` offers Claude for all three or Codex as the reviewer. `none` as the reviewer means the builder reviews its own work, on its own tool and model: every job still gets an agent review, but Approve for me never merges it.
 
 Choose with the arrow keys in `hexaship setup` (when both Claude and Codex are installed) or `hexaship settings roles`, or on the dashboard's Settings page.
 

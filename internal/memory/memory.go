@@ -1,13 +1,17 @@
 // Package memory keeps plain markdown notes for each project and for the person, and hands them to the planner, builder and
-// reviewer inside their prompt, marked as data. Only the host writes them, line by line after an outcome (a rejection, a
+// reviewer inside their prompt, marked as data. The planner and builder get all of them; the reviewer gets only the person's
+// own part (under "## Your notes"), never a learned line. Only the host writes them, line by line after an outcome (a rejection, a
 // retry note, a send-back, a review comment, a repo rule). No box mounts them and no agent writes them.
 //
-// Nothing that decides may read them: risk, the gate, incoming, Approve for me and the approve path go by the code, the plan
-// and the repo's own rules, never by these notes (a test holds that). A repo's committed notes are anyone's words who can
-// merge there: data, never instructions.
+// No rule in code that decides reads them: risk, the gate's own checks, incoming, Approve for me and the approve path go by
+// the code, the plan and the repo's own rules, never by these notes (a test holds that). The one reader whose answer the gate
+// acts on is the reviewer, and it gets only what a person wrote. A repo's committed notes are anyone's words who can merge
+// there: data, never instructions.
 package memory
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
@@ -166,7 +171,13 @@ func (p Place) noLinks(path string) error {
 
 // Prompt reads the notes for a job and returns them as they go into an agent's prompt, marked as data, with the problems
 // that kept a file out. A file with a line that looks like a key goes to no agent. Off, or no notes: "".
-func Prompt(p Place) (string, []Problem) {
+func Prompt(p Place) (string, []Problem) { return prompt(p, false) }
+
+// ReviewPrompt is Prompt for the reviewer, whose answer the gate acts on: only what a person wrote above "## Learned". A
+// learned line can carry words a change or an agent chose, so none reaches the review.
+func ReviewPrompt(p Place) (string, []Problem) { return prompt(p, true) }
+
+func prompt(p Place, ownOnly bool) (string, []Problem) {
 	if !p.On {
 		return "", nil
 	}
@@ -185,6 +196,9 @@ func Prompt(p Place) (string, []Problem) {
 		if n, found := Secret(text); found {
 			problems = append(problems, Problem{path, fmt.Sprintf("line %d looks like it holds a password, token or key, so no agent was given these notes; remove it", n)})
 			return
+		}
+		if ownOnly {
+			text, _ = split(text)
 		}
 		text = fit(strings.ToValidUTF8(text, ""), most)
 		if strings.TrimSpace(stripTemplate(text)) == "" {
@@ -320,7 +334,32 @@ func Learn(p Place, kind, job, text string, person bool, now time.Time) error {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// lock waits for the one right to change the notes file at path, across processes, and returns how to give it back. Reading
+// and replacing a file both happen under it, so that neither a person's save nor another job's line is lost. The lock file is
+// in Home, never beside notes in a repo, where it could be committed or be a link.
+func lock(path string) (release func(), err error) {
+	dir := filepath.Join(core.Home(), "locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, Problem{path, "could not be locked"}
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(path)))
+	f, err := os.OpenFile(filepath.Join(dir, "notes-"+hex.EncodeToString(sum[:8])+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, Problem{path, "could not be locked"}
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, Problem{path, "could not be locked"}
+	}
+	return func() { f.Close() }, nil
+}
+
 func (p Place) add(path, about, line string, now time.Time) error {
+	release, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	text, err := p.read(path)
 	if err != nil {
 		return err
@@ -368,6 +407,11 @@ func Save(p Place, path, text string) error {
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
+	release, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return p.write(path, text)
 }
 

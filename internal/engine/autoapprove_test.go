@@ -63,8 +63,6 @@ func passes(t *testing.T, h *enginetest.H, r *check.Result, findings ...core.Fin
 // reviewedBy is the reviewer the fake gate reports: the same tool as the builder on a stronger model, the default.
 var reviewedBy = "claude (claude-opus-5-6)"
 
-// Approve for me needs a second look: another tool, or the same tool on another model. The builder passing its own work, or
-// no review at all, leaves the job to the person.
 // Roles that give the builder and reviewer the same tool and model leave the job to the person, whatever the runs reported.
 func TestApproveForMeGoesByTheRolesToo(t *testing.T) {
 	h := forMe(t)
@@ -81,7 +79,7 @@ func TestApproveForMeGoesByTheRolesToo(t *testing.T) {
 }
 
 // A reviewer of "none" is the builder reviewing its own work: never merged for the person, even when the runs report two
-// different models: the builder on Opus 5.5 while the tool default is Sonnet (the hole on the roles branch before this).
+// different models: the builder on Opus 5.5 while the tool default is Sonnet.
 func TestApproveForMeNeverMergesReviewerNone(t *testing.T) {
 	h := forMe(t)
 	if err := core.SaveRoles(core.Roles{Planner: core.Role{Tool: "claude", Model: core.DefaultSonnet}, Builder: core.Role{Tool: "claude", Model: core.DefaultOpus},
@@ -96,6 +94,8 @@ func TestApproveForMeNeverMergesReviewerNone(t *testing.T) {
 	}
 }
 
+// Approve for me needs a second look: another tool, or the same tool on another model. The builder passing its own work, or
+// no review at all, leaves the job to the person.
 func TestApproveForMeNeedsAReviewerOtherThanTheBuilder(t *testing.T) {
 	for reviewer, why := range map[string]string{
 		"codex (its own default model)": "",

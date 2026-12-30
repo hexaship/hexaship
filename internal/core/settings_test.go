@@ -182,3 +182,35 @@ func TestRoles(t *testing.T) {
 		t.Fatal("Same")
 	}
 }
+
+// Someone who never chose keeps a second tool as the reviewer when both are there, and the models they set.
+func TestNobodyChoseKeepsTheOtherToolAndTheModelsSet(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(Home(), "config.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := []string{"claude", "codex"}
+	r, saved := ReadSettings().RolesFor(both)
+	if saved || r.Builder.Tool != "claude" || r.Reviewer.Tool != "codex" || r.Reviewer.Model != "" {
+		t.Fatalf("both: %+v %v", r, saved)
+	}
+	if r, _ := ReadSettings().RolesFor([]string{"claude"}); !r.Equal(DefaultRoles()) || RoleModel("reviewer", "claude") != DefaultOpus {
+		t.Fatalf("claude alone: %+v", r)
+	}
+	write(`{"models":{"claude":"claude-mine","codex":"gpt-mine"}}`)
+	for _, role := range []string{"planner", "builder", "reviewer"} {
+		if m := RoleModel(role, "claude"); m != "claude-mine" {
+			t.Errorf("%s on claude runs %q", role, m)
+		}
+	}
+	if r, _ := ReadSettings().RolesFor(both); r.Reviewer.Model != "gpt-mine" || r.Builder.Model != "claude-mine" || RoleModel("reviewer", "codex") != "gpt-mine" {
+		t.Fatalf("models set: %+v", r)
+	}
+	// A choice that was saved stays as it is, whatever is installed.
+	write(`{"agents":{"builder":"claude","reviewer":"none"}}`)
+	if r, saved := ReadSettings().RolesFor(both); !saved || r.Reviewer.Tool != "none" {
+		t.Fatalf("saved: %+v %v", r, saved)
+	}
+}

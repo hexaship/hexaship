@@ -98,7 +98,7 @@ type Engine struct {
 	// asked then (20s), and how long its checks may take (15 minutes).
 	Settle, Look, ChecksWait time.Duration
 
-	// For the repo's own rules (repolines.go): how long the required checks are watched after a push (default 10 minutes),
+	// For the repo's own rules (repolines.go): how long the required checks are watched after a push (default 8 minutes),
 	// how often they are read (15s), and how long an edit's re-run gets to be listed (45s).
 	RulesWait, RulesPoll, RulesSettle time.Duration
 
@@ -206,7 +206,7 @@ func (e *Engine) Start(ctx context.Context, repoDir, request string, ticket int,
 		return nil, plain(nil, "Say what to build, for example: hexaship build \"add a login page\".")
 	}
 	have := e.Agents.Available(ctx)
-	roles, _ := core.ReadSettings().RolesFrom() // what was chosen; used only for what is ready
+	roles, _ := core.ReadSettings().RolesFor(have) // what was chosen; used only for what is ready
 	if builder == "" {
 		if len(have) == 0 {
 			return nil, plain(nil, "No coding tool is ready. Run `hexaship doctor`.")
@@ -847,7 +847,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	}
 	gj := *j
 	gj.WorkDir = clean
-	gj.Memory = e.notes(ctx, j)
+	gj.Memory = e.reviewNotes(ctx, j)
 	asked := intent(j)
 	for _, ev := range e.events(ctx, j.ID) {
 		if ev.Kind == "told" {
@@ -863,7 +863,10 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	res, err := e.Gate.Run(ctx, core.GateRequest{Job: &gj, WorkDir: j.WorkDir, Intent: asked, CheckCmd: script,
 		Settings: local, Tidy: tidy,
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
-		Lesson:   func(ctx context.Context, findings []core.Finding) { e.learnSentBack(ctx, j, findings) },
+		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
+		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
+			e.learnSentBack(ctx, j, findings, failed)
+		},
 		AskPush: func(ctx context.Context, base, head string) (string, error) {
 			return e.askPush(ctx, j, local, base, head)
 		}},

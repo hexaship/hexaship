@@ -224,6 +224,11 @@ func readSettings() (Settings, error) {
 			s.Roles = nil
 		}
 	}
+	// Empty memory settings mean on, so a file or a section that cannot be read must say off instead: the person may have
+	// switched it off there.
+	if err != nil && !memoryReadable(b) {
+		s.Memory = Memory{Off: true}
+	}
 	if bad := s.Memory.check(); bad != nil {
 		if err == nil {
 			err = bad
@@ -234,6 +239,15 @@ func readSettings() (Settings, error) {
 		err = errors.New("approve_for_me has no words of yours with a date that has come, so it is off; switch it on with `hexaship settings approve-for-me on`")
 	}
 	return s, err
+}
+
+// memoryReadable says config.json parses and its memory section, if any, has the right types.
+func memoryReadable(b []byte) bool {
+	var all struct {
+		Memory json.RawMessage `json:"memory"`
+	}
+	var m Memory
+	return json.Unmarshal(b, &all) == nil && (all.Memory == nil || json.Unmarshal(all.Memory, &m) == nil)
 }
 
 var modelName = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99})?$`)

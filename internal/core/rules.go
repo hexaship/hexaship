@@ -1,8 +1,8 @@
 package core
 
 // RepoRules is what a repo's own CI and pull request checks ask of a change, read on the host from the default branch (never
-// from the change). Every field is text a repo wrote: it is shown to the planner and the builder as data, and it can only add
-// lines to a pull request's description. It never widens what a box, the builder or Hexaship may do.
+// from the change). Every field is text a repo wrote: it is shown to the planner, the builder and
+// the reviewer as data, and Hexaship can only add lines to a pull request's description from it. It never widens what a box, the builder or Hexaship may do.
 type RepoRules struct {
 	Workflows []Workflow      // .github/workflows on the default branch
 	Required  []string        // the checks the default branch requires, as GitHub says

@@ -395,9 +395,10 @@ Examples:
        hexaship memory path [--person]
 
 Hexaship keeps plain notes for each project and about you: what you rejected and why, your retry notes, what the review
-and the checks sent back. The planner, builder and reviewer read them before each job, as background, never as rules:
-notes cannot change what a job or Approve for me may do. Edit the files as you like. A line that looks like a password,
-token or key is never written, and a file with one is given to no agent.
+and the checks sent back. The planner and builder read them before each job, and the reviewer only
+what you wrote under "Your notes". They are background, never rules: notes cannot change what a job
+or Approve for me may do. Edit the files as you like. A line that looks like a password, token or
+key is never written, and a file with one is given to no agent.
 
 Without words it says how the notes stand for the repo in this folder, and shows them.
 

@@ -567,7 +567,7 @@ func TestDashboardSettings(t *testing.T) {
 		t.Fatalf("a refused save wrote: %s", b)
 	}
 	// Roles: shown with what each picker offers; a bad one saves nothing, a good one is saved with the older key in step.
-	if !strings.Contains(body, `"says":"Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5"`) || !strings.Contains(body, `"reviewer":{"tool":"claude","model":"claude-opus-5-5"}`) || !strings.Contains(body, `"souls_now":{"builder":{"name":"Small diffs"`) ||
+	if !strings.Contains(body, `"says":"Claude plans and builds on Sonnet 5.5; Codex reviews on its own default model"`) || !strings.Contains(body, `"reviewer":{"tool":"codex","model":""}`) || !strings.Contains(body, `"souls_now":{"builder":{"name":"Small diffs"`) ||
 		!strings.Contains(body, `"reviewer":["claude","codex","none"]`) || !strings.Contains(body, `{"value":"claude-opus-5-5","label":"Opus 5.5"}`) {
 		t.Fatalf("roles: %s", body)
 	}

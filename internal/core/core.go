@@ -277,9 +277,12 @@ type GateRequest struct {
 	// SentBack, when set, is told each time head failed the review or the checks, went back to the builder and was changed,
 	// with what failed in a few fixed words. It is kept for the receipt; an error ends the run.
 	SentBack func(ctx context.Context, head, why string) error
-	// Lesson, when set, is given the findings each time the builder was sent back and changed the work, for the notes kept
-	// for the project (package memory). It cannot stop the run.
-	Lesson func(ctx context.Context, findings []Finding)
+	// Lesson, when set, is told each time the builder was sent back and changed the work, for the notes kept for the project
+	// (package memory): the findings (of which only the reviewer's words are kept), and for checks that failed the gate's own
+	// fixed words for what did, never their output.
+	Lesson func(ctx context.Context, findings []Finding, failed []string)
+	// Rules is what the repo's CI and pull request checks ask, read from its main branch, for the reviewer. Repo text: data.
+	Rules RepoRules
 }
 
 type GateResult struct {

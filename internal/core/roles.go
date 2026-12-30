@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -39,8 +40,8 @@ const (
 	DefaultOpus   = "claude-opus-5-5"
 )
 
-// DefaultRoles is the choice before anyone made one: Claude throughout, building on Sonnet 5.5 and reviewing on Opus 5.5,
-// so a second, stronger model checks the work.
+// DefaultRoles is the choice before anyone made one, with Claude alone: building on Sonnet 5.5 and reviewing on Opus 5.5,
+// so a second, stronger model checks the work. With Codex there too, RolesFor makes it the reviewer.
 func DefaultRoles() Roles {
 	return Roles{Planner: Role{Tool: "claude", Model: DefaultSonnet}, Builder: Role{Tool: "claude", Model: DefaultSonnet},
 		Reviewer: Role{Tool: "claude", Model: DefaultOpus}}
@@ -145,7 +146,11 @@ func (s Settings) RolesFrom() (r Roles, saved bool) {
 		return *s.Roles, true
 	}
 	if s.Agents.Builder == "" {
-		return DefaultRoles(), false
+		r = DefaultRoles()
+		if m := s.Models.Claude; m != "" { // a model set in settings is the one to use: the pinned ones are for when none is
+			r.Planner.Model, r.Builder.Model, r.Reviewer.Model = m, m, m
+		}
+		return r, false
 	}
 	model := func(tool string) string {
 		switch tool {
@@ -159,6 +164,16 @@ func (s Settings) RolesFrom() (r Roles, saved bool) {
 	b := Role{Tool: s.Agents.Builder, Model: model(s.Agents.Builder)}
 	// An older choice with no reviewer named meant the other tool, if there is one: the engine fills that in.
 	return Roles{Planner: b, Builder: b, Reviewer: Role{Tool: s.Agents.Reviewer, Model: model(s.Agents.Reviewer)}}, true
+}
+
+// RolesFor is RolesFrom with the tools that are there taken into account: when nobody chose and Claude and Codex both are,
+// the other tool reviews, as it did before there were roles.
+func (s Settings) RolesFor(have []string) (r Roles, saved bool) {
+	r, saved = s.RolesFrom()
+	if !saved && slices.Contains(have, "claude") && slices.Contains(have, "codex") {
+		r.Reviewer = Role{Tool: "codex", Model: s.Models.Codex}
+	}
+	return r, saved
 }
 
 // ModelFor is the model a role runs on when the job gave it this tool: the role's own when the tools match, else the tool's

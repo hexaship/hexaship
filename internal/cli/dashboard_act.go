@@ -240,13 +240,13 @@ func (d *dash) showSettings(w http.ResponseWriter, r *http.Request) {
 		"numbers": map[string]int{"jobs.max_running": s.Jobs.MaxRunning, "box.cpus": s.Box.CPUs, "box.memory_mb": s.Box.MemoryMB,
 			"box.timeout_minutes": s.Box.TimeoutMinutes},
 		"models": map[string]string{"claude": s.Models.Claude, "codex": s.Models.Codex},
-		"roles":  rolesShown(s)})
+		"roles":  d.rolesShown(r.Context(), s)})
 }
 
 // rolesShown is who plans, builds and reviews, with what a picker offers for each, for the Settings page. The model lists are
 // the kept ones: reading them live is POST /api/models, which the page asks for.
-func rolesShown(s core.Settings) map[string]any {
-	r, saved := s.RolesFrom()
+func (d *dash) rolesShown(ctx context.Context, s core.Settings) map[string]any {
+	r, saved := d.app.rolesNow(ctx, s)
 	claude, codex := models.Cached("claude"), models.Cached("codex")
 	return map[string]any{"saved": saved, "planner": r.Planner, "builder": r.Builder, "reviewer": r.Reviewer,
 		// What each role runs with now: its own soul, else the default. A role's own "soul" is there only when one was chosen,
@@ -260,6 +260,10 @@ func rolesShown(s core.Settings) map[string]any {
 			"reviewer": core.PresetSouls("reviewer")},
 		"soul_limits": map[string]int{"name": core.SoulNameMax, "text": core.SoulTextMax}}
 }
+
+// rolesApply says when a change to the roles counts: a job's tools are set when it starts, but each step reads the model
+// and the instructions then.
+const rolesApply = "New jobs use it, and so does a running job's next step for models and instructions; its tools stay."
 
 // soulsNow is what each role works by now; no reviewer's when the builder reviews its own work.
 func soulsNow(r core.Roles) map[string]core.Soul {
@@ -314,7 +318,7 @@ func (d *dash) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	reply(w, http.StatusOK, map[string]any{"message": "Saved. Jobs started from now on use it."})
+	reply(w, http.StatusOK, map[string]any{"message": "Saved. " + rolesApply})
 }
 
 // login chooses the GitHub login by running `init --github X --login-only`, so the rules are the command's. The App is not

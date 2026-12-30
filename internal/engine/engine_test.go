@@ -1184,7 +1184,7 @@ func TestStartUsesTheChosenAgents(t *testing.T) {
 		builder, review string
 		planner         string // empty: the builder
 	}{
-		{name: "no choice", have: []string{"claude", "codex"}, builder: "claude", review: "claude"},
+		{name: "no choice", have: []string{"claude", "codex"}, builder: "claude", review: "codex"},
 		{name: "roles", have: []string{"claude", "codex"}, file: `{"roles":{"planner":{"tool":"codex"},"builder":{"tool":"claude","model":"sonnet"},"reviewer":{"tool":"codex"}}}`,
 			builder: "claude", review: "codex", planner: "codex"},
 		{name: "roles, same tool reviews", have: []string{"claude", "codex"}, file: `{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude","model":"opus"}}}`,
@@ -1203,7 +1203,7 @@ func TestStartUsesTheChosenAgents(t *testing.T) {
 		{name: "chosen tool not ready", have: []string{"claude"}, file: `{"agents":{"builder":"codex","reviewer":"none"}}`, builder: "claude"},
 		{name: "reviewer not ready", have: []string{"claude"}, file: `{"agents":{"builder":"claude","reviewer":"codex"}}`, builder: "claude"},
 		{name: "named for the job wins", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"}}`, named: "claude", builder: "claude", review: "codex"},
-		{name: "invalid", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"gemini","reviewer":"none"}}`, builder: "claude", review: "claude"},
+		{name: "invalid", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"gemini","reviewer":"none"}}`, builder: "claude", review: "codex"},
 		{name: "invalid roles, older choice used", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"},"roles":{"builder":{"tool":"gemini"}}}`, builder: "codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

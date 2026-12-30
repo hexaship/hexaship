@@ -129,12 +129,21 @@ func soulsLine(r core.Roles) string {
 	return line
 }
 
+// rolesNow is who does what as a job started now would have it. When nobody chose, that depends on the tools that are ready,
+// so they are asked, as the engine asks them.
+func (a *App) rolesNow(ctx context.Context, s core.Settings) (core.Roles, bool) {
+	if r, saved := s.RolesFrom(); saved {
+		return r, true
+	}
+	return s.RolesFor(a.Eng.Agents.Available(ctx))
+}
+
 // rolesSetting shows who plans, builds and reviews, and at a terminal lets the person choose each with the arrow keys.
 func (a *App) rolesSetting(ctx context.Context, jsonOut bool) (int, error) {
 	if len(a.pos) > 0 {
 		return 2, usageError("Write: hexaship settings roles. It asks at a terminal; the dashboard's Settings page changes them too.")
 	}
-	cur, saved := core.ReadSettings().RolesFrom()
+	cur, saved := a.rolesNow(ctx, core.ReadSettings())
 	if jsonOut || !a.atTerminal() {
 		if jsonOut {
 			a.printJSON(map[string]any{"roles": cur, "saved": saved, "says": rolesLine(cur)})
@@ -155,7 +164,7 @@ func (a *App) rolesSetting(ctx context.Context, jsonOut bool) (int, error) {
 	if err := core.SaveRoles(r); err != nil {
 		return 1, fmt.Errorf("Not saved: %v.", err)
 	}
-	msg := "Saved: " + rolesLine(r) + ". Instructions: " + soulsLine(r) + ". Jobs started from now on use it."
+	msg := "Saved: " + rolesLine(r) + ". Instructions: " + soulsLine(r) + ". " + rolesApply
 	if !r.Reviewer.Same(r.Builder) && r.Reviewer.Tool != "none" {
 		return a.done(jsonOut, "", msg, "hexaship status")
 	}

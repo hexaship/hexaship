@@ -90,6 +90,9 @@ func TestLearnReadsAReposRules(t *testing.T) {
 		t.Fatalf("approved-by: %+v", ap)
 	}
 	// Words that look like a line but are not one: "Format:", and a "Token:" in app code nobody's CI runs.
+	if !AsksForFile(r) || AsksForFile(core.RepoRules{Body: []core.BodyRule{*du}}) || AsksForFile(core.RepoRules{}) {
+		t.Fatal("which rules ask for a file in the change")
+	}
 	if rule(r, "Format") != nil || rule(r, "Token") != nil {
 		t.Fatalf("noise learned: %+v", r.Body)
 	}

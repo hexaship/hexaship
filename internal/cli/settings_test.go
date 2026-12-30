@@ -130,6 +130,11 @@ func TestApproveForMeWrittenByHand(t *testing.T) {
 func TestRolesSetting(t *testing.T) {
 	r := newRig(t)
 	r.code(0, "settings", "roles")
+	if !strings.Contains(r.out.String(), "Claude plans and builds on Sonnet 5.5; Codex reviews on its own default model.") {
+		t.Fatal(r.out.String())
+	}
+	r.h.Agents.Tools = []string{"claude"}
+	r.code(0, "settings", "roles")
 	if !strings.Contains(r.out.String(), "Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5.") || !strings.Contains(r.out.String(), "at a terminal") {
 		t.Fatal(r.out.String())
 	}

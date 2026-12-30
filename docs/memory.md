@@ -1,7 +1,9 @@
 # Notes Hexaship keeps
 
 Hexaship keeps plain markdown notes for each project and about you, so a job does not repeat what an earlier one got wrong.
-The planner, the builder and the reviewer read them before each job, inside their instructions, marked as background data.
+The planner and the builder read them before each job, inside their instructions, marked as background data. The reviewer
+reads only what you wrote yourself under `## Your notes`, never a `## Learned` line, so nothing a change printed or an agent
+passed on can steer its review.
 
 ## What goes in
 
@@ -12,11 +14,12 @@ After each outcome Hexaship adds one dated line under `## Learned`:
 | You reject a job, with or without a reason | yes | no: a reason can be passed on by an agent |
 | You retry with a note | yes | yes, when the note is your own words (typed, or passed on with `--said`) |
 | An agent retries with its own note | yes | no |
-| The review or the checks sent the work back and the builder changed it | the first 3 findings | no |
+| The review sent the work back and the builder changed it | the first 3 findings, in the reviewer's words | no |
+| The checks sent the work back and the builder changed it | what failed (build, tests, a browser check by name), never their output | no |
 
 Lines are cut at 300 characters, a line the same as one of the last 20 is not added again, and the `Learned` part keeps the
 newest lines that fit 8 KB. Everything above `## Learned` is yours: Hexaship never changes or trims it. Write anything you want
-every job to know there. Each agent gets at most 8 KB of the project's notes and 4 KB of yours; over that, your part and the
+every job, the reviewer included, to know there. Each agent gets at most 8 KB of the project's notes and 4 KB of yours; over that, your part and the
 newest lines win.
 
 ## Where they are

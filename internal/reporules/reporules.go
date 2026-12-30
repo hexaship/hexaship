@@ -341,4 +341,13 @@ func Writable(r core.RepoRules) []core.BodyRule {
 }
 
 // Empty says the repo asks nothing Hexaship can act on.
+// AsksForFile says a line Hexaship writes names a file, such as "Intent: docs/intents/<ticket>.md": the rules then ask a
+// change to carry that file.
+func AsksForFile(r core.RepoRules) bool {
+	return slices.ContainsFunc(Writable(r), func(b core.BodyRule) bool { return slices.ContainsFunc(b.Forms, filePath.MatchString) })
+}
+
+// filePath is a folder and a file with an ending, placeholders allowed.
+var filePath = regexp.MustCompile(`[\w.<>-]+/[\w./<>-]*\.[A-Za-z0-9]+`)
+
 func Empty(r core.RepoRules) bool { return len(r.Body) == 0 }
