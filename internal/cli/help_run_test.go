@@ -16,6 +16,7 @@ Get started
   setup       Set up this computer and your repo
   init        Check this computer and save your check settings
   doctor      Check the tools Hexaship needs
+  try         Build and test your main branch once, in a box
 
 Build
   plan        Turn a goal into milestones and issues

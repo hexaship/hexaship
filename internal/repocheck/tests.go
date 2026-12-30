@@ -27,6 +27,9 @@ type TestRun struct {
 	Log          string // the end of what the failing stage, else the tests, printed
 	Reason       string // one line, when something did not pass
 	Took         time.Duration
+	// Start is how starting the app went: passed, failed or not_tested; empty when it was not tried. StartWhy says why
+	// it did not pass.
+	Start, StartWhy string
 }
 
 // TestRunner runs the build and test commands of p on the plain files in src, which are commit sha.
@@ -40,26 +43,34 @@ func InBox(self string) TestRunner {
 		dir := filepath.Join(core.Home(), "checks", "repo-"+hex.EncodeToString(b[:]))
 		defer os.RemoveAll(dir)
 		p.Start = ""
-		if _, err := check.Prepare(dir, p, nil, self); err != nil {
-			return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
-		}
-		var out bytes.Buffer
-		res, _ := check.RunExport(ctx, dir, src, sha, io.Writer(&out))
-		run := TestRun{Build: res.Build, Tests: res.Tests, Took: time.Duration(res.TestSeconds * float64(time.Second))}
-		stage := "tests"
-		if res.Build == "failed" {
-			stage = "build"
-		}
-		log, _ := os.ReadFile(filepath.Join(dir, stage+".log"))
-		run.Log = string(log)
-		for _, l := range strings.Split(out.String(), "\n") {
-			if _, why, ok := strings.Cut(l, ": "); ok && (strings.HasPrefix(l, "FAIL  ") || strings.HasPrefix(l, "NOT TESTED  ")) {
-				run.Reason = why
-				break
-			}
-		}
-		return run
+		return inBox(ctx, self, dir, src, sha, p)
 	}
+}
+
+// inBox is one check run of the plain files in src, with its logs written to dir.
+func inBox(ctx context.Context, self, dir, src, sha string, p core.Profile) TestRun {
+	if _, err := check.Prepare(dir, p, nil, self); err != nil {
+		return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
+	}
+	var out bytes.Buffer
+	res, _ := check.RunExport(ctx, dir, src, sha, io.Writer(&out))
+	run := TestRun{Build: res.Build, Tests: res.Tests, Took: time.Duration(res.TestSeconds * float64(time.Second))}
+	if len(res.Scenarios) > 0 { // there are no scenarios of its own here, so this is "the app starts"
+		run.Start, run.StartWhy = res.Scenarios[0].Status, res.Scenarios[0].Reason
+	}
+	stage := "tests"
+	if res.Build == "failed" {
+		stage = "build"
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, stage+".log"))
+	run.Log = string(log)
+	for _, l := range strings.Split(out.String(), "\n") {
+		if _, why, ok := strings.Cut(l, ": "); ok && (strings.HasPrefix(l, "FAIL  ") || strings.HasPrefix(l, "NOT TESTED  ")) {
+			run.Reason = why
+			break
+		}
+	}
+	return run
 }
 
 // What a test runner's output says about how many tests ran.

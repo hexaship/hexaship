@@ -14,7 +14,7 @@
 | `learn` | what a repo's committed files say about installing, building and testing it: workflows (the one reader of them, also for `repocheck`), lockfile, workspace settings | run anything; take a command from a change (it reads the default branch) |
 | `check` | builds, starts and uses the app in a browser; runs repo tests | pass when something was not tested |
 | `roadmap` | a goal as milestones and tickets: the saved draft, and publishing exactly that after a yes | publish without a yes |
-| `repocheck` | what keeps a repo's changes from being proven: measured on the host from the default branch and GitHub, by its own reads and by the pinned OpenSSF Scorecard binary (run on the host, not in a box, with your full `gh` sign-in token: see rule 3), explained by one read-only agent | write to the repo or GitHub; read a pull request or a job's copy; let the agent change a finding or add one without a file and line |
+| `repocheck` | what keeps a repo's changes from being proven: measured on the host from the default branch and GitHub, by its own reads and by the pinned OpenSSF Scorecard binary (run on the host, not in a box, with your full `gh` sign-in token: see rule 3), explained by one read-only agent. Also the test drive (`try`): package `check` once on the default branch, held the same way | write to the repo or GitHub; read a pull request or a job's copy; let the agent change a finding or add one without a file and line |
 | `gate` | updates from main, review, checks, fixes, push and pull request | push a version that did not pass all of them |
 | `github` | `gh` calls, and which GitHub login Hexaship writes with | print or log a token or key |
 | `engine` | the job state machine | print |
@@ -85,7 +85,7 @@ The `Repository` line of `hexaship doctor` says what the login in use can do in 
 
 ## Commands
 
-`setup`, `init`, `doctor`, `plan`, `build`, `status`, `show`, `retry`, `stop`, `resume`, `inbox`, `answer`, `approve`, `reject`, `decisions`, `check`, `prs`, `watch`, `decide`, `dashboard`, `settings` (`approve-for-me`, `approvals`), `mcp`. All take `--json`; `setup` refuses it. `hexaship <command> --help` has each one's arguments. Hidden: `approvals` (the older name of `settings approvals`), `run-job` (background worker for one job), `run-check`.
+`setup`, `init`, `doctor`, `try`, `plan`, `build`, `status`, `show`, `retry`, `stop`, `resume`, `inbox`, `answer`, `approve`, `reject`, `decisions`, `check`, `prs`, `watch`, `decide`, `dashboard`, `settings` (`approve-for-me`, `approvals`), `mcp`. All take `--json`; `setup` refuses it. `hexaship <command> --help` has each one's arguments. Hidden: `approvals` (the older name of `settings approvals`), `run-job` (background worker for one job), `run-check`.
 
 ## GitHub without `gh`
 

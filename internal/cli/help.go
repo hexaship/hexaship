@@ -18,7 +18,7 @@ type group struct {
 
 // groups follows how a developer works. A new command goes in one of them, or in hidden.
 var groups = []group{
-	{"Get started", []string{"setup", "init", "doctor"}},
+	{"Get started", []string{"setup", "init", "doctor", "try"}},
 	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
 	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
 	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
@@ -164,6 +164,20 @@ Options:
 Examples:
   hexaship doctor
   hexaship doctor --repo --suggest
+`},
+	"try": {"Build and test your main branch once, in a box", `Usage: hexaship try
+
+Runs the check settings on your main branch, as GitHub has it: build, tests and a start of the app, each in a locked
+box, the way a change will be checked. It says what passed, what failed and what was not checked. Nothing is sent to
+GitHub, and your checkout is not touched. It takes a few minutes, longer the first time.
+
+` + "`hexaship setup` and `hexaship init`" + ` offer this once your check settings are saved; only your typed yes runs it.
+The end of what a failed step printed is kept in ~/.hexaship/try/<owner>/<repo> until the next run.
+
+It exits 0 when the tests passed and everything else that is set up did too, 1 otherwise.
+
+Example:
+  hexaship try
 `},
 	"plan": {"Turn a goal into milestones and issues", `Usage: hexaship plan "<goal>" [--with claude|codex]
        hexaship plan show <id>

@@ -48,6 +48,7 @@ func Wire() (*App, error) {
 	a := &App{Out: plainWriter{os.Stdout}, Err: plainWriter{os.Stderr}, In: os.Stdin, Env: os.Environ(), Cwd: cwd, Version: buildVersion(),
 		TTY: isTerminal(os.Stdin), OutTTY: isTerminal(os.Stdout), ErrTTY: isTerminal(os.Stderr), Spawn: DefaultSpawn,
 		RunCheck: check.Run, Install: box.InstallImage, OldImage: box.OldImage, Prepare: box.Prepare, Results: results, RepoTests: repocheck.InBox(self),
+		RepoDrive:      repocheck.DriveInBox(self),
 		Scorecard:      &repocheck.Scorecard{},
 		MachineStopped: box.MachineStopped, StartMachine: box.StartMachine,
 		Doctor:      func() []Tool { return doctor(checks(agents)) },

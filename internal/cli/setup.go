@@ -120,6 +120,10 @@ func (a *App) setupSteps(ctx context.Context, jsonOut bool) (int, error) {
 			return code, err
 		}
 	}
+	// Before the next commands, which stay the last thing said.
+	if err := a.offerDrive(ctx, checks.remote, checks.base); err != nil {
+		return 1, err
+	}
 	a.setupNext(ctx, start, installURL, pathAdd)
 	pathAdd = ""
 	return 0, nil

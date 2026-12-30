@@ -67,6 +67,7 @@ type App struct {
 	Prepare      func(ctx context.Context) error // re-owns the built image for this user, once
 	OldImage     func(ctx context.Context) bool  // the image here is an older one: setup installs again, doctor says so
 	RepoTests    repocheck.TestRunner            // runs a repo's own tests for `doctor --repo`
+	RepoDrive    repocheck.DriveRunner           // builds, tests and starts a repo for `try`; nil: setup and init offer none
 	Scorecard    *repocheck.Scorecard            // runs OpenSSF Scorecard for `doctor --repo`; nil: not run
 	ImportApp    func(ctx context.Context, file string) error
 	SetupApp     func(ctx context.Context, open func(url string)) error                 // creates the GitHub App unless one is saved

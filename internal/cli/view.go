@@ -1022,6 +1022,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 			a.marked(amber, n)
 		}
 		if !a.inSetup {
+			if err := a.offerInitDrive(ctx, tools, checks); err != nil {
+				return 1, err
+			}
 			a.ending(tools, gh, firstBuild)
 		}
 		return 0, nil
@@ -1035,9 +1038,21 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 	}
 	a.showSources(learned)
 	if !a.inSetup {
+		if err := a.offerInitDrive(ctx, tools, checks); err != nil {
+			return 1, err
+		}
 		a.initNext(ctx, tools, gh)
 	}
 	return 0, nil
+}
+
+// offerInitDrive is init's offer of a test drive. With containers not working there is nothing to try yet, and init's
+// last line already says what to fix.
+func (a *App) offerInitDrive(ctx context.Context, tools []Tool, checks repoChecks) error {
+	if slices.ContainsFunc(tools, func(t Tool) bool { return t.Name == containersCheck && !t.OK }) {
+		return nil
+	}
+	return a.offerDrive(ctx, checks.remote, checks.base)
 }
 
 // initNext ends init for a profile that is in the folder: commit it, else build.

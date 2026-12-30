@@ -72,6 +72,8 @@ It does four things and skips what is already done:
 3. **GitHub login.** `own` is your `gh` login: pull requests are by you. `app` is a GitHub App of your own: pull requests are by the App, so your yes counts as the review. A login you chose before is checked on this repo. [Step A8](#a8-choose-how-hexaship-signs-in-to-github) compares them.
 4. **Check.** It gets the container image. A ready-made one is downloaded from `ghcr.io/hexaship/hexaship-box` when one is published for your version, with no sign-in: the package is public. If it cannot be downloaded, a line says why and setup asks `Build it here instead (about 15 minutes)? [y/N]`. It never builds without your yes: on no it stops and says what to run next. `hexaship setup --build-image` builds without asking. Then an agent reads your main branch and proposes the check settings (`.hexaship.json`). If main has none, they are saved on this computer.
 
+Once the check settings are saved, setup offers a [test drive](#try-the-settings-once): type `yes` to run it, or press Enter to skip it.
+
 You should see `✓ Ready in` and how long it took, any commands to run first under `First, run:`, then how to use Hexaship from your agent and from the command line. If it says `Not ready. Next:` instead, the first step under it is what still stands in the way of a job, for example installing the GitHub App on this repo.
 
 If not: fix what it says and run `hexaship setup` again. To save the token yourself instead, do it as in [step A7](#a7-save-the-claude-token).
@@ -97,6 +99,18 @@ The settings are proposed from your main branch, and `init` says where each comm
 - If your app has a start command and the agent's build leaves out CI's, CI's is put before it, and both are named as the source. For an app that starts from its source (no build command), CI's build goes in front of the tests instead: the build runs as part of the tests line, so a build failure shows as a test failure. With no tests it is left out, so that a build is never reported as tests that passed.
 
 This is read line by line, not run, so check it before you use it. A command that only GitHub can fill in (`${{ ... }}`) is not taken. A `.hexaship.json` you have in the folder and have not committed is used only if you say yes when `init` shows it to you at a terminal.
+
+### Try the settings once
+
+```sh
+hexaship try
+```
+
+It takes your main branch as GitHub has it, with the settings jobs will use, and builds it, runs the tests and starts the app in locked boxes: the way a change is checked. It takes a few minutes, longer the first time. Nothing is sent to GitHub and your checkout is not touched. `setup` and `init` offer the same once the settings are saved; only your typed `yes` runs it, and nobody is asked when there is no person at a terminal.
+
+You should see one line each for `Build`, `Tests` and `App start` (passed, failed or not checked), then what was not looked at. A missing command is `not checked`, never `passed`. Only the start of the app is tried, not its pages: each job writes checks for its own change.
+
+If something failed: it failed on your main branch, before any change. The line under it says where the end of what it printed is kept (`~/.hexaship/try/<owner>/<repo>`, until the next run). Fix the branch or the settings, then run `hexaship try` again.
 
 ## 4. Start your first job
 
