@@ -115,6 +115,7 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		out.reason = "The final version could not be checked because no check is set up."
 		return out, nil
 	}
+	s.begin("Running the checks")
 	s.say("Running the checks")
 	export, remove := s.scratch("final")
 	defer remove()

@@ -811,6 +811,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err := e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: checkEvent}); err != nil {
 		return false, err
 	}
+	e.step(ctx, j.ID, "Preparing the checks")
 	// Read here, from outside the change, for every run of the checks: main may have changed since planning.
 	prof, chosen, why, err := e.profile(ctx, j)
 	if err != nil {
@@ -862,6 +863,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	tidy := func(ctx context.Context) error { _, err := e.keepSettings(ctx, j, chosen); return err }
 	res, err := e.Gate.Run(ctx, core.GateRequest{Job: &gj, WorkDir: j.WorkDir, Intent: asked, CheckCmd: script,
 		Settings: local, Tidy: tidy,
+		Step:     func(text string) { e.step(ctx, j.ID, text) },
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
 		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
 		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
@@ -947,6 +949,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err := e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: headEvent, Text: res.Head}); err != nil {
 		return false, err
 	}
+	e.step(ctx, j.ID, "Reading the pull request")
 	pr, err := e.GitHub.PR(ctx, j.Remote, res.PR)
 	if err != nil {
 		return false, err
@@ -1005,6 +1008,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		e.note(ctx, j.ID, "info", approvalSays(res.Findings, nil, approvalReason))
 	}
 	rr := e.repoRules(ctx, j) // the repo's own CI and pull request rules, from the main branch
+	e.step(ctx, j.ID, "Writing the pull request description")
 	okDesc, extra := e.describe(ctx, j, res, pr, files, gh, settings, rc, rr)
 	res.Findings = append(res.Findings, extra...)
 	if !okDesc {
@@ -1019,7 +1023,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		why := ""
 		if err != nil {
 			why = "the record of your switching it on could not be read"
-		} else if why = e.leftToYou(ctx, j, prof, res, rc, files, listed, touches, risk); why == "" {
+		} else if why = e.leftToYou(ctx, j, prof, res, rc, files, listed, touches, risk, rr); why == "" {
 			// The version this check clears, so that nothing later is merged in its place.
 			if e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: clearedEvent, Text: res.Head}) != nil {
 				why = "the job's history could not be written"
@@ -1152,17 +1156,26 @@ func (e *Engine) describe(ctx context.Context, j *core.Job, res core.GateResult,
 		e.note(ctx, j.ID, "info", msg)
 		extra = append(extra, core.Finding{ID: "secret-in-text", Step: "description", Severity: "warning", Text: msg})
 	}
-	// Never a line only the person may write in Hexaship's own text; the person's own line for this version, and the lines
-	// Hexaship wrote for the repo's checks, stay.
+	// Never a line only the person may write in Hexaship's own text.
 	body, cut := reporules.Sanitize(rr, body)
 	if cut {
-		e.note(ctx, j.ID, "info", "A line only the repo's owner may write was left out of the pull request text.")
+		e.note(ctx, j.ID, "info", "A line only the repo's owner may write, or one its checks read, was left out of the pull request text.")
 	}
-	if kept := reporules.Kept(rr, pr.Body, res.Head); len(kept) > 0 {
-		body = strings.TrimRight(body, "\n") + "\n\n" + strings.Join(kept, "\n")
+	// Read again just before writing: what people added to the description stays, and only Hexaship's part changes.
+	now, err := e.GitHub.PR(ctx, j.Remote, res.PR)
+	if err != nil {
+		e.note(ctx, j.ID, "info", "The pull request keeps its first description: it could not be read: "+err.Error())
+		if rr.Unreadable || slices.ContainsFunc(rr.Body, func(b core.BodyRule) bool { return reporules.IsOwnerKey(rr, b.Key) }) {
+			extra = append(extra, core.Finding{ID: "description-unread", Step: repoRulesStep, Severity: "warning",
+				Text: "The pull request description could not be read, so check that any approval line in it is for this version."})
+		}
+		return true, extra
 	}
-	if kept, _ := reporules.Lines(rr, reporules.Block(pr.Body), res.Head); len(kept) > 0 || strings.Contains(pr.Body, reporules.BlockEnd) {
-		body = reporules.SetBlock(rr, body, kept) // only lines that pass the same checks as new ones
+	extra = append(extra, staleLines(rr, now.Body, res.Head, files)...)
+	body = prtext.Keep(now.Body, body, j.Ticket, func(line string) bool { return reporules.OwnerLine(rr, line) })
+	if strings.Contains(now.Body, reporules.BlockEnd) { // only lines that pass the same checks as new ones
+		kept, _ := reporules.Lines(rr, reporules.Block(now.Body), res.Head)
+		body = reporules.SetBlock(rr, body, reporules.Unwritten(prtext.Outside(body), kept))
 	}
 	if err := e.GitHub.SetPR(ctx, j.Remote, res.PR, prtext.Title(j.Plan.Title), body, gh); err != nil {
 		e.note(ctx, j.ID, "info", "The pull request keeps its first description: "+err.Error())

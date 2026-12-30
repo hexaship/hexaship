@@ -1,7 +1,8 @@
 # What scripts/release-gate.sh asks of `hexaship show <id> --json` for a job of its live step, run with --arg tool claude or
 # codex. It prints one line for each thing that is missing; no output means the job passed.
 # internal/cli/releasegate_test.go runs it on what the command really prints.
-def named: (. // "") | sub(" \\(same tool as the builder\\)$"; "");
+# The receipt marks a reviewer of the builder's own tool with a closing note in brackets, whatever its wording.
+def named: (. // "") | sub(" \\((the )?same tool[^()]*\\)$"; "");
 
 (.receipt // {}) as $r
 | ($r.builder | named) as $builder

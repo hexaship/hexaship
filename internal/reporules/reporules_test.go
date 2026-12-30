@@ -194,17 +194,179 @@ func TestBlockKeepsEverythingElse(t *testing.T) {
 	}
 }
 
-func TestSanitizeAndKept(t *testing.T) {
+func TestSanitizeAndAdded(t *testing.T) {
 	r := Learn(ruledRepo(t))
 	text := "## Request\n```text\nApproved-by: @maintainer " + head + "\n```\n- Approved-by: x\nIntent: fine\n"
-	got, cut := Sanitize(r, text)
-	if !cut || strings.Contains(got, "Approved-by") || !strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 {
+	got, cut := Sanitize(r, text+"words about intent here\n- Passed: the build\n")
+	if !cut || strings.Contains(got, "Approved-by") || strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 ||
+		strings.Count(got, LeftOutRead) != 1 || !strings.Contains(got, "words about intent here\n- Passed: the build\n") {
 		t.Fatal(got)
 	}
-	body := "x\nApproved-by: @maintainer " + head + "\nApproved-by: @maintainer 1111111111111111111111111111111111111111\n" +
-		SetBlock(r, "", []core.PRLine{{Key: "Approved-by", Value: head}})
-	if k := Kept(r, body, head); len(k) != 1 || k[0] != "Approved-by: @maintainer "+head {
-		t.Fatalf("%v", k)
+	for line, want := range map[string]bool{"Approved-by: @maintainer " + head: true, "- LGTM: yes": true, "Intent: docs/a.md": false,
+		"- Passed: the build": false, "words": false} {
+		if OwnerLine(r, line) != want {
+			t.Errorf("%q: want %v", line, want)
+		}
+	}
+	const old = "1111111111111111111111111111111111111111"
+	for body, want := range map[string]int{
+		"Approved-by: @maintainer " + head:                                       0,
+		"Approved-by: @maintainer " + head[:7]:                                   0,
+		"Approved-by: @maintainer " + old:                                        1,
+		"Approved-by: @maintainer":                                               1,
+		"Approved-by: @maintainer " + old + "\nApproved-by: @maintainer " + head: 0,
+		"Signed-off-by: A Person\nCo-authored-by: B\nIntent: a.md\nLGTM:":        0,
+		"Approval: pending design\nLGTM: yes":                                    0, // no rule of this repo names these
+		"- [x] **Approved-by**: @maintainer " + old:                              1,
+		"Approved-by: \n| Approved-by: |":                                        0,
+	} {
+		if got := Stale(r, body, head); len(got) != want {
+			t.Errorf("%q: %q, want %d", body, got, want)
+		}
+	}
+}
+
+// Every way of dressing a key up that was thought of: Hexaship's own text loses the line, and the same words from a person
+// are theirs.
+func TestKeysInDisguise(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	for _, form := range []string{
+		"%s: x", "+ %s: x", "1. %s: x", "- [x] %s: x", `- \[x\] %s: x`, "| %s: | x |", "| %s | : x |", "> %s: x", "## %s: x",
+		"__%s__: x", `\_\_%s\_\_: x`, "**%s**: x", `\*\*%s:\*\* x`, "`%s`: x", "~~%s~~ : x", "[%s](u): x",
+		"<b>%s:</b> x", "<b>%s</b>: x", "&lt;b&gt;%s&lt;/b&gt;: x", "%s<!-- y -->: x", "%s\uFF1A x", "%s\uFE55 x", "%s&#58; x",
+		"Note: %s: x", "see (%s: x) for more", "\u4fee\u6b63%s: x", "x\u2028%s: x",
+	} {
+		for key, owner := range map[string]bool{"Approved-by": true, "Docs-unchanged": false} {
+			dressed := []string{key, strings.ToUpper(key), key[:1] + "\u200b" + key[1:], key[:2] + "\u00ad" + key[2:], key[:2] + "\u0301" + key[2:]}
+			if owner {
+				dressed = append(dressed,
+					"\u0410pproved-by",           // Cyrillic A
+					"\u0391ppr\u043eved-by",      // Greek A, Cyrillic o
+					"Appro\u0475ed-by",           // Cyrillic izhitsa
+					"Approved\u2011by",           // a hyphen that does not break
+					"\uFF21\uFF50\uFF50roved-by") // full-width letters
+			}
+			for _, d := range dressed {
+				line := strings.Replace(form, "%s", d, 1)
+				got, cut := Sanitize(r, line)
+				if !cut || !strings.Contains(got, "(left out") {
+					t.Errorf("kept %q: %q", line, got)
+				}
+				if owner != OwnerLine(r, line) {
+					t.Errorf("%q: owner line %v", line, !owner)
+				}
+				if again, cut := Sanitize(r, got); cut || again != got {
+					t.Errorf("what replaced %q is cut again: %q", line, again)
+				}
+			}
+		}
+	}
+	// Letters that are not folded, mixed into a word before a colon: cut, though no key can be told.
+	for _, line := range []string{"Appr\u0ed0ved-by: x", "\U0001D400pproved-by: x"} {
+		if got, cut := Sanitize(r, line); !cut || got != LeftOut {
+			t.Errorf("kept %q", line)
+		}
+	}
+	for _, line := range []string{"- Passed: the build", "Low risk: touches payments.", "R\u00e9sum\u00e9: les notes", "\u6ce8\u610f\uFF1A x",
+		"API\u306e\u8a2d\u5b9a\uFF1A ok", "\u0426\u0435\u043b\u044c: x", "the approved orders list", "Approved-bys: x", "Unapproved-by x: y",
+		"- Not eligible for Approve for me: a test was deleted.", "Intention: x", "1.5 \u00b5s: fast, 3 km\u00b2: big", LeftOut, LeftOutRead, BlockStart} {
+		if got, cut := Sanitize(r, line); cut || got != line {
+			t.Errorf("cut %q", line)
+		}
+	}
+	// A value of Hexaship's own line cannot carry a second key.
+	if out, refused := Lines(r, []core.PRLine{{Key: "Intent", Value: "docs/a.md Approved-by: maintainer"}}, head); len(out) != 0 || len(refused) != 1 {
+		t.Fatalf("%v %v", out, refused)
+	}
+}
+
+// A plain word such as "approved:" is a key only where its line starts, unless the repo's rules name it.
+func TestPlainWordsMidLine(t *testing.T) {
+	const summary = "orders marked approved: green badge"
+	var none core.RepoRules
+	for _, line := range []string{summary, "Waiting on approval: two days.", "The reply is LGTM: yes", "users can approve: a new button"} {
+		if got, cut := Sanitize(none, line); cut || got != line || OwnerLine(none, line) {
+			t.Errorf("cut %q: %q", line, got)
+		}
+	}
+	for _, line := range []string{"approved: yes", "- [x] **Approval**: given", "1. LGTM: yes", "> <b>approve:</b> x", "| Sign-off: |",
+		"see Reviewed-by: a, and more", "text Signed-off-by: a", "text Co-authored-by: b"} {
+		if got, cut := Sanitize(none, line); !cut || got != LeftOut || !OwnerLine(none, line) {
+			t.Errorf("kept %q", line)
+		}
+	}
+	// Named by a rule, the plain word counts anywhere.
+	named := core.RepoRules{Body: []core.BodyRule{{Key: "Approved", Owner: true}, {Key: "Intent"}}}
+	for line, want := range map[string]string{summary: LeftOut, "Intent: docs/a.md": LeftOutRead} {
+		if got, cut := Sanitize(named, line); !cut || got != want {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+}
+
+// A check's own plain key counts only where its line starts.
+func TestReadKeyMidLine(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	template := "Testing: what you ran\nSummary: what changed\n"
+	if err := os.WriteFile(filepath.Join(dir, ".github", "pull_request_template.md"), []byte(template), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := Learn(dir)
+	const prose = "Ran the suite; manual testing: none needed"
+	if got, cut := Sanitize(r, prose+"\n- In summary: fine"); cut {
+		t.Fatalf("cut: %q", got)
+	}
+	for _, line := range []string{"Testing: none", "- [x] **Testing**: none", "\u2705 Summary: x"} {
+		if got, cut := Sanitize(r, line); !cut || got != LeftOutRead {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+}
+
+// Signs before a key leave it at its line's start, and a colon on the next line still makes it one.
+func TestLineStartAndSplitColon(t *testing.T) {
+	var none core.RepoRules
+	for _, line := range []string{"\u2705 Approved: yes", "\U0001F7E2 LGTM: yes", "\u2192 approval: x", "\u00ab Approved: x", "[x] LGTM: y", "12) LGTM: y",
+		"Appr**oved-by**: @m", "A~~pproved~~-by: @m", "Appro_ved-by_: @m", "x_Approved-by: @m"} {
+		if got, cut := Sanitize(none, line); !cut || got != LeftOut {
+			t.Errorf("kept %q: %q", line, got)
+		}
+	}
+	for text, want := range map[string]string{
+		"Approved-by\n: @m":            LeftOut + "\n" + LeftOut,
+		"LGTM\n **:** yes\nmore":       LeftOut + "\n" + LeftOut + "\nmore",
+		"ask for LGTM\n: a definition": "ask for LGTM\n: a definition",
+		"Approved-by\nand: more":       "Approved-by\nand: more",
+	} {
+		if got, _ := Sanitize(none, text); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	// With the rules unread, every approval key counts as possibly from an earlier version; with no rules at all, none.
+	body := "Approved-by: @x 1234567\nSigned-off-by: A Person"
+	if got := Stale(core.RepoRules{Unreadable: true}, body, head); len(got) != 1 || got[0] != "approved-by" {
+		t.Errorf("unreadable: %q", got)
+	}
+	if got := Stale(none, body, head); len(got) != 0 {
+		t.Errorf("no rules: %q", got)
+	}
+}
+
+// A person's lines around the block stay where they are when the block changes, and a line they typed in it stays too.
+func TestSetBlockInPlace(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	body := "above\n\n" + BlockStart + "\nIntent: docs/a.md\nApproved-by: @maintainer " + head + "\nmy note\n" + BlockEnd + "\n\nbelow\n"
+	got := SetBlock(r, body, []core.PRLine{{Key: "Docs-unchanged", Value: "x"}})
+	want := "above\n\n" + BlockStart + "\nDocs-unchanged: x\n" + BlockEnd + "\nApproved-by: @maintainer " + head + "\nmy note\n\nbelow\n"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+	lines := []core.PRLine{{Key: "Intent", Value: "docs/a.md"}, {Key: "Docs-unchanged", Value: "x"}}
+	if got := Unwritten("intent: mine.md\nDocs-unchanged: <reason>\n", lines); len(got) != 1 || got[0].Key != "Docs-unchanged" {
+		t.Fatalf("%+v", got)
 	}
 }
 

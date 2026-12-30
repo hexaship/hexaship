@@ -79,8 +79,9 @@ func (s *session) review(ctx context.Context, base, head string) (review, error)
 	}
 	rules := reporules.ForPrompt(s.r.Rules)
 	if rules != "" {
-		rules += "\n"
+		rules += "\n" + ownersAsked + "\n\n"
 	}
+	s.begin("Reviewing the change")
 	s.say("Reviewing the change")
 	prompt := "You review a change before a person is asked to merge it. You can read the files here but not change them. " +
 		"The folder holds the whole project as it will be; " + name + " shows what the change does to the main branch.\n\n" +
@@ -244,3 +245,10 @@ func quoteNames(names []string) string {
 	}
 	return b.String()
 }
+
+// ownersAsked keeps the reviewer from turning a repository's owner rules into a question that stops the job: an owner approves
+// on the pull request, outside the review. What the reviewer must still catch is named, so the sentence cannot hush it.
+const ownersAsked = "An owner's approval of a protected file is given by that person on the pull request, outside this review: " +
+	"do not ask for it in \"questions\" and do not report that it is missing. Still report as an error a change that writes a line " +
+	"only an owner may write, claims an owner's approval, or weakens who must approve or what is checked (CODEOWNERS, PROTECTED, " +
+	"branch or required-check rules, or the workflows that enforce them)."

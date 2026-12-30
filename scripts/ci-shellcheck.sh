@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CI: shellcheck on the scripts people run. The runner image has no shellcheck, so a pinned release is fetched and its
-# checksum checked. No sudo. Linux x86_64 only.
+# CI: shellcheck on the scripts people run. A pinned release is fetched and its checksum checked, so every computer checks
+# with the same version. No sudo. Linux x86_64 only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,8 +21,8 @@ while IFS= read -r -d '' f; do
 	read -r first <"$f" || true
 	if [[ $f == *.sh || $first =~ $shebang ]]; then files+=("$f"); fi
 done < <(find plugins -type f -print0)
-# The boxes and release slots' scripts, the fork guard and the pull request slots' job script (ci/runner). The other pull request
-# slot scripts are not checked yet.
+# The boxes and release slots' scripts, the fork guard and the quick slots' job script (ci/runner). The other quick slot
+# scripts are not checked yet.
 files+=(ci/runner/fork-guard*.sh ci/runner/job-image_test.sh ci/runner/host/hexaship-ci-job ci/runner/boxes/*.sh ci/runner/release/*.sh ci/runner/host/install-boxes.sh ci/runner/host/hexaship-ci-boxes-job ci/runner/host/install-release.sh ci/runner/host/hexaship-ci-release-job ci/runner/host/hexaship-ci-mint)
 "$dir/shellcheck-$version/shellcheck" "${files[@]}"
 printf 'shellcheck %s: clean\n' "$version"

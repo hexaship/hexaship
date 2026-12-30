@@ -40,7 +40,7 @@ The installer never uses `sudo`. It:
 
 Then follow the [quickstart](quickstart.md) from where it checks the machine and gets the image (`hexaship doctor --install`).
 
-**The box image on Apple silicon.** On the first setup, `hexaship doctor --install` (or `hexaship setup`) downloads the ready-made arm64 image, about 1.2 GB, by the exact digest this version names (when one is published for this version; else it says so and offers to build). That image was built under emulation; it has run on a real M3. The download needs no sign-in. If `ghcr.io` refuses it anyway, it tries your `gh` sign-in, and at a terminal it asks to add the `read:packages` permission (`gh auth refresh -h github.com -s read:packages`). It then prepares the image for your user, once, which takes some minutes. If the download does not work, `hexaship doctor --install --build-image` builds the same recipe on your Mac instead: allow 15 minutes or more.
+**The box image on Apple silicon.** On the first setup, `hexaship doctor --install` (or `hexaship setup`) downloads the ready-made arm64 image, about 1.2 GB, by the exact digest this version names (when one is published for this version; else it says so and offers to build). That image was built under emulation; it has run on a real M3. The download needs no sign-in. It then prepares the image for your user, once, which takes some minutes. If the download does not work, `hexaship doctor --install --build-image` builds the same recipe on your Mac instead: allow 15 minutes or more.
 
 After a restart of the Mac, run `podman machine start`. `hexaship doctor` at a terminal offers to start it, and `hexaship doctor --install` starts it.
 
@@ -95,7 +95,7 @@ hexaship doctor --install
 HEXASHIP_REQUIRE_BOX=1 go test -count=1 -v -p 1 -timeout 30m ./internal/box/ ./internal/check/ ./internal/agent/
 ```
 
-`HEXASHIP_REQUIRE_BOX=1` matters: without it a test that cannot start a container is skipped and the run looks green. All must pass, apart from two known test-only failures on a Mac (`TestProxyUnderALongTempFolder`, `TestClaudeRunAndLogin`). The only `SKIP`s expected are the live ones (`TestLive*`, which use your AI accounts) and `TestSandboxVersions` (slow: `HEXASHIP_SLOW=1`, plus `HEXASHIP_SANDBOX` and `HEXASHIP_TRIAL_CHECKS` pointing at the sample app's versions and checks).
+`HEXASHIP_REQUIRE_BOX=1` matters: without it a test that cannot start a container is skipped and the run looks green. All must pass. The only `SKIP`s expected are the live ones (`TestLive*`, which use your AI accounts), four that do not apply on a Mac (`TestProxyUnderALongTempFolder`, `TestInstallFetchesGo`, `TestExportKeepsCaseTwinsOnACaseSensitiveDisk`, `TestExportCaseTwinsWithTheRealProbe`), and `TestSandboxVersions` (slow: `HEXASHIP_SLOW=1`, plus `HEXASHIP_SANDBOX` and `HEXASHIP_TRIAL_CHECKS` pointing at the sample app's versions and checks).
 
 On Linux, `HEXASHIP_TEST_GOOS=darwin` runs these tests along the macOS paths with the local podman. That checks the logic, including the way out over `podman exec`; it says nothing about the VM.
 

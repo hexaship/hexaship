@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,6 +177,10 @@ func useShortTemp(t *testing.T) string {
 
 // A socket's path has a small limit, so under a long TMPDIR the proxy goes to a short folder, and cleanup finds it there.
 func TestProxyUnderALongTempFolder(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		// The Mac's 104-byte room is checked by the darwin pass above and by TestMacOwnerID.
+		t.Skip("this test pretends to be Linux, which names the owner from /proc, and a Mac has no /proc")
+	}
 	long := filepath.Join(shortDir(t), strings.Repeat("x", 100))
 	if err := os.Mkdir(long, 0o700); err != nil {
 		t.Fatal(err)

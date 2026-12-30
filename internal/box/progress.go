@@ -3,7 +3,6 @@ package box
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,25 +137,9 @@ var layerSizes = registryTotalSize
 // ghcrBase is the registry's address; tests point it at their own.
 var ghcrBase = "https://" + prebuiltHost
 
-// statusError is the registry's answer when it was not 200.
-type statusError int
-
-func (e statusError) Error() string { return fmt.Sprintf("registry answered %d", int(e)) }
-
 // registryTotalSize asks ghcr.io for the manifest of the pinned image and returns the size of its layers added up. It asks
-// without a sign-in first, as the download does: the gh token is sent, to ghcr.io alone, only after a refusal.
+// with no sign-in, as the download does.
 func registryTotalSize(ctx context.Context, ref string) (int64, error) {
-	n, err := manifestSize(ctx, ref, "")
-	var st statusError
-	if errors.As(err, &st) && (st == 401 || st == 403 || st == 404) {
-		if t := askGH(ctx, "auth", "token", "--hostname", "github.com"); t != "" {
-			return manifestSize(ctx, ref, "x-access-token:"+t)
-		}
-	}
-	return n, err
-}
-
-func manifestSize(ctx context.Context, ref, basic string) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	repoPath := strings.TrimPrefix(prebuiltRepo, prebuiltHost+"/")
@@ -178,15 +161,11 @@ func manifestSize(ctx context.Context, ref, basic string) (int64, error) {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, statusError(resp.StatusCode)
+			return nil, fmt.Errorf("registry answered %d", resp.StatusCode)
 		}
 		return io.ReadAll(io.LimitReader(resp.Body, limit))
 	}
-	auth := ""
-	if basic != "" {
-		auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(basic))
-	}
-	b, err := get(ghcrBase+"/token?service="+prebuiltHost+"&scope="+url.QueryEscape("repository:"+repoPath+":pull"), auth, "", 1<<20)
+	b, err := get(ghcrBase+"/token?service="+prebuiltHost+"&scope="+url.QueryEscape("repository:"+repoPath+":pull"), "", "", 1<<20)
 	if err != nil {
 		return 0, err
 	}

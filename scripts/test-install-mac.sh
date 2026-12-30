@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install.sh on a pretend Mac: a stand-in uname says Darwin and a stand-in gh serves the Mac installer. It shows the hand-off
-# and the ways it stops. Nothing here has run on a Mac.
+# and the ways it stops. CI's macos job also runs it on a real Mac, with the Mac's own /bin/bash.
 #
 #   scripts/test-install-mac.sh            TEST_BASH=/path/to/bash runs install.sh with that bash (macOS has 3.2)
 set -euo pipefail

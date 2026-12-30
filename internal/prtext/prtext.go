@@ -278,7 +278,7 @@ func Body(j core.Job, r check.Result, pics []Picture, private bool, notRun ...st
 	if j.Ticket > 0 {
 		fmt.Fprintf(&b, "Closes #%d\n\n", j.Ticket)
 	}
-	b.WriteString("Checked by Hexaship\n")
+	b.WriteString(Signature + "\n")
 	return b.String(), removed
 }
 

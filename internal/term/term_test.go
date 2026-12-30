@@ -104,10 +104,10 @@ func TestElapsed(t *testing.T) {
 func TestFixIsIndentedAfterABlankLine(t *testing.T) {
 	got := render(false, func(r *Renderer) {
 		r.Item(Fail, "Can't download it", "", 0)
-		r.Fix("Fix, about 1 min:  gh auth refresh -h github.com -s read:packages", "Or build it here instead, about 15 min.")
+		r.Fix("Fix, about 1 min:  gh auth login -h github.com", "Or build it here instead, about 15 min.")
 		r.Item(Pass, "next check", "", 0)
 	})
-	want := "     ✕ Can't download it\n\n       Fix, about 1 min:  gh auth refresh -h github.com -s read:packages\n       Or build it here instead, about 15 min.\n"
+	want := "     ✕ Can't download it\n\n       Fix, about 1 min:  gh auth login -h github.com\n       Or build it here instead, about 15 min.\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("%q", got)
 	}

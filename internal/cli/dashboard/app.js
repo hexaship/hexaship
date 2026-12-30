@@ -32,6 +32,7 @@ let busy = false; // one action at a time: its buttons stay off until it is answ
 let data = null; // what is on screen
 let shownKey = "";
 let generation = 0; // a read that comes back after the person moved on is dropped
+let loads = 0; // of the reads on their way, only the newest one's answer is drawn
 
 // ---- small builders
 
@@ -758,6 +759,18 @@ function event(l, job) {
 	return el("li", "te " + (l.tone || ""), el("span", "ti", icon(mark, 12)), text, el("span", "at", clock(l.at)));
 }
 
+function elapsed(since) {
+	const s = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 1000));
+	return (s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s") + " so far";
+}
+
+// runningStep is the step under way, at the foot of the timeline. Its text and start come from the job's history.
+function runningStep(doing) {
+	const took = el("span", "d", elapsed(doing.since));
+	took.dataset.since = doing.since;
+	return el("li", "te run", el("span", "ti", el("span", "spin")), el("span", "", el("b", "", doing.step), took), el("span", "at", clock(doing.since)));
+}
+
 function conversation(d, x, mode) {
 	const job = d.job, list = el("ol", "tl");
 	const first = d.story.length ? d.story[0].at : x.created;
@@ -767,7 +780,8 @@ function conversation(d, x, mode) {
 	const notes = (job.open_findings || []).filter((f) => f.step === "review");
 	const noteBoxes = notes.map((f) => comment(x.reviewer || "reviewer", "note", "left a review note", null, el("p", "", f.text), f.file ? el("code", "file", f.file) : null));
 	let notesPut = false;
-	const lines = condense(d.story.map((m, i) => tell(m, job, i === d.story.length - 1)).filter(Boolean));
+	// With a step under way at the foot, the newest gate message is not told as running too.
+	const lines = condense(d.story.map((m, i) => tell(m, job, !x.doing && i === d.story.length - 1)).filter(Boolean));
 	for (const l of lines) {
 		if (!notesPut && notes.length && (l.what.startsWith("Checked") || l.what.startsWith("Checks"))) { list.append(...noteBoxes); notesPut = true; }
 		if (l.what === "Planned" && job.plan && job.plan.summary) {
@@ -779,6 +793,7 @@ function conversation(d, x, mode) {
 		if (!notesPut && notes.length && l.what.startsWith("Review")) { list.append(...noteBoxes); notesPut = true; }
 	}
 	if (!notesPut) list.append(...noteBoxes);
+	if (x.doing) list.append(runningStep(x.doing));
 	return el("div", "", list, mergeBox(d, x, mode));
 }
 
@@ -1451,16 +1466,17 @@ function badge(jobs) {
 async function load() {
 	const r = route(), mine = generation;
 	if (!r.path) return;
+	const turn = ++loads;
 	try {
 		const [got, list, settings] = await Promise.all([get(r.path), r.view === "jobs" ? null : get("/api/jobs"), r.view === "job" ? get("/api/settings").catch(() => null) : null]);
 		if (settings) got.settings = settings;
-		if (mine !== generation) return; // the person has moved on
+		if (mine !== generation || turn !== loads) return; // the person has moved on, or a newer read was sent
 		badge((list || got).jobs);
 		data = got;
 		draw(false);
 		report(null);
 	} catch (e) {
-		if (mine !== generation) return;
+		if (mine !== generation || turn !== loads) return;
 		if (!data) document.getElementById("view").replaceChildren(el("p", "none", "This could not be read."));
 		report(e);
 	}
@@ -1485,7 +1501,8 @@ function move() {
 }
 
 async function again() {
-	if (!busy && !document.hidden) await load();
+	// A job page is read during an action too: the merge a press started shows its steps.
+	if ((!busy || route().view === "job") && !document.hidden) await load();
 	setTimeout(again, 5000);
 }
 
@@ -1511,6 +1528,10 @@ async function open() {
 		openFailed = e.message || "This link did not open the dashboard. Stop hexaship dashboard and start it again for a new link.";
 	}
 }
+
+setInterval(() => { // the time on a running step moves between reads
+	for (const n of document.querySelectorAll("[data-since]")) n.textContent = elapsed(n.dataset.since);
+}, 1000);
 
 document.getElementById("addr").textContent = location.host;
 open().then(() => {

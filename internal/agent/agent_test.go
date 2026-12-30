@@ -62,7 +62,12 @@ func claudeLogin(left time.Duration) string {
 
 func newEnv(t *testing.T, startOut, startErr string, code int) *env {
 	t.Helper()
-	e := &env{home: t.TempDir(), rec: t.TempDir(), dir: t.TempDir()}
+	// The folder by its real name, as the box is given it: a Mac's temp folder is reached through a link (/var is /private/var).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{home: t.TempDir(), rec: t.TempDir(), dir: dir}
 	e.hx = filepath.Join(e.home, ".hexaship")
 	t.Setenv("HOME", e.home)
 	t.Setenv("HEXASHIP_HOME", e.hx)

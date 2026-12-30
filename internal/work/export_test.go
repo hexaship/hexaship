@@ -259,6 +259,11 @@ func TestExportRefusesCaseTwinsOnACaseInsensitiveDisk(t *testing.T) {
 
 // On a disk that tells case apart a file DOCS and a folder docs sit side by side, as they do in a real repo.
 func TestExportKeepsCaseTwinsOnACaseSensitiveDisk(t *testing.T) {
+	if folds, err := probeFoldsCase(t.TempDir()); err != nil {
+		t.Fatal(err)
+	} else if folds {
+		t.Skip("the temp disk folds case, so DOCS and docs cannot sit side by side on it")
+	}
 	bare := newBare(t)
 	up, low := blobIn(t, bare, "upper\n"), blobIn(t, bare, "lower\n")
 	sub := subtreeIn(t, bare, ent{"100644", "x.md", low})

@@ -257,7 +257,7 @@ is "the Home that HEXASHIP_HOME names is refused" 2
 FAKE_SKIP=TestBox/walls all
 is "a test that may not skip makes it red" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | FAIL | " \
 	"tests were skipped that may not be: TestBox/walls" "- TestBox/walls (NOT ALLOWED)" "- TestLiveStop"
-for name in TestExportCaseTwinsWithTheRealProbe TestProxyUnderALongTempFolder; do
+for name in TestExportCaseTwinsWithTheRealProbe TestProxyUnderALongTempFolder TestInstallFetchesGo TestExportKeepsCaseTwinsOnACaseSensitiveDisk; do
 	FAKE_SKIP=$name all
 	is "$name may skip on a Mac, not on Linux" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | PASS |"
 done

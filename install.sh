@@ -54,7 +54,7 @@ root_steps() { # root_steps <prompt: 0|1>
 	have newuidmap || pkgs+=(uidmap)
 	have passt || pkgs+=(passt)
 	have curl || pkgs+=(curl)
-	[ -e /etc/ssl/certs/ca-certificates.crt ] || pkgs+=(ca-certificates)
+	[ -e "$etc/ssl/certs/ca-certificates.crt" ] || pkgs+=(ca-certificates)
 
 	# The first block no other user holds, so two users' containers never share ids.
 	free=$({ cat "$etc/subuid" "$etc/subgid" 2>/dev/null || true; } | awk -F: '{e = $2 + $3} e > m {m = e} END {print (m > 100000 ? m : 100000)}')

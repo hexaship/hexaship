@@ -283,6 +283,9 @@ code.file{display:inline-block;padding:1px 6px;border-radius:6px;background:var(
 .te b{color:var(--ink);font-weight:600}
 .te .d{display:block;margin-top:2px;font-size:13px;overflow-wrap:anywhere}
 .te > span:nth-child(2){padding-top:2px}
+.te .spin{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.te .spin{animation:none}}
 /* the merge box */
 .mwrap{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;margin-top:4px}
 .mwrap > .av{border:0;color:#FFFFFF;background:var(--attn)}
