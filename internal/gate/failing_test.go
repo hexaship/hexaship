@@ -297,6 +297,42 @@ func TestWhatIsTheComputersAndWhatIsTheBuilders(t *testing.T) {
 			t.Fatalf("%+v", res)
 		}
 	})
+	t.Run("low disk beside a failed browser check", func(t *testing.T) {
+		f, res := run(t, "echo 'FAIL  tests: The tests failed (exit 1).'; echo 'FAIL  the page shows the line: no new line'",
+			`"failed":2,"tests":"failed","why":{"stage":"tests","cause":"disk","short":true,"text":"This computer is out of disk space."},`+
+				`"scenarios":[{"name":"the page shows the line","status":"failed","reason":"no new line"}]`)
+		stopped(t, f, res)
+		if !strings.HasPrefix(res.Reason, "FAIL the page shows the line: no new line. This computer is out of disk space.") {
+			t.Fatal(res.Reason)
+		}
+	})
+	t.Run("an app that never answered beside it", func(t *testing.T) {
+		const noBox = "the app could not be started in a box: no room left"
+		const why = "The box for the app could not be made, so it was not started."
+		f, res := run(t, "echo 'NOT TESTED  opens: "+noBox+"'; echo 'NOT TESTED  lists: the app never answered'",
+			`"not_tested":2,"why":{"stage":"app","cause":"disk","box":true,"text":"`+why+`"},"scenarios":[`+
+				`{"name":"opens","status":"not_tested","reason":"`+noBox+`","no_box":true},`+
+				`{"name":"lists","status":"not_tested","reason":"the app never answered"}]`)
+		fixes := f.fixes()
+		if len(fixes) == 0 || !strings.Contains(fixes[0].Prompt, "never answered") || strings.Contains(fixes[0].Prompt, noBox) {
+			t.Fatalf("%d fixes: %+v", len(fixes), res)
+		}
+		if strings.Contains(res.Reason, "not the change") || !strings.Contains(res.Reason, "NOT TESTED lists: the app never answered. "+why) {
+			t.Fatal(res.Reason)
+		}
+	})
+	// A build that ran out of time is not the box's doing either. The line of the box names its log, as printed.
+	t.Run("out of time beside it", func(t *testing.T) {
+		const why = "The box for the tests could not be made, so they did not run."
+		_, res := run(t, "echo 'NOT TESTED  build: ran out of time'; echo 'NOT TESTED  tests: "+why+" The end of its output is in /x/tests.log.'",
+			`"not_tested":2,"build":"not_tested","tests":"not_tested","why":{"stage":"tests","cause":"no box","box":true,"log":"/x/tests.log","text":"`+why+`"}`)
+		if strings.Contains(res.Reason, "not the change") || !strings.Contains(res.Reason, "NOT TESTED build: ran out of time. "+why) ||
+			!slices.ContainsFunc(res.Findings, func(f core.Finding) bool {
+				return f.Step == core.StepNotTested && strings.Contains(f.Text, "could not be made")
+			}) {
+			t.Fatalf("%+v", res)
+		}
+	})
 }
 
 // TestRunCheckForTheGate is not a test of its own: the test below runs this binary as the check, with a script standing

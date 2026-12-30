@@ -107,6 +107,33 @@ func lessons(r check.Result) []string {
 	return out
 }
 
+// onlyTheBox reports that everything which did not pass is a box that was never made: nothing failed, and nothing is
+// untested for any other reason, such as time or an app that never answered, which may be the change's own doing.
+func onlyTheBox(r check.Result) bool {
+	why := r.Why
+	if why == nil || !why.Box || r.Failed > 0 {
+		return false
+	}
+	if r.Build == "not_tested" && why.Stage != "build" || r.Tests == "not_tested" && why.Stage != "tests" {
+		return false
+	}
+	return !slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "not_tested" && !s.NoBox })
+}
+
+// browserFailure is the first line of a failed browser check, "" when none failed. The build's and the tests' own lines
+// are what the explanation is about.
+func browserFailure(r check.Result, findings []core.Finding) string {
+	if !slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "failed" }) {
+		return ""
+	}
+	for _, f := range findings {
+		if strings.HasPrefix(f.Text, "FAIL ") && !strings.HasPrefix(f.Text, "FAIL build: ") && !strings.HasPrefix(f.Text, "FAIL tests: ") {
+			return sentence(f.Text)
+		}
+	}
+	return ""
+}
+
 // check runs our check script on a clean export of exactly head, never in a working folder: ignored files and agent leftovers
 // cannot change the outcome.
 func (s *session) check(ctx context.Context, head string) (checked, error) {
@@ -170,10 +197,10 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	}
 	out.reason = fmt.Sprintf("The final version did not pass our checks (%d failed, %d not tested).", cr.Failed, cr.NotTested)
 	// A box that was never made says nothing about the change. Its lines are for the person, and are not asked of the builder
-	// when something else did fail.
+	// when something else did not pass.
 	var ours []string
 	if cr.Why != nil && cr.Why.Box {
-		ours = append(ours, cr.Why.Text)
+		ours = append(ours, cr.Why.String()) // as the check prints it
 	}
 	for _, sc := range cr.Scenarios {
 		if sc.NoBox {
@@ -185,8 +212,9 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 			out.findings[i].Step = core.StepNotTested
 		}
 	}
+	onlyBox := onlyTheBox(cr)
 	switch {
-	case cr.Why != nil && cr.Why.Box && cr.Failed > 0: // what failed first, then what could not run
+	case cr.Why != nil && cr.Why.Box && !onlyBox: // what else did not pass first, then what could not run
 		if i := slices.IndexFunc(out.findings, func(f core.Finding) bool { return f.Step != core.StepNotTested }); i >= 0 {
 			out.reason += " " + sentence(out.findings[i].Text)
 		}
@@ -235,7 +263,10 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	case cr.Why == nil:
 	case cr.Why.Short: // measured on this computer
 		why = cr.Why.Text + " This is a limit of this computer, so it was not sent back to the builder."
-	case cr.Why.Box && cr.Failed == 0: // with a real failure beside it, the failure still goes to the builder
+		if fail := browserFailure(cr, out.findings); fail != "" { // the person must not miss that something else failed too
+			why = fail + " " + why
+		}
+	case onlyBox: // with anything else beside it, that still goes to the builder
 		why = cr.Why.Text + " This is about the box on this computer, not the change, so it was not sent back to the builder."
 		if cr.Why.Used != "" {
 			why = cr.Why.Text + " It was not sent back to the builder."
