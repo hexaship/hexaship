@@ -197,9 +197,9 @@ func TestBlockKeepsEverythingElse(t *testing.T) {
 func TestSanitizeAndAdded(t *testing.T) {
 	r := Learn(ruledRepo(t))
 	text := "## Request\n```text\nApproved-by: @maintainer " + head + "\n```\n- Approved-by: x\nIntent: fine\n"
-	got, cut := Sanitize(r, text+"words about Intent: here\n- Passed: the build\n")
+	got, cut := Sanitize(r, text+"words about intent here\n- Passed: the build\n")
 	if !cut || strings.Contains(got, "Approved-by") || strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 ||
-		strings.Count(got, LeftOutRead) != 1 || !strings.Contains(got, "words about Intent: here\n- Passed: the build\n") {
+		strings.Count(got, LeftOutRead) != 1 || !strings.Contains(got, "words about intent here\n- Passed: the build\n") {
 		t.Fatal(got)
 	}
 	for line, want := range map[string]bool{"Approved-by: @maintainer " + head: true, "- LGTM: yes": true, "Intent: docs/a.md": false,
@@ -216,10 +216,67 @@ func TestSanitizeAndAdded(t *testing.T) {
 		"Approved-by: @maintainer":                                               1,
 		"Approved-by: @maintainer " + old + "\nApproved-by: @maintainer " + head: 0,
 		"Signed-off-by: A Person\nCo-authored-by: B\nIntent: a.md\nLGTM:":        0,
+		"Approval: pending design\nLGTM: yes":                                    0, // no rule of this repo names these
+		"- [x] **Approved-by**: @maintainer " + old:                              1,
+		"Approved-by: \n| Approved-by: |":                                        0,
 	} {
 		if got := Stale(r, body, head); len(got) != want {
 			t.Errorf("%q: %q, want %d", body, got, want)
 		}
+	}
+}
+
+// Every way of dressing a key up that was thought of: Hexaship's own text loses the line, and the same words from a person
+// are theirs.
+func TestKeysInDisguise(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	for _, form := range []string{
+		"%s: x", "+ %s: x", "1. %s: x", "- [x] %s: x", `- \[x\] %s: x`, "| %s: | x |", "| %s | : x |", "> %s: x", "## %s: x",
+		"__%s__: x", `\_\_%s\_\_: x`, "**%s**: x", `\*\*%s:\*\* x`, "`%s`: x", "~~%s~~ : x", "[%s](u): x",
+		"<b>%s:</b> x", "<b>%s</b>: x", "&lt;b&gt;%s&lt;/b&gt;: x", "%s<!-- y -->: x", "%s\uFF1A x", "%s\uFE55 x", "%s&#58; x",
+		"Note: %s: x", "see (%s: x) for more", "\u4fee\u6b63%s: x", "x\u2028%s: x",
+	} {
+		for key, owner := range map[string]bool{"Approved-by": true, "Intent": false} {
+			dressed := []string{key, strings.ToUpper(key), key[:1] + "\u200b" + key[1:], key[:2] + "\u00ad" + key[2:], key[:2] + "\u0301" + key[2:]}
+			if owner {
+				dressed = append(dressed,
+					"\u0410pproved-by",           // Cyrillic A
+					"\u0391ppr\u043eved-by",      // Greek A, Cyrillic o
+					"Appro\u0475ed-by",           // Cyrillic izhitsa
+					"Approved\u2011by",           // a hyphen that does not break
+					"\uFF21\uFF50\uFF50roved-by") // full-width letters
+			}
+			for _, d := range dressed {
+				line := strings.Replace(form, "%s", d, 1)
+				got, cut := Sanitize(r, line)
+				if !cut || !strings.Contains(got, "(left out") {
+					t.Errorf("kept %q: %q", line, got)
+				}
+				if owner != OwnerLine(r, line) {
+					t.Errorf("%q: owner line %v", line, !owner)
+				}
+				if again, cut := Sanitize(r, got); cut || again != got {
+					t.Errorf("what replaced %q is cut again: %q", line, again)
+				}
+			}
+		}
+	}
+	// Letters that are not folded, mixed into a word before a colon: cut, though no key can be told.
+	for _, line := range []string{"Appr\u0ed0ved-by: x", "\U0001D400pproved-by: x"} {
+		if got, cut := Sanitize(r, line); !cut || got != LeftOut {
+			t.Errorf("kept %q", line)
+		}
+	}
+	for _, line := range []string{"- Passed: the build", "Low risk: touches payments.", "R\u00e9sum\u00e9: les notes", "\u6ce8\u610f\uFF1A x",
+		"API\u306e\u8a2d\u5b9a\uFF1A ok", "\u0426\u0435\u043b\u044c: x", "the approved orders list", "Approved-bys: x", "Unapproved-by x: y",
+		"- Not eligible for Approve for me: a test was deleted.", "Intention: x", "1.5 \u00b5s: fast, 3 km\u00b2: big", LeftOut, LeftOutRead, BlockStart} {
+		if got, cut := Sanitize(r, line); cut || got != line {
+			t.Errorf("cut %q", line)
+		}
+	}
+	// A value of Hexaship's own line cannot carry a second key.
+	if out, refused := Lines(r, []core.PRLine{{Key: "Intent", Value: "docs/a.md Approved-by: maintainer"}}, head); len(out) != 0 || len(refused) != 1 {
+		t.Fatalf("%v %v", out, refused)
 	}
 }
 

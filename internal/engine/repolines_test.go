@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -225,6 +226,27 @@ func TestStaleOwnerLineIsNotMerged(t *testing.T) {
 				t.Fatalf("the person's line went:\n%s", h.GH.Body)
 			}
 		})
+	}
+}
+
+// The line asked for counts only as a whole line of a person's: not as part of a sentence about it.
+func TestOwnerLineInsideASentenceIsStillAsked(t *testing.T) {
+	h := enginetest.New(t)
+	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, time.Second
+	h.Work.ExportFn = ruledMain
+	h.Work.Files = []string{"app.config.js"}
+	h.GH.Files, h.GH.Head = h.Work.Files, sha
+	h.GH.Body = "Do not merge until there is Approved-by: @maintainer " + sha + " below\n"
+	gateWithResult(h, sha, nil)
+	h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+		if isLinesAsk(r) {
+			return core.AgentResult{Text: `{"lines":[]}`}, nil
+		}
+		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+	}
+	j := ready(t, h)
+	if !slices.ContainsFunc(j.Findings, func(f core.Finding) bool { return strings.Contains(f.Text, "Only you can add this line") }) {
+		t.Fatalf("%+v", j.Findings)
 	}
 }
 

@@ -1,0 +1,177 @@
+package reporules
+
+// Finding a key on a line the way a reader, or a loose check, would see it: behind any markup, anywhere on the line, and
+// written with characters that only look like the plain ones.
+
+import (
+	"html"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/hexaship/hexaship/internal/core"
+)
+
+// lookAlikes are letters that read as ASCII ones.
+var lookAlikes = map[rune]rune{
+	// Cyrillic
+	'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'ԛ': 'q', 'ԝ': 'w',
+	'һ': 'h', 'ӏ': 'l', 'к': 'k', 'м': 'm', 'т': 't', 'н': 'h', 'в': 'b', 'г': 'r', 'ѵ': 'v',
+	'А': 'a', 'В': 'b', 'Е': 'e', 'К': 'k', 'М': 'm', 'Н': 'h', 'О': 'o', 'Р': 'p', 'С': 'c', 'Т': 't', 'У': 'y', 'Х': 'x', 'І': 'i',
+	'Ј': 'j', 'Ѕ': 's', 'Ԁ': 'd', 'Ү': 'y', 'Ӏ': 'l',
+	// Greek
+	'α': 'a', 'ο': 'o', 'ν': 'v', 'ρ': 'p', 'ι': 'i', 'κ': 'k', 'γ': 'y', 'τ': 't', 'υ': 'u',
+	'Α': 'a', 'Β': 'b', 'Ε': 'e', 'Ζ': 'z', 'Η': 'h', 'Ι': 'i', 'Κ': 'k', 'Μ': 'm', 'Ν': 'n', 'Ο': 'o', 'Ρ': 'p', 'Τ': 't', 'Υ': 'y', 'Χ': 'x',
+	// Latin
+	'ı': 'i', 'ɑ': 'a', 'ɡ': 'g', 'ɩ': 'i', 'ſ': 's', 'ǀ': 'l',
+}
+
+// marks are dashes and colons that read as the ASCII ones.
+var marks = map[rune]rune{
+	'‐': '-', '‑': '-', '‒': '-', '–': '-', '—': '-', '―': '-', '−': '-', '﹘': '-', '﹣': '-',
+	'﹕': ':', '︓': ':', '꞉': ':', 'ː': ':', '∶': ':', '։': ':',
+}
+
+// fold is line in plain lower-case characters: what HTML and markdown escapes stand for, full-width forms as ASCII,
+// dashes and colons as ASCII ones, and nothing that is not seen. With letters, look-alike letters too.
+func fold(line string, letters bool) string {
+	line = html.UnescapeString(strings.ReplaceAll(line, `\`, ""))
+	return strings.ToLower(strings.Map(func(c rune) rune {
+		if c >= 0xFF01 && c <= 0xFF5E { // full-width ASCII
+			c -= 0xFEE0
+		}
+		if plain, ok := marks[c]; ok {
+			return plain
+		}
+		if plain, ok := lookAlikes[c]; ok && letters {
+			return plain
+		}
+		switch {
+		case unicode.IsSpace(c):
+			return ' '
+		case unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Mn, unicode.Me, unicode.Other_Default_Ignorable_Code_Point):
+			return -1
+		}
+		return c
+	}, line))
+}
+
+// gap is what may stand between a key and its colon and still read as "Key:": markup, and the address of a link.
+const gap = "(?:\\]\\([^()]*\\)|[ *_~`|()\\[\\]{}\"'=]|<[^<>]*>)*"
+
+var (
+	gapRe   = regexp.MustCompile("^" + gap + ":")
+	tokenRe = regexp.MustCompile(`([\p{L}\p{N}-]+)` + gap + ":")
+)
+
+// keyHit is one place where a key is followed by a colon: the key as ownerKeys or the repo's rule spells it, and the rest of
+// the line, folded.
+type keyHit struct{ key, rest string }
+
+// keyHits finds every owner key and every key the repo's checks read that line holds, wherever it stands.
+func keyHits(r core.RepoRules, line string) []keyHit {
+	keys := slices.Clone(ownerKeys)
+	for _, b := range r.Body {
+		keys = append(keys, b.Key)
+	}
+	f := fold(line, true)
+	var out []keyHit
+	for _, key := range keys {
+		low := strings.ToLower(key)
+		for from := 0; ; {
+			i := strings.Index(f[from:], low)
+			if i < 0 {
+				break
+			}
+			i += from
+			from = i + 1
+			if i > 0 && asciiWord(rune(f[i-1])) { // part of a longer word
+				continue
+			}
+			if m := gapRe.FindString(f[i+len(low):]); m != "" {
+				out = append(out, keyHit{key: key, rest: f[i+len(low)+len(m):]})
+			}
+		}
+	}
+	return out
+}
+
+func asciiWord(c rune) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+
+// mixed says a word before a colon mixes ASCII letters with letters or digits that could pass for others: it may be a key
+// in disguise. Accented letters and scripts that look nothing like Latin are ordinary writing.
+func mixed(line string) bool {
+	for _, m := range tokenRe.FindAllStringSubmatch(fold(line, false), -1) {
+		ascii, odd := false, false
+		for _, c := range m[1] {
+			switch {
+			case c >= 'a' && c <= 'z':
+				ascii = true
+			case c > unicode.MaxASCII && (unicode.IsLetter(c) || unicode.IsDigit(c)) && !ordinary(c):
+				odd = true
+			}
+		}
+		if ascii && odd {
+			return true
+		}
+	}
+	return false
+}
+
+func ordinary(c rune) bool {
+	return c >= 0xC0 && c <= 0x24F || c >= 0x1E00 && c <= 0x1EFF || // accented Latin
+		unicode.In(c, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Arabic, unicode.Hebrew,
+			unicode.Thai, unicode.Devanagari, unicode.Bengali, unicode.Tamil) || strings.ContainsRune("µºªー々", c) // units and marks
+}
+
+// OwnerLine says line holds what only a person may write. Hexaship cuts every such line from its own text (Sanitize), so
+// wherever one is, a person put it there.
+func OwnerLine(r core.RepoRules, line string) bool {
+	return slices.ContainsFunc(keyHits(r, line), func(h keyHit) bool { return IsOwnerKey(r, h.key) })
+}
+
+// Sanitize cuts out of text Hexaship wrote every line holding what only a person may write, wherever it sits (a quoted
+// request included): it would read as the person's. A line holding a key the repo's checks read is cut too: from that text
+// it would count without having passed Lines. So is one that may hold either in disguise. It says whether it cut one.
+func Sanitize(r core.RepoRules, text string) (string, bool) {
+	lines := strings.Split(breaks.Replace(text), "\n")
+	cut := false
+	for i, l := range lines {
+		switch {
+		case OwnerLine(r, l) || mixed(l):
+			lines[i], cut = LeftOut, true
+		case len(keyHits(r, l)) > 0:
+			lines[i], cut = LeftOutRead, true
+		}
+	}
+	return strings.Join(lines, "\n"), cut
+}
+
+var (
+	hexRe    = regexp.MustCompile(`[0-9a-f]{7,}`)
+	markupRe = regexp.MustCompile("<[^<>]*>|[ *_~`|\\[\\]()\"'>-]")
+)
+
+// Stale is the keys, of the lines only a person may write that the repo's checks read, that body holds with no line naming
+// head: each such line may be left from an earlier version.
+func Stale(r core.RepoRules, body, head string) []string {
+	var keys []string
+	held, current := map[string]bool{}, map[string]bool{}
+	for _, l := range strings.Split(breaks.Replace(body), "\n") {
+		for _, h := range keyHits(r, l) {
+			i := slices.IndexFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, h.key) })
+			if i < 0 || !IsOwnerKey(r, h.key) || markupRe.ReplaceAllString(h.rest, "") == "" {
+				continue
+			}
+			key := r.Body[i].Key
+			if !held[key] {
+				held[key], keys = true, append(keys, key)
+			}
+			if slices.ContainsFunc(hexRe.FindAllString(h.rest, -1), func(x string) bool { return strings.HasPrefix(head, x) }) {
+				current[key] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(keys, func(k string) bool { return current[k] })
+}

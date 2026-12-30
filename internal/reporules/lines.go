@@ -59,6 +59,8 @@ func Lines(r core.RepoRules, in []core.PRLine, head string) (out []core.PRLine, 
 			why = "the value must be one plain line"
 		case strings.Contains(v, "@"):
 			why = "the value may not mention anyone"
+		case len(keyHits(r, v)) > 0 || mixed(v):
+			why = "the value may not hold another line's key and a colon"
 		case strings.ContainsAny(v, "<>`"):
 			why = "the value may not hold < > or a backtick (a placeholder or markup left in)"
 		case len(out) >= maxLines:
@@ -127,7 +129,7 @@ func typedInBlock(r core.RepoRules, block string) []string {
 	var out []string
 	for _, l := range strings.Split(block, "\n")[1:] {
 		m := lineKeyRe.FindStringSubmatch(strip(l))
-		if strings.TrimSpace(l) != "" && (m == nil || IsOwnerKey(r, m[1])) {
+		if strings.TrimSpace(l) != "" && (m == nil || OwnerLine(r, l)) {
 			out = append(out, strings.TrimRight(l, "\r"))
 		}
 	}
@@ -166,72 +168,6 @@ func Block(body string) []core.PRLine {
 	for _, line := range strings.Split(rest, "\n")[1:] {
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) != "" {
 			out = append(out, core.PRLine{Key: strings.TrimSpace(k), Value: strings.TrimSpace(v)})
-		}
-	}
-	return out
-}
-
-// Sanitize cuts out of text Hexaship wrote every line only a person may write, wherever it sits (a quoted request
-// included): such a line in Hexaship's text would read as the person's. A line the repo's checks read is cut too: from that
-// text it would count without having passed Lines. It says whether it cut one.
-func Sanitize(r core.RepoRules, text string) (string, bool) {
-	lines := strings.Split(breaks.Replace(text), "\n")
-	cut := false
-	for i, l := range lines {
-		m := lineKeyRe.FindStringSubmatch(strip(l))
-		switch {
-		case m == nil:
-		case IsOwnerKey(r, m[1]):
-			lines[i], cut = LeftOut, true
-		case isRead(r, m[1]):
-			lines[i], cut = LeftOutRead, true
-		}
-	}
-	return strings.Join(lines, "\n"), cut
-}
-
-// isRead says the repo's checks read a line with this key.
-func isRead(r core.RepoRules, key string) bool {
-	return slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, key) })
-}
-
-// OwnerLine says line is one only a person may write. Hexaship never writes one, so wherever it is, a person put it there.
-func OwnerLine(r core.RepoRules, line string) bool {
-	m := lineKeyRe.FindStringSubmatch(strip(line))
-	return m != nil && IsOwnerKey(r, m[1])
-}
-
-// trailers are owner keys that credit or certify and approve nothing, unless the repo's checks read them.
-var trailers = []string{"co-authored-by", "signed-off-by"}
-
-var hexRe = regexp.MustCompile(`[0-9a-fA-F]{7,}`)
-
-// Stale is the lines of body that only a person may write and whose key has no line naming head: each may be left from an
-// earlier version. One line for each key, in order.
-func Stale(r core.RepoRules, body, head string) []string {
-	var keys []string
-	first, current := map[string]string{}, map[string]bool{}
-	for _, l := range strings.Split(breaks.Replace(body), "\n") {
-		m := lineKeyRe.FindStringSubmatch(strip(l))
-		if m == nil || !IsOwnerKey(r, m[1]) || !isRead(r, m[1]) && slices.Contains(trailers, strings.ToLower(m[1])) {
-			continue
-		}
-		_, v, _ := strings.Cut(l, ":")
-		if strings.TrimSpace(v) == "" {
-			continue
-		}
-		k := strings.ToLower(m[1])
-		if _, ok := first[k]; !ok {
-			first[k], keys = strings.TrimSpace(l), append(keys, k)
-		}
-		if slices.ContainsFunc(hexRe.FindAllString(v, -1), func(h string) bool { return strings.HasPrefix(head, strings.ToLower(h)) }) {
-			current[k] = true
-		}
-	}
-	var out []string
-	for _, k := range keys {
-		if !current[k] {
-			out = append(out, first[k])
 		}
 	}
 	return out

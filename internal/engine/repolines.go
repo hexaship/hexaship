@@ -166,9 +166,13 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		if now, err := e.GitHub.PR(ctx, j.Remote, pr); err == nil {
 			body = now.Body
 		}
+		written := map[string]bool{} // the lines people wrote, each whole
+		for _, l := range strings.Split(prtext.Outside(body), "\n") {
+			written[strings.TrimSpace(l)] = true
+		}
 		for _, a := range reporules.OwnerAsks(r, files, head, needed...) {
 			// A line is taken as given only when it names this version.
-			if asked[a.Line] || a.Versioned && strings.Contains(body, a.Line) {
+			if asked[a.Line] || a.Versioned && written[a.Line] {
 				continue
 			}
 			asked[a.Line] = true
@@ -301,9 +305,7 @@ func hasLine(body, key string) bool {
 func staleLines(r core.RepoRules, body, head string, files []string) []core.Finding {
 	asks := reporules.OwnerAsks(r, files, head)
 	var out []core.Finding
-	for _, l := range reporules.Stale(r, body, head) {
-		key, _, _ := strings.Cut(l, ":")
-		key = strings.TrimLeft(key, "-*>`\"'#/ \t")
+	for _, key := range reporules.Stale(r, body, head) {
 		if slices.ContainsFunc(asks, func(a reporules.Ask) bool { k, _, _ := strings.Cut(a.Line, ":"); return strings.EqualFold(k, key) }) {
 			continue
 		}
