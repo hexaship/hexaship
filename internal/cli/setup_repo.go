@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// shortName is a repo name typed without its owner, like ido.
+// shortName is a repo name typed without its owner, like widget.
 var shortName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // ghTimeout keeps a missing, slow or signed-out gh from holding setup.
@@ -130,8 +130,8 @@ func (a *App) shortCheckout(ctx context.Context, home, name string) (top, repo s
 	return a.checkout(ctx, matches[i])
 }
 
-// whichFolder asks which checkout to use when other folders here or in ~/code hold the same repo as top (~/code/ido and
-// ~/code/ido-live, say): taking the first without a word could set up the wrong copy.
+// whichFolder asks which checkout to use when other folders here or in ~/code hold the same repo as top (~/code/widget and
+// ~/code/widget-live, say): taking the first without a word could set up the wrong copy.
 func (a *App) whichFolder(ctx context.Context, top, repo string) (string, string, error) {
 	tops := []string{top}
 	for _, d := range a.allRepos(ctx) { // not the first 15 only: a second copy may sort past them

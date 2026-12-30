@@ -224,6 +224,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 		}
 		problems, reason, step := rv.blocking, "", "review"
 		failed := "review asked for changes"
+		var lessons []string // what the checks failed on, in fixed words
 		s.res.Review = "passed"
 		if len(problems) > 0 {
 			s.res.Review = "failed"
@@ -242,7 +243,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 			if !c.fixable {
 				return s.stopped("test", c.reason, append(c.findings, rv.all()...)), nil
 			}
-			problems, reason, step, failed = c.findings, c.reason, "test", c.failed
+			problems, reason, step, failed, lessons = c.findings, c.reason, "test", c.failed, c.lessons
 			problems = append(problems, c.logs...)
 		}
 		all := append(withoutLogs(problems), rv.notes...)
@@ -260,6 +261,9 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 		// Only now was it sent back and changed. A crash before this counts one too few, never one too many.
 		if err := s.sentBack(ctx, head, failed); err != nil {
 			return s.res, err
+		}
+		if s.r.Lesson != nil {
+			s.r.Lesson(ctx, withoutLogs(problems), lessons)
 		}
 	}
 }
@@ -306,7 +310,7 @@ func (s *session) fix(ctx context.Context, problems []core.Finding) (changed boo
 	if err != nil {
 		return false, err
 	}
-	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems)})
+	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems)})
 	if err != nil {
 		return false, err
 	}
@@ -498,9 +502,9 @@ func (s *session) agent(ctx context.Context, req core.AgentRequest) (core.AgentR
 	}
 	// For the receipt: the review is the one read-only run that answers to a schema; the others are the builder's.
 	if named := receipt.Named(req.Tool, res.Model); req.ReadOnly && len(req.Schema) > 0 {
-		s.res.Reviewer = named
+		s.res.Reviewer, s.res.ReviewerProfile = named, s.reviewerSoul().Name
 	} else {
-		s.res.Builder = named
+		s.res.Builder, s.res.BuilderProfile = named, core.RoleSoul("builder").Name
 	}
 	return res, nil
 }

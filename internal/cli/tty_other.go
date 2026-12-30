@@ -20,3 +20,5 @@ func readHidden(context.Context, *os.File) (string, error) {
 }
 
 func flushInput(*os.File) {}
+
+func readKey(context.Context, *os.File) ([]byte, error) { return nil, errors.New("no terminal") }

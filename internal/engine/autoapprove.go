@@ -35,7 +35,7 @@ const (
 
 // Bookkeeping says whether an event only tells the engine where a job stands ("Approve for me", and what it wrote itself). It is never part of a job's story.
 func Bookkeeping(kind string) bool {
-	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == sensitiveEvent || kind == sentBackEvent
+	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == profileEvent || kind == sensitiveEvent || kind == sentBackEvent
 }
 
 // Hidden says whether `show` leaves an event out of a job's history.
@@ -114,14 +114,37 @@ func (e *Engine) sameAsCleared(ctx context.Context, j *core.Job) error {
 	return nil
 }
 
+// sameRoles says the settings give the job's builder and reviewer the same tool and model. It is checked as well as what the
+// runs reported, which comes from the tool and could name two models for one.
+func sameRoles(j *core.Job) bool {
+	s := core.ReadSettings()
+	roles, _ := s.RolesFrom()
+	tool := j.Reviewer
+	if tool == "" { // the builder's tool reviews
+		if roles.Reviewer.Tool == "none" { // chosen as the builder reviewing its own work, on its own model (core.RoleModel)
+			return true
+		}
+		tool = j.Builder
+	}
+	b := core.Role{Tool: j.Builder, Model: s.ModelFor(roles.Builder, j.Builder)}
+	return b.Same(core.Role{Tool: tool, Model: s.ModelFor(roles.Reviewer, tool)})
+}
+
 // leftToYou says why a job that passed the gate still waits for the person. Empty means nothing does.
-func (e *Engine) leftToYou(ctx context.Context, j *core.Job, prof core.Profile, res core.GateResult, delta receipt.Delta, files []string, listed bool,
+func (e *Engine) leftToYou(ctx context.Context, j *core.Job, prof core.Profile, res core.GateResult, rc receipt.Receipt, files []string, listed bool,
 	touches []string, risk string) string {
-	if why := delta.Blocks(); len(why) > 0 { // said first: it is about what the checks themselves cover
+	if why := rc.Delta.Blocks(); len(why) > 0 { // said first: it is about what the checks themselves cover
 		return strings.Join(why, "; ")
 	}
 	if len(res.Findings) > 0 {
 		return "the review or the checks left something for you to read"
+	}
+	// A second look, by another tool or another model: the builder passing its own work is not enough.
+	switch {
+	case rc.Review == "":
+		return "no review ran on this version"
+	case !independent(rc.Builder, res.Reviewer), sameRoles(j):
+		return "the same tool and model built it and reviewed it"
 	}
 	evs, err := e.Store.Events(ctx, j.ID) // read here: e.events would pass a failure off as no history
 	if err != nil {

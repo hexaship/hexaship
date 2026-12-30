@@ -62,6 +62,7 @@ func (e *Engine) RetryAs(ctx context.Context, id, note string, person bool) (*co
 	note = strings.TrimSpace(note)
 	if note != "" { // the reviewer is told too, so an answered question is not asked again
 		e.note(ctx, id, "told", note)
+		e.learnRetry(ctx, j, note, person)
 		if person {
 			// Every retry with the person's note has the checks planned again with it (plan), so no guess is made about
 			// whether the note is "about a check". The planner keeps the checks the note does not touch.
@@ -276,6 +277,7 @@ func (e *Engine) Reject(ctx context.Context, id, why string) (*core.Job, error) 
 	if err := e.Store.AddDecision(ctx, core.Decision{JobID: id, Head: j.Head, Action: "reject", By: "person", Why: why, At: e.now()}); err != nil {
 		return j, err
 	}
+	e.learnRejected(ctx, j, why)
 	if j.PR != 0 {
 		if err := e.GitHub.ClosePR(ctx, j.Remote, j.PR, why); err != nil {
 			return j, plain(err, "Could not close the pull request: %v. Close it on GitHub, then reject again.", err)

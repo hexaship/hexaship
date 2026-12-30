@@ -117,7 +117,7 @@ func WithReceipt(body string, r receipt.Receipt) string {
 		delta = append(delta, "Not eligible for Approve for me: "+strings.Join(why, "; ")+".")
 	}
 	section("Test delta", delta)
-	section("Models", []string{"Builder: " + r.Builder, "Reviewer: " + r.Reviewer})
+	section("Models", r.ModelLines())
 	if len(r.ReRun) > 0 {
 		b.WriteString("## Re-run\n\n")
 		for _, l := range r.ReRun {

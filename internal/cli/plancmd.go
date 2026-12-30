@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/engine"
 	"github.com/hexaship/hexaship/internal/roadmap"
 )
@@ -47,10 +49,11 @@ func (a *App) planNew(ctx context.Context, jsonOut bool, with string) (int, erro
 		return 1, engine.ErrHalted
 	}
 	have := a.Eng.Agents.Available(ctx)
-	tool := ""
-	for _, t := range have {
-		if t == with || with == "" && (tool == "" || t == "claude") {
-			tool = t
+	tool := core.PlannerTool(have) // the planner role's, when it is ready
+	if with != "" {
+		tool = ""
+		if slices.Contains(have, with) {
+			tool = with
 		}
 	}
 	if tool == "" {

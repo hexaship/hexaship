@@ -20,6 +20,7 @@ import (
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/prtext"
 	"github.com/hexaship/hexaship/internal/receipt"
+	"github.com/hexaship/hexaship/internal/reporules"
 	"github.com/hexaship/hexaship/internal/scrub"
 )
 
@@ -96,6 +97,10 @@ type Engine struct {
 	// For "Approve for me" (autoapprove.go): how long GitHub gets to start its checks (default 1 minute), how often it is
 	// asked then (20s), and how long its checks may take (15 minutes).
 	Settle, Look, ChecksWait time.Duration
+
+	// For the repo's own rules (repolines.go): how long the required checks are watched after a push (default 8 minutes),
+	// how often they are read (15s), and how long an edit's re-run gets to be listed (45s).
+	RulesWait, RulesPoll, RulesSettle time.Duration
 
 	ChecksFresh time.Duration // how long one process keeps what Ready heard from GitHub (the dashboard); 0 asks every time
 	checks      checksCache
@@ -201,7 +206,7 @@ func (e *Engine) Start(ctx context.Context, repoDir, request string, ticket int,
 		return nil, plain(nil, "Say what to build, for example: hexaship build \"add a login page\".")
 	}
 	have := e.Agents.Available(ctx)
-	chosen := core.ReadSettings().Agents // what `hexaship setup` saved; used only for what is ready
+	roles, _ := core.ReadSettings().RolesFor(have) // what was chosen; used only for what is ready
 	if builder == "" {
 		if len(have) == 0 {
 			return nil, plain(nil, "No coding tool is ready. Run `hexaship doctor`.")
@@ -212,30 +217,32 @@ func (e *Engine) Start(ctx context.Context, repoDir, request string, ticket int,
 				builder = t
 			}
 		}
-		if slices.Contains(have, chosen.Builder) {
-			builder = chosen.Builder
+		if slices.Contains(have, roles.Builder.Tool) {
+			builder = roles.Builder.Tool
 		}
 	}
-	reviewer, found := "", false
-	for _, t := range have {
-		if t == builder {
-			found = true
-		} else if reviewer == "" {
-			reviewer = t
-		}
-	}
-	switch {
-	case chosen.Builder != builder: // a builder named for this job, or one that is not ready: the other tool reviews, as before
-	case chosen.Reviewer == "none":
-		reviewer = ""
-	case slices.Contains(have, chosen.Reviewer):
-		reviewer = chosen.Reviewer
-	}
-	if !found {
+	if !slices.Contains(have, builder) {
 		return nil, plain(nil, "%s is not ready. Run `hexaship doctor`.", builder)
 	}
+	other := "" // the other ready tool
+	for _, t := range have {
+		if t != builder && other == "" {
+			other = t
+		}
+	}
+	reviewer, planner := other, builder
+	switch {
+	case roles.Builder.Tool != builder: // a builder named for this job, or one that is not ready: the other tool reviews, as before
+	case roles.Reviewer.Tool == "none":
+		reviewer = ""
+	case slices.Contains(have, roles.Reviewer.Tool): // the same tool as the builder too, on its own model
+		reviewer = roles.Reviewer.Tool
+	}
+	if roles.Builder.Tool == builder && slices.Contains(have, roles.Planner.Tool) {
+		planner = roles.Planner.Tool
+	}
 	j := &core.Job{RepoDir: repoDir, Remote: remote, Request: request, Ticket: ticket, Builder: builder,
-		Reviewer: reviewer, Base: base, State: core.Planning}
+		Reviewer: reviewer, Planner: planner, Base: base, State: core.Planning}
 	if err := e.Store.CreateJob(ctx, j); err != nil {
 		return nil, err
 	}
@@ -529,6 +536,8 @@ func (e *Engine) plan(ctx context.Context, j *core.Job) error {
 		e.note(ctx, j.ID, "planbase", sha)
 		pj := *j
 		pj.WorkDir, pj.RepoDir = dir, ""
+		pj.Rules = reporules.ForPrompt(e.rulesFrom(ctx, j, dir)) // read from the main branch, as the planner reads it
+		pj.Memory = e.notes(ctx, j)
 		if j.Plan.Title == "" {
 			p, err := e.Planner.Plan(ctx, &pj)
 			if err != nil {
@@ -717,7 +726,13 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 		}
 	}
 	if note, ok := e.pendingNote(ctx, j.ID); ok || j.SessionID == "" {
-		req := core.AgentRequest{Tool: j.Builder, Dir: j.WorkDir, Prompt: builderPrompt(j, note, j.SessionID != "")}
+		bj := *j
+		if j.SessionID == "" { // a fresh builder reads the repo's rules once, from the main branch; a resumed session has them and the notes already
+			bj.Rules = reporules.ForPrompt(e.repoRules(ctx, j))
+			bj.Memory = e.notes(ctx, j)
+		}
+		req := core.AgentRequest{Tool: j.Builder, Model: core.RoleModel("builder", j.Builder), Dir: j.WorkDir,
+			Prompt: builderPrompt(&bj, note, j.SessionID != "")}
 		if j.SessionID != "" {
 			req.Resume = j.SessionID
 		}
@@ -726,6 +741,7 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 			return err
 		}
 		e.note(ctx, j.ID, modelEvent, builderSaid+receipt.Named(req.Tool, res.Model))
+		e.note(ctx, j.ID, profileEvent, builderSaid+core.RoleSoul("builder").Name)
 		if _, err := e.upd(ctx, j.ID, func(j *core.Job) {
 			if res.SessionID != "" {
 				j.SessionID = res.SessionID
@@ -767,10 +783,17 @@ func builderPrompt(j *core.Job, note string, resume bool) string {
 	for i, s := range j.Plan.Steps {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, s)
 	}
+	if j.Memory != "" {
+		b.WriteString("\n" + j.Memory)
+	}
 	if note != "" {
 		b.WriteString("\nNote:\n" + note + "\n")
 	}
+	if j.Rules != "" {
+		b.WriteString("\n" + j.Rules + "When a rule asks for a file in the change (such as an intent page), write it. Do not write the pull request description: Hexaship writes the lines it may write after the checks, and never an owner's line.\n")
+	}
 	b.WriteString("\n" + rules)
+	b.WriteString(core.SoulPrompt("builder", core.RoleSoul("builder")))
 	return b.String()
 }
 
@@ -824,6 +847,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	}
 	gj := *j
 	gj.WorkDir = clean
+	gj.Memory = e.reviewNotes(ctx, j)
 	asked := intent(j)
 	for _, ev := range e.events(ctx, j.ID) {
 		if ev.Kind == "told" {
@@ -839,6 +863,10 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	res, err := e.Gate.Run(ctx, core.GateRequest{Job: &gj, WorkDir: j.WorkDir, Intent: asked, CheckCmd: script,
 		Settings: local, Tidy: tidy,
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
+		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
+		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
+			e.learnSentBack(ctx, j, findings, failed)
+		},
 		AskPush: func(ctx context.Context, base, head string) (string, error) {
 			return e.askPush(ctx, j, local, base, head)
 		}},
@@ -850,6 +878,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	}
 	if res.Builder != "" { // the builder fixed or merged something in this run
 		e.note(ctx, j.ID, modelEvent, builderSaid+res.Builder)
+		e.note(ctx, j.ID, profileEvent, builderSaid+res.BuilderProfile)
 	}
 	if res.SessionID != "" && res.SessionID != j.SessionID {
 		if _, uerr := e.upd(context.WithoutCancel(ctx), j.ID, func(j *core.Job) { j.SessionID = res.SessionID }); uerr != nil {
@@ -975,11 +1004,14 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		res.Findings = append(named, res.Findings...)
 		e.note(ctx, j.ID, "info", approvalSays(res.Findings, nil, approvalReason))
 	}
-	okDesc, extra := e.describe(ctx, j, res, pr, files, gh, settings, rc)
+	rr := e.repoRules(ctx, j) // the repo's own CI and pull request rules, from the main branch
+	okDesc, extra := e.describe(ctx, j, res, pr, files, gh, settings, rc, rr)
 	res.Findings = append(res.Findings, extra...)
 	if !okDesc {
 		return false, help("The pull request changed while Hexaship was writing its description. Run `hexaship retry " + j.ID + "` to check it again.")
 	}
+	// The lines its checks read, the lines only the person may write, and a required check that fails on a line.
+	res.Findings = append(res.Findings, e.followRules(ctx, j, rr, res.PR, res.Head, files, gh)...)
 	notRun, _ := e.notRun(ctx, j.ID) // unreadable: the setting leaves it to the person, and approving refuses (recordNotRun)
 	reason := approvalSays(res.Findings, notRun, approvalReason)
 	if _, on, err := e.forMeOn(ctx); on || err != nil {
@@ -987,7 +1019,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		why := ""
 		if err != nil {
 			why = "the record of your switching it on could not be read"
-		} else if why = e.leftToYou(ctx, j, prof, res, rc.Delta, files, listed, touches, risk); why == "" {
+		} else if why = e.leftToYou(ctx, j, prof, res, rc, files, listed, touches, risk); why == "" {
 			// The version this check clears, so that nothing later is merged in its place.
 			if e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: clearedEvent, Text: res.Head}) != nil {
 				why = "the job's history could not be written"
@@ -1073,7 +1105,7 @@ func union(a, b []string) []string {
 // describe replaces the first, bare description with Hexaship's short one. A failure here never fails the job,
 // it only leaves the first text and says so in an event. It returns false only when the pull request moved.
 func (e *Engine) describe(ctx context.Context, j *core.Job, res core.GateResult, pr core.PR, files []string, gh string,
-	settings []string, rc receipt.Receipt) (ok bool, extra []core.Finding) {
+	settings []string, rc receipt.Receipt, rr core.RepoRules) (ok bool, extra []core.Finding) {
 	cr, err := check.ReadResult(e.checksDir(j.ID))
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil // no browser checks ran for this job; the first text stays
@@ -1119,6 +1151,18 @@ func (e *Engine) describe(ctx context.Context, j *core.Job, res core.GateResult,
 		msg := "Something that looked like a password or key was found in text for the pull request and was removed."
 		e.note(ctx, j.ID, "info", msg)
 		extra = append(extra, core.Finding{ID: "secret-in-text", Step: "description", Severity: "warning", Text: msg})
+	}
+	// Never a line only the person may write in Hexaship's own text; the person's own line for this version, and the lines
+	// Hexaship wrote for the repo's checks, stay.
+	body, cut := reporules.Sanitize(rr, body)
+	if cut {
+		e.note(ctx, j.ID, "info", "A line only the repo's owner may write was left out of the pull request text.")
+	}
+	if kept := reporules.Kept(rr, pr.Body, res.Head); len(kept) > 0 {
+		body = strings.TrimRight(body, "\n") + "\n\n" + strings.Join(kept, "\n")
+	}
+	if kept, _ := reporules.Lines(rr, reporules.Block(pr.Body), res.Head); len(kept) > 0 || strings.Contains(pr.Body, reporules.BlockEnd) {
+		body = reporules.SetBlock(rr, body, kept) // only lines that pass the same checks as new ones
 	}
 	if err := e.GitHub.SetPR(ctx, j.Remote, res.PR, prtext.Title(j.Plan.Title), body, gh); err != nil {
 		e.note(ctx, j.ID, "info", "The pull request keeps its first description: "+err.Error())

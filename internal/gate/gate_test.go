@@ -890,3 +890,51 @@ func TestAskPushStopsBeforeThePush(t *testing.T) {
 	why = ""
 	f.passed()
 }
+
+// The review runs on the reviewer role's model and fixes on the builder's; the same tool may review on another model.
+func TestRolesModelsReachTheRuns(t *testing.T) {
+	f := newFixture(t, "wrong line")
+	if err := core.SaveRoles(core.Roles{Planner: core.Role{Tool: "claude", Model: "sonnet"}, Builder: core.Role{Tool: "claude", Model: "sonnet"},
+		Reviewer: core.Role{Tool: "claude", Model: "opus"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.job.Reviewer = "claude"
+	f.reviews = []string{`{"problems":[{"severity":"error","file":"page.txt","text":"It says wrong."}],"questions":[]}`, clean}
+	f.fix = func(dir string) { write(t, dir+"/page.txt", strings.Replace(page, "old line", "right line", 1)) }
+	f.passed()
+	var review, fix int
+	for _, r := range f.reqs {
+		switch {
+		case r.ReadOnly && len(r.Schema) > 0:
+			review++
+			if r.Tool != "claude" || r.Model != "opus" {
+				t.Errorf("review %s %q", r.Tool, r.Model)
+			}
+		default:
+			fix++
+			if r.Tool != "claude" || r.Model != "sonnet" {
+				t.Errorf("fix %s %q", r.Tool, r.Model)
+			}
+		}
+	}
+	if review != 2 || fix != 1 {
+		t.Fatalf("%d reviews, %d fixes", review, fix)
+	}
+}
+
+// The reviewer's instructions ("soul") from the settings go with the review prompt, under the rules, and the receipt's result
+// names them.
+func TestReviewPromptCarriesTheReviewersSoul(t *testing.T) {
+	f := newFixture(t, "soul")
+	r := core.DefaultRoles()
+	r.Reviewer.Soul = &core.Soul{Name: "Security first", Text: "Look hardest at secrets."}
+	if err := core.SaveRoles(r); err != nil {
+		t.Fatal(err)
+	}
+	f.commitWork()
+	res := f.passed()
+	if !strings.Contains(f.prompt, "standing instructions for the reviewer (Security first)") || !strings.Contains(f.prompt, "Look hardest at secrets.") ||
+		strings.Index(f.prompt, "Answer with JSON") > strings.Index(f.prompt, "Look hardest") || res.ReviewerProfile != "Security first" {
+		t.Fatalf("%q\n%+v", f.prompt, res)
+	}
+}

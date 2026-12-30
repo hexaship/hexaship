@@ -78,6 +78,8 @@ CREATE INDEX decisions_job ON decisions(job_id);
 CREATE TABLE flags (name TEXT PRIMARY KEY, on_ INTEGER);
 `, `
 ALTER TABLE decisions ADD COLUMN via TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE jobs ADD COLUMN planner TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate() error {
@@ -134,7 +136,7 @@ func isConstraint(err error) bool {
 }
 
 const jobCols = `id, repo_dir, remote, request, ticket, builder, reviewer, branch, base, work_dir,
-	plan, answers, state, need, reason, session_id, head, passed, pr, pr_url, findings, created, updated`
+	plan, answers, state, need, reason, session_id, head, passed, pr, pr_url, findings, created, updated, planner`
 
 type scanner interface{ Scan(...any) error }
 
@@ -144,7 +146,7 @@ func scanJob(r scanner) (*core.Job, error) {
 	var state, need string
 	var created, updated int64
 	err := r.Scan(&j.ID, &j.RepoDir, &j.Remote, &j.Request, &j.Ticket, &j.Builder, &j.Reviewer, &j.Branch, &j.Base, &j.WorkDir,
-		&plan, &answers, &state, &need, &j.Reason, &j.SessionID, &j.Head, &j.Passed, &j.PR, &j.PRURL, &findings, &created, &updated)
+		&plan, &answers, &state, &need, &j.Reason, &j.SessionID, &j.Head, &j.Passed, &j.PR, &j.PRURL, &findings, &created, &updated, &j.Planner)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +172,7 @@ func jobArgs(j *core.Job) ([]any, error) {
 	findings, _ := json.Marshal(j.Findings)
 	return []any{j.ID, j.RepoDir, j.Remote, j.Request, j.Ticket, j.Builder, j.Reviewer, j.Branch, j.Base, j.WorkDir,
 		string(plan), string(answers), string(j.State), string(j.Need), j.Reason, j.SessionID, j.Head, j.Passed, j.PR, j.PRURL,
-		string(findings), j.Created.UnixNano(), j.Updated.UnixNano()}, nil
+		string(findings), j.Created.UnixNano(), j.Updated.UnixNano(), j.Planner}, nil
 }
 
 func (s *Store) CreateJob(ctx context.Context, j *core.Job) error {
@@ -185,7 +187,7 @@ func (s *Store) CreateJob(ctx context.Context, j *core.Job) error {
 		if err != nil {
 			return err
 		}
-		_, err = s.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (`+strings.TrimSuffix(strings.Repeat("?,", 23), ",")+`)`, args...)
+		_, err = s.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (`+strings.TrimSuffix(strings.Repeat("?,", 24), ",")+`)`, args...)
 		if err == nil {
 			return nil
 		}

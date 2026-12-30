@@ -6,7 +6,11 @@
 {
   "jobs": { "max_running": 2 },
   "box": { "cpus": 2, "memory_mb": 4096, "timeout_minutes": 15 },
-  "models": { "claude": "", "codex": "" },
+  "roles": {
+    "planner":  { "tool": "claude", "model": "claude-sonnet-5-5" },
+    "builder":  { "tool": "claude", "model": "claude-sonnet-5-5" },
+    "reviewer": { "tool": "claude", "model": "claude-opus-5-5" }
+  },
   "github": { "login": "own" }
 }
 ```
@@ -17,14 +21,32 @@
 | `box.cpus` | 2 | 1 to 64 | CPUs of each agent box |
 | `box.memory_mb` | 4096 | 512 to 262144 | Memory of each agent box, in MB |
 | `box.timeout_minutes` | 15 | 1 to 240 | The longest one run in an agent box may take |
-| `models.claude`, `models.codex` | the tool's own | a model name | The model each coding tool is asked for |
+| `roles.planner`, `roles.builder`, `roles.reviewer` | Claude plans and builds on `claude-sonnet-5-5`; Codex reviews if it is there, else Claude on `claude-opus-5-5` | `tool`: `claude` or `codex` (the reviewer also `none`); `model`: a model name, `sonnet` or `opus` for Claude, or empty for the tool's own | [Who runs your jobs](#who-runs-your-jobs); set by `hexaship setup`, `hexaship settings roles` or the dashboard, not by hand |
+| `models.claude`, `models.codex` | the tool's own | a model name | The model each tool is asked for when no role names one (from before roles) |
 | `github.login` | none: Hexaship asks you to choose | `own` or `app` | Which GitHub login Hexaship writes with; set by `hexaship init --github own` or `--github app` ([two logins](../ARCHITECTURE.md#two-github-logins)) |
+| `memory` | on, `home` | `{"off": true, "where": "home"\|"repo", "repos": {"owner/repo": {"on": false, "where": "repo"}}}` | The [notes Hexaship keeps](memory.md) for each project; set by `hexaship memory` |
 | `approve_for_me` | off | `{"on": true, "said": "<your words>", "date": "<RFC 3339>"}` | [Approve for me](#approve-for-me); set by `hexaship settings approve-for-me on`, not by hand |
 
 The Settings page of `hexaship dashboard` edits these, with the same ranges, and keeps every other key in the file. It can also
 choose the GitHub login; creating the Hexaship App stays with `hexaship init --github app`.
 
 A missing value, or one outside its range, means the default. A file that is not valid JSON means every default. `hexaship doctor` says so when the file is wrong.
+
+## Who runs your jobs
+
+Three roles: the planner reads the repo and writes the plan, the builder writes the change, the reviewer checks it before you see it. Each is a tool and a model. Until you choose, Claude plans and builds on Sonnet 5.5; when Codex is ready too it reviews, so a second tool checks the work, and with Claude alone Claude reviews on Opus 5.5, a stronger model. A `models.claude` or `models.codex` you set is used in place of those. `hexaship setup` offers Claude for all three or Codex as the reviewer. `none` as the reviewer means the builder reviews its own work, on its own tool and model: every job still gets an agent review, but Approve for me never merges it.
+
+Choose with the arrow keys in `hexaship setup` (when both Claude and Codex are installed) or `hexaship settings roles`, or on the dashboard's Settings page.
+
+The defaults are pinned: they change only when a Hexaship release changes them. You can choose "Latest Sonnet" or "Latest Opus" instead (`sonnet`, `opus`): the newest of that kind Claude Code knows, so a newer model is used as soon as Claude Code updates. Every receipt names the model each run really used, for example `claude (claude-sonnet-5-5)`, and says when the reviewer was the same tool on another model, or the same tool and model.
+
+The model lists show what your Claude Code and Codex offer, read live: Claude's from the provider's model list, asked by Hexaship on this computer with your saved token (no box sees the token), and Codex's from the catalog of the Codex in the box, read with no network. A list is kept for a day in `~/.hexaship/models.json`; when one cannot be read, the usual choices show and the picker says why.
+
+Each role also has instructions: a short text sent with every one of its prompts, under a name the receipt shows, for example `Builder: claude (claude-sonnet-5-5), profile "Small diffs"`. Pick one of the ready-made ones (the builder keeps diffs small, the reviewer is strict about tests, and so on) or write your own (a name up to 40 characters, a text up to 600). They are kept in `config.json` under `roles.<role>.soul`, in Hexaship's home: no repo can change them and no box mounts them. They change how a role works, never Hexaship's own rules. Picking a setup preset changes tools and models and keeps the instructions.
+
+[Approve for me](#approve-for-me) merges only a job whose reviewer differs from its builder in tool or model.
+
+A setup from before roles (`agents` and `models`) keeps working as it was until you choose again.
 
 The `box` sizes are for the agents' boxes (planner, builder, reviewer). The boxes that build, test and open your app during checks keep their own fixed sizes.
 
@@ -94,6 +116,7 @@ It counts only when `config.json` and the decisions agree: the newest switch on 
 - every check the repo has ran on exactly this version and passed: build, the repo's tests, and the browser checks when there is a web page
 - as far as [the receipt](receipt.md) can tell from names, lines and assertion counts: no test was deleted, skipped, moved or wrapped where it does not run by default, no test holds fewer assertions, and no existing test or test helper was edited (only whole tests added); no test file was removed without its tests being found where they still run; no test file Hexaship cannot read was removed, lost a line or gained a skip; and the test command is as it was
 - the review and the checks left nothing to read: no problem, warning or note, nothing not tested
+- a review ran on this version, by a reviewer that differs from the builder in tool or model
 - every part of the request was turned into a check
 - the change touches none of payments, sign-in, customer data, secrets (key and env files), the pipeline (`.github`, CI, build and deploy files), the database, any `.hexaship*` file or folder, or a path the repo's `.hexaship.rules.json` names
 - the plan rates it low or medium risk

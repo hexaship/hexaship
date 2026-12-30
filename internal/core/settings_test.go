@@ -128,3 +128,89 @@ func TestAgentChoice(t *testing.T) {
 		}
 	}
 }
+
+// Roles: an older choice of agents and models runs as it did, saved roles win, a bad one is dropped, and saving keeps the older
+// key in step for a Hexaship from before roles.
+func TestRoles(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	if r, saved := ReadSettings().RolesFrom(); saved || !r.Equal(DefaultRoles()) || r.Builder.Model != "claude-sonnet-5-5" || r.Reviewer.Model != "claude-opus-5-5" {
+		t.Fatalf("%+v %v", r, saved)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(Home(), "config.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"agents":{"builder":"codex","reviewer":"claude"},"models":{"claude":"m1","codex":"m2"}}`)
+	r, saved := ReadSettings().RolesFrom()
+	if want := (Roles{Role{Tool: "codex", Model: "m2"}, Role{Tool: "codex", Model: "m2"}, Role{Tool: "claude", Model: "m1"}}); !saved || !r.Equal(want) {
+		t.Fatalf("%+v", r)
+	}
+	write(`{"agents":{"builder":"claude"}}`) // no reviewer named: the engine gives it to the other tool
+	if r, _ := ReadSettings().RolesFrom(); r.Reviewer.Tool != "" || r.Builder.Tool != "claude" {
+		t.Fatalf("%+v", r)
+	}
+	for _, bad := range []string{
+		`{"roles":{"planner":{"tool":"gemini"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"codex","model":"opus"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":""}}}`,
+		`{"roles":{"planner":{"tool":"none"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"none","model":"x"}}}`,
+		`{"roles":{"planner":{"tool":"claude","model":"a b"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+	} {
+		write(bad)
+		if r, saved := ReadSettings().RolesFrom(); saved || !r.Equal(DefaultRoles()) || CheckSettings() == nil {
+			t.Fatalf("%s: %+v %v", bad, r, saved)
+		}
+	}
+	write(`{"box":{"cpus":3},"agents":{"builder":"codex","reviewer":"none"}}`)
+	own := Roles{Role{Tool: "claude", Model: "opus"}, Role{Tool: "claude", Model: "sonnet"}, Role{Tool: "claude", Model: "claude-opus-5-6"}}
+	if err := SaveRoles(own); err != nil {
+		t.Fatal(err)
+	}
+	s := ReadSettings()
+	if r, saved := s.RolesFrom(); !saved || !r.Equal(own) || s.Agents != (AgentChoice{"claude", ""}) || s.Box.CPUs != 3 || CheckSettings() != nil {
+		t.Fatalf("%+v %+v", r, s)
+	}
+	if RoleModel("reviewer", "claude") != "claude-opus-5-6" || RoleModel("planner", "claude") != "opus" || RoleModel("reviewer", "codex") != "" {
+		t.Fatal("RoleModel")
+	}
+	if err := SaveRoles(Roles{Role{Tool: "claude", Model: ""}, Role{Tool: "codex", Model: "opus"}, Role{Tool: "none", Model: ""}}); err == nil {
+		t.Fatal("saved Codex on a Claude model")
+	}
+	if !(Role{Tool: "claude", Model: ""}).Same(Role{Tool: "claude", Model: DefaultSonnet}) || (Role{Tool: "claude", Model: "sonnet"}).Same(Role{Tool: "claude", Model: "opus"}) {
+		t.Fatal("Same")
+	}
+}
+
+// Someone who never chose keeps a second tool as the reviewer when both are there, and the models they set.
+func TestNobodyChoseKeepsTheOtherToolAndTheModelsSet(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(Home(), "config.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := []string{"claude", "codex"}
+	r, saved := ReadSettings().RolesFor(both)
+	if saved || r.Builder.Tool != "claude" || r.Reviewer.Tool != "codex" || r.Reviewer.Model != "" {
+		t.Fatalf("both: %+v %v", r, saved)
+	}
+	if r, _ := ReadSettings().RolesFor([]string{"claude"}); !r.Equal(DefaultRoles()) || RoleModel("reviewer", "claude") != DefaultOpus {
+		t.Fatalf("claude alone: %+v", r)
+	}
+	write(`{"models":{"claude":"claude-mine","codex":"gpt-mine"}}`)
+	for _, role := range []string{"planner", "builder", "reviewer"} {
+		if m := RoleModel(role, "claude"); m != "claude-mine" {
+			t.Errorf("%s on claude runs %q", role, m)
+		}
+	}
+	if r, _ := ReadSettings().RolesFor(both); r.Reviewer.Model != "gpt-mine" || r.Builder.Model != "claude-mine" || RoleModel("reviewer", "codex") != "gpt-mine" {
+		t.Fatalf("models set: %+v", r)
+	}
+	// A choice that was saved stays as it is, whatever is installed.
+	write(`{"agents":{"builder":"claude","reviewer":"none"}}`)
+	if r, saved := ReadSettings().RolesFor(both); !saved || r.Reviewer.Tool != "none" {
+		t.Fatalf("saved: %+v %v", r, saved)
+	}
+}

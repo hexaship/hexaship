@@ -145,6 +145,21 @@ func (e *env) noLogin(t *testing.T, want ...string) {
 	}
 }
 
+// A role's model goes to claude as asked, and the receipt gets the model that matches it, even when a chore model wrote more.
+func TestClaudeRunsTheRoleModelAndNamesWhatItUsed(t *testing.T) {
+	e := newEnv(t, `{"type":"result","is_error":false,"result":"ok","session_id":"sid-2","modelUsage":{"claude-haiku-5-5":{"outputTokens":900},"claude-opus-5-6":{"outputTokens":40}}}`, "", 0)
+	res, err := New().Run(context.Background(), core.AgentRequest{Tool: "claude", Model: "opus", Dir: e.dir, Prompt: "p", ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Model != "claude-opus-5-6" {
+		t.Errorf("model %q", res.Model)
+	}
+	if args := e.createArgs(t); !strings.Contains(args, "--model\nopus\n") {
+		t.Errorf("create args lack the role's model:\n%s", args)
+	}
+}
+
 func TestClaudeRunAndLogin(t *testing.T) {
 	e := newEnv(t, `{"type":"result","is_error":false,"result":"{\"n\":3}","session_id":"sid-1","structured_output":{"n":3}}`, "", 0)
 	res, err := New().Run(context.Background(), core.AgentRequest{Tool: "claude", Dir: e.dir, Prompt: "hello there", ReadOnly: true,
@@ -152,11 +167,11 @@ func TestClaudeRunAndLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(res.JSON) != `{"n":3}` || res.SessionID != "sid-1" || res.Model != "claude-sonnet-5-5" { // the model it was told to use, for the receipt
+	if string(res.JSON) != `{"n":3}` || res.SessionID != "sid-1" || res.Model != "claude-sonnet-5-5" { // the pinned default, named as it was asked for
 		t.Errorf("bad result %+v", res)
 	}
 	args := e.createArgs(t)
-	for _, want := range []string{"claude\n-p\n--output-format\njson\n--model\nclaude-sonnet-5-5", "--resume\nold-1", "--setting-sources", "--dangerously-skip-permissions",
+	for _, want := range []string{"claude\n-p\n--output-format\njson\n--model\nclaude-sonnet-5-5\n", "--resume\nold-1", "--setting-sources", "--dangerously-skip-permissions",
 		"destination=" + e.dir + ",readonly", "destination=/home/hexaship/.claude"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("create args lack %q", want)

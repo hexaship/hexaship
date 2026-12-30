@@ -359,3 +359,37 @@ func TestProfileRefusesUnpushedHead(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+// The planner chosen at the job's start plans it, on the planner's model; a job from before roles is planned by its builder.
+func TestPlanRunsThePlannerRole(t *testing.T) {
+	clone, home := repo(t)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"roles":{"planner":{"tool":"claude","model":"opus"},"builder":{"tool":"codex"},"reviewer":{"tool":"none"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ planner, tool, model string }{{"claude", "claude", "opus"}, {"", "codex", ""}} {
+		f := &fake{replies: []core.AgentResult{{JSON: json.RawMessage(goodPlan)}}}
+		j := &core.Job{Request: "add a search box", RepoDir: clone, Base: "main", Builder: "codex", Planner: c.planner}
+		if _, err := New(f).Plan(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.reqs[0]; r.Tool != c.tool || r.Model != c.model {
+			t.Errorf("planner %q: tool %q model %q", c.planner, r.Tool, r.Model)
+		}
+	}
+}
+
+// The planner's instructions ("soul") from the settings go with the plan prompt.
+func TestPlanPromptCarriesThePlannersSoul(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	r := core.DefaultRoles()
+	r.Planner.Soul = &core.Soul{Name: "Thorough", Text: "Read widely."}
+	if err := core.SaveRoles(r); err != nil {
+		t.Fatal(err)
+	}
+	if p := planPrompt(&core.Job{Request: "add it"}); !strings.Contains(p, "standing instructions for the planner (Thorough)") || !strings.Contains(p, "Read widely.") {
+		t.Fatal(p)
+	}
+}

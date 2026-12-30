@@ -41,7 +41,8 @@ Pull requests
 
 Tools
   dashboard   Open a page of your jobs in the browser
-  settings    Choose what Hexaship may do without asking
+  settings    Choose who runs your jobs and what Hexaship may do without asking
+  memory      See and switch the notes kept for each project
   mcp         Let an agent use Hexaship over MCP
 
 Options

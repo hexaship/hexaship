@@ -19,6 +19,7 @@ import (
 	"github.com/hexaship/hexaship/internal/engine"
 	"github.com/hexaship/hexaship/internal/gate"
 	"github.com/hexaship/hexaship/internal/github"
+	"github.com/hexaship/hexaship/internal/models"
 	"github.com/hexaship/hexaship/internal/plan"
 	"github.com/hexaship/hexaship/internal/receipt"
 	"github.com/hexaship/hexaship/internal/repocheck"
@@ -43,6 +44,7 @@ func Wire() (*App, error) {
 		return nil, err
 	}
 	agents, gh := agent.New(), github.New()
+	models.Wire(agent.ClaudeToken, models.CodexInBox)
 	a := &App{Out: plainWriter{os.Stdout}, Err: plainWriter{os.Stderr}, In: os.Stdin, Env: os.Environ(), Cwd: cwd, Version: buildVersion(),
 		TTY: isTerminal(os.Stdin), OutTTY: isTerminal(os.Stdout), ErrTTY: isTerminal(os.Stderr), Spawn: DefaultSpawn,
 		RunCheck: check.Run, Install: box.InstallImage, OldImage: box.OldImage, Prepare: box.Prepare, Results: results, RepoTests: repocheck.InBox(self),
@@ -59,6 +61,7 @@ func Wire() (*App, error) {
 			return agent.ClaudeTokenPath(), err
 		},
 		SaveToken: func(in io.Reader) (string, error) { return agent.ClaudeTokenPath(), agent.SaveClaudeToken(in) },
+		Models:    models.For,
 	}
 	// a.Cwd, not cwd: setup moves to the checkout the person names.
 	a.SetupApp = func(ctx context.Context, open func(string)) error {

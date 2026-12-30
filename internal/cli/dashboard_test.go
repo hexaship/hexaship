@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/models"
 	"github.com/hexaship/hexaship/internal/store"
 )
 
@@ -565,8 +566,47 @@ func TestDashboardSettings(t *testing.T) {
 	if b, _ := os.ReadFile(path); string(b) != before {
 		t.Fatalf("a refused save wrote: %s", b)
 	}
+	// Roles: shown with what each picker offers; a bad one saves nothing, a good one is saved with the older key in step.
+	if !strings.Contains(body, `"says":"Claude plans and builds on Sonnet 5.5; Codex reviews on its own default model"`) || !strings.Contains(body, `"reviewer":{"tool":"codex","model":""}`) || !strings.Contains(body, `"souls_now":{"builder":{"name":"Small diffs"`) ||
+		!strings.Contains(body, `"reviewer":["claude","codex","none"]`) || !strings.Contains(body, `{"value":"claude-opus-5-5","label":"Opus 5.5"}`) {
+		t.Fatalf("roles: %s", body)
+	}
+	codexOpus := m{"planner": m{"tool": "claude"}, "builder": m{"tool": "codex", "model": "opus"}, "reviewer": m{"tool": "claude"}}
+	if code, body := p.post("/api/settings", m{"numbers": m{"box.cpus": 6}, "roles": codexOpus}); code != 400 || !strings.Contains(body, "only Claude has") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if b, _ := os.ReadFile(path); string(b) != before {
+		t.Fatalf("a refused save wrote: %s", b)
+	}
 	if code, body := p.post("/api/settings", m{"numbers": m{"jobs.max_running": 32, "box.memory_mb": 512}, "models": m{"claude": "claude-x-1[1m]", "codex": ""}}); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
+	}
+	roles := core.Roles{Planner: core.Role{Tool: "claude", Model: "sonnet"}, Builder: core.Role{Tool: "claude", Model: "sonnet"}, Reviewer: core.Role{Tool: "codex"}}
+	if code, body := p.post("/api/settings", m{"roles": roles}); code != 200 {
+		t.Fatalf("roles: %d %s", code, body)
+	}
+	if got, _ := core.ReadSettings().RolesFrom(); !got.Equal(roles) || core.ReadSettings().Agents != (core.AgentChoice{Builder: "claude", Reviewer: "codex"}) {
+		t.Fatalf("roles saved %+v", got)
+	}
+	if _, body := p.get("/api/settings"); !strings.Contains(body, `"saved":true`) || !strings.Contains(body, "Codex reviews on its own default model") {
+		t.Fatalf("roles: %s", body)
+	}
+	// A role's instructions: a bad one saves nothing, a good one is saved and shown.
+	souled := roles
+	souled.Builder.Soul = &core.Soul{Name: "Tests first", Text: "Write the test first.\x07"}
+	if code, body := p.post("/api/settings", m{"roles": souled}); code != 400 || !strings.Contains(body, "control character") {
+		t.Fatalf("%d %s", code, body)
+	}
+	souled.Builder.Soul = &core.Soul{Name: "Tests first", Text: "Write the test first."}
+	if code, body := p.post("/api/settings", m{"roles": souled}); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if _, body := p.get("/api/settings"); !strings.Contains(body, `"builder":{"tool":"claude","model":"sonnet","soul":{"name":"Tests first","text":"Write the test first."}}`) ||
+		!strings.Contains(body, `"souls":{"builder":[{"name":"Small diffs"`) || !strings.Contains(body, `"soul_limits":{"name":40,"text":600}`) {
+		t.Fatalf("souls: %s", body)
+	}
+	if err := core.SaveRoles(roles); err != nil {
+		t.Fatal(err)
 	}
 	s := core.ReadSettings()
 	b, _ := os.ReadFile(path)
@@ -699,7 +739,7 @@ func TestDashboardAfterApproveForMe(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(req.CheckCmd), "result.json"), result, 0o600); err != nil {
 			t.Error(err)
 		}
-		return core.GateResult{Passed: true, Head: "head1ab", PR: 7}, nil
+		return core.GateResult{Passed: true, Head: "head1ab", PR: 7, Builder: "claude (claude-sonnet-5-6)", Reviewer: "claude (claude-opus-5-6)", Review: "passed"}, nil
 	}
 	id := r.job("add the thing")
 	if j := r.stored(id); j.State != core.Merged {
@@ -875,5 +915,25 @@ func TestDashboardTokenOnlyThroughTheOneTimeLink(t *testing.T) {
 	}
 	if code, body := p.post("/api/stop-all", m{"text": "stop"}); code != 200 {
 		t.Fatalf("with the token: %d %s", code, body)
+	}
+}
+
+// POST /api/models reads the model lists for the pickers (again with refresh), through the same checks as every other write;
+// a GET does not read them.
+func TestDashboardModels(t *testing.T) {
+	r := newRig(t)
+	var asked []string
+	r.app.Models = func(_ context.Context, tool string, refresh bool) models.List {
+		asked = append(asked, fmt.Sprintf("%s %v", tool, refresh))
+		return models.List{Choices: []core.Choice{{Value: tool + "-1", Label: "One"}}, Live: true}
+	}
+	p := r.page()
+	if code, _ := p.get("/api/models"); code != 404 {
+		t.Fatalf("GET: %d", code)
+	}
+	code, body := p.post("/api/models", m{"refresh": true})
+	if code != 200 || !strings.Contains(body, `"claude":{"choices":[{"value":"claude-1","label":"One"}],"live":true`) ||
+		strings.Join(asked, ",") != "claude true,codex true" {
+		t.Fatalf("%d %s %v", code, body, asked)
 	}
 }

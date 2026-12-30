@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -35,7 +36,8 @@ type checked struct {
 	passed   bool
 	fixable  bool // the checks ran and something in the change failed them
 	reason   string
-	failed   string // what failed, in a few fixed words
+	failed   string   // what failed, in a few fixed words
+	lessons  []string // what failed, one line each, for the project's notes: fixed words and the plan's check names only
 	findings []core.Finding
 	logs     []core.Finding
 }
@@ -81,6 +83,28 @@ func whatFailed(r check.Result) string {
 		return "a check could not be run"
 	}
 	return "checks did not pass"
+}
+
+// lessons is what failed, for the project's notes, which later prompts read: the step, and a browser check's name as the
+// planner wrote it. Nothing a command or a page printed, which the change's own code controls.
+func lessons(r check.Result) []string {
+	var out []string
+	if r.Build == "failed" {
+		out = append(out, "the build failed")
+	}
+	if r.Tests == "failed" {
+		out = append(out, "the tests failed")
+	}
+	for _, s := range r.Scenarios {
+		if s.Status == "failed" {
+			name := []rune(oneLine(s.Name))
+			out = append(out, "the browser check "+strconv.Quote(string(name[:min(len(name), 80)]))+" failed")
+		}
+	}
+	if len(out) == 0 {
+		out = []string{whatFailed(r)}
+	}
+	return out
 }
 
 // check runs our check script on a clean export of exactly head, never in a working folder: ignored files and agent leftovers
@@ -152,6 +176,7 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	// With nothing built, started or tested it is the machine or the setup, which the builder cannot mend.
 	out.fixable = cr.Failed > 0 || len(cr.Scenarios) > 0
 	out.failed = whatFailed(cr)
+	out.lessons = lessons(cr)
 	seen := string(printed.b)
 	for name, state := range map[string]string{"build.log": cr.Build, "tests.log": cr.Tests} {
 		if state != "failed" {

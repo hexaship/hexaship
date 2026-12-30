@@ -77,10 +77,12 @@ func sentBacks(events []core.Event, passed string) []string {
 	return out
 }
 
-// modelEvent records the tool and model of a builder run, "builder claude (model)", for the receipt.
+// modelEvent records the tool and model of a builder run, "builder claude (model)", and profileEvent the name of its soul,
+// "builder Small diffs", for the receipt.
 const (
-	modelEvent  = "model"
-	builderSaid = "builder "
+	modelEvent   = "model"
+	profileEvent = "profile"
+	builderSaid  = "builder "
 )
 
 // testDelta compares the tests of head with those of the main branch commit it contains, and what runs them, from the
@@ -102,11 +104,13 @@ func (e *Engine) testDelta(ctx context.Context, j *core.Job, prof core.Profile, 
 func (e *Engine) makeReceipt(ctx context.Context, j *core.Job, prof core.Profile, res core.GateResult, head string, listed bool) receipt.Receipt {
 	r := receipt.Receipt{Head: head, Delta: e.testDelta(ctx, j, prof, head, listed)}
 	// The models are the ones the runs were told to use, recorded when they ran; settings may have changed since.
-	r.Builder = res.Builder
+	r.Builder, r.BuilderProfile = res.Builder, res.BuilderProfile
 	if r.Builder == "" {
 		for _, ev := range e.events(ctx, j.ID) {
 			if text, ok := strings.CutPrefix(ev.Text, builderSaid); ev.Kind == modelEvent && ok {
-				r.Builder = text
+				r.Builder, r.BuilderProfile = text, ""
+			} else if ok && ev.Kind == profileEvent {
+				r.BuilderProfile = text
 			}
 		}
 	}
@@ -119,8 +123,9 @@ func (e *Engine) makeReceipt(ctx context.Context, j *core.Job, prof core.Profile
 	}
 	if r.Reviewer == "" || r.Review == "" {
 		r.Reviewer, r.Review = "none: no review ran on this version", ""
-	} else if sameTool(r.Builder, r.Reviewer) {
-		r.Reviewer += " (same tool as the builder)" // only one agent is set up: it reviewed its own work
+	} else {
+		r.ReviewerProfile = res.ReviewerProfile
+		r.Reviewer += reviewedBy(r.Builder, r.Reviewer)
 	}
 
 	cr, err := check.ReadResult(e.checksDir(j.ID))
@@ -192,7 +197,28 @@ func (e *Engine) keepReceipt(ctx context.Context, id string, r receipt.Receipt) 
 	}
 }
 
-// sameTool says the builder and reviewer, as the receipt names them ("claude (model)"), are the same agent.
+// reviewedBy says plainly how the reviewer, as the receipt names it ("claude (model)"), stands to the builder: empty when it
+// is another tool.
+func reviewedBy(builder, reviewer string) string {
+	switch {
+	case !sameTool(builder, reviewer):
+		return ""
+	case builder == reviewer:
+		return " (the same tool and model as the builder: it reviewed its own work)"
+	}
+	return " (the same tool as the builder, on a different model)"
+}
+
+// independent says a reviewer other than the builder looked at the work: another tool, or the same tool on another model.
+func independent(builder, reviewer string) bool {
+	known := func(s string) bool {
+		t, _, _ := strings.Cut(s, " ")
+		return t == "claude" || t == "codex"
+	}
+	return known(builder) && known(reviewer) && builder != reviewer
+}
+
+// sameTool says the builder and reviewer, as the receipt names them ("claude (model)"), are the same tool.
 func sameTool(builder, reviewer string) bool {
 	b, _, _ := strings.Cut(builder, " ")
 	r, _, _ := strings.Cut(reviewer, " ")

@@ -138,9 +138,15 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 	cfg := core.ReadSettings()
 	var args []string
 	var tmp string
-	model := cfg.Models.Codex
+	model := req.Model
+	if model == "" {
+		model = cfg.Models.Codex
+		if req.Tool == "claude" {
+			model = cfg.Models.Claude
+		}
+	}
 	if req.Tool == "claude" {
-		model = claudeModel(cfg.Models.Claude)
+		model = claudeModel(model)
 		args = claudeArgs(req, model)
 	} else {
 		// The last-message file and schema go in a private folder that is also mounted into the box.
@@ -149,7 +155,7 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 			return core.AgentResult{}, err
 		}
 		defer os.RemoveAll(tmp)
-		if args, err = codexArgs(req, cfg.Models.Codex, "/hx-out"); err != nil {
+		if args, err = codexArgs(req, model, "/hx-out"); err != nil {
 			return core.AgentResult{}, err
 		}
 		if len(req.Schema) > 0 {
@@ -200,7 +206,7 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 	}
 	var perr error
 	if req.Tool == "claude" {
-		res, perr = parseClaude(stdout.Bytes())
+		res, perr = parseClaude(stdout.Bytes(), model)
 	} else {
 		res, perr = parseCodex(stdout.Bytes(), filepath.Join(tmp, "last.txt"))
 	}
@@ -219,8 +225,22 @@ func (r *Runner) Run(ctx context.Context, req core.AgentRequest) (res core.Agent
 	if err := p.finish(res.SessionID); err != nil {
 		return res, err
 	}
-	res.Model = model
+	res.Model = usedModel(model, res.Model, req.Tool == "claude")
 	return res, nil
+}
+
+// usedModel names the model of a run for the receipt: the one the tool said it used, else the one it was told to use. Told
+// "sonnet" or "opus" and not told back which, it says so rather than give the bare word.
+func usedModel(told, reported string, isClaude bool) string {
+	switch {
+	case reported != "":
+		return reported
+	case told == core.LatestSonnet || told == core.LatestOpus:
+		return core.ModelLabel("claude", told) + ", which Claude Code did not name"
+	case core.IsAlias(told) && isClaude:
+		return "\"" + told + "\", which Claude Code did not name"
+	}
+	return told
 }
 
 // noAttribution is what the owner never wants: no "Generated with" in pull request text, no Co-Authored-By in commits. Claude reads
@@ -238,10 +258,10 @@ var (
 
 const noAttributionNote = "\n\nNever add a Co-Authored-By line or a \"Generated with\" footer to a commit message, a pull request or any text you write."
 
-// claudeModel is the model claude is told to use: the one in settings, else ours.
+// claudeModel is the model claude is told to use: the one asked for, else the pinned Sonnet.
 func claudeModel(model string) string {
 	if model == "" {
-		return "claude-sonnet-5-5"
+		return core.DefaultSonnet
 	}
 	return model
 }
@@ -314,12 +334,18 @@ func (l *limited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func parseClaude(out []byte) (core.AgentResult, error) {
+// parseClaude reads claude's JSON answer. told is the model it was asked for: of the models it reports, the one that matches
+// it is the one that did the work, else the one that wrote the most (Claude Code may use a small model for its own chores).
+func parseClaude(out []byte, told string) (core.AgentResult, error) {
 	var v struct {
 		IsError    bool            `json:"is_error"`
 		Result     string          `json:"result"`
 		SessionID  string          `json:"session_id"`
 		Structured json.RawMessage `json:"structured_output"`
+		// Usage is per model, by the model's full name. Claude Code may also use a small model for its own chores.
+		Usage map[string]struct {
+			Output int `json:"outputTokens"`
+		} `json:"modelUsage"`
 	}
 	out = bytes.TrimSpace(out)
 	if len(out) == 0 {
@@ -329,6 +355,14 @@ func parseClaude(out []byte) (core.AgentResult, error) {
 		return core.AgentResult{}, fmt.Errorf("claude answered something unreadable: %s", firstLine(string(out)))
 	}
 	res := core.AgentResult{Text: v.Result, SessionID: v.SessionID}
+	family, _, _ := strings.Cut(told, "[") // sonnet[1m] is a Sonnet
+	most, matched := -1, false
+	for name, u := range v.Usage {
+		m := told != "" && (name == told || core.IsAlias(told) && strings.Contains(name, "-"+family+"-"))
+		if m && !matched || m == matched && (u.Output > most || u.Output == most && name < res.Model) {
+			res.Model, most, matched = name, u.Output, m
+		}
+	}
 	if v.IsError {
 		return res, fmt.Errorf("claude reported an error: %s", firstLine(v.Result))
 	}

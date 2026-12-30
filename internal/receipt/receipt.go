@@ -23,6 +23,9 @@ type Receipt struct {
 	NotChecked []string `json:"not_checked,omitempty"`
 	Builder    string   `json:"builder"`
 	Reviewer   string   `json:"reviewer"`
+	// BuilderProfile and ReviewerProfile name the instructions ("soul") each role ran with; empty on a receipt from before them.
+	BuilderProfile  string `json:"builder_profile,omitempty"`
+	ReviewerProfile string `json:"reviewer_profile,omitempty"`
 	// Review is how the agent review of this version ended: "passed", "failed", or empty when none ran on it.
 	Review string `json:"review,omitempty"`
 	// SentBack is what failed each time an earlier version went back to the builder, oldest first, in a few words. It is set
@@ -204,9 +207,23 @@ func (r Receipt) Text(notes ...string) string {
 		not = []string{"Nothing was reported as not checked."}
 	}
 	section("Not checked", not)
-	section("Models", []string{"Builder: " + r.Builder, "Reviewer: " + r.Reviewer})
+	section("Models", r.ModelLines())
 	section("Re-run", r.ReRun)
 	return b.String()
+}
+
+// ModelLines are the receipt's model lines, each with the instructions its role ran with: the same in the terminal and on the
+// pull request.
+func (r Receipt) ModelLines() []string {
+	return []string{"Builder: " + r.Builder + profile(r.BuilderProfile), "Reviewer: " + r.Reviewer + profile(r.ReviewerProfile)}
+}
+
+// profile is how the receipt adds a role's instructions to its model line.
+func profile(name string) string {
+	if name == "" {
+		return ""
+	}
+	return ", profile \"" + name + "\""
 }
 
 // Named is a tool with the model it was told to use for a run, as the receipt says it.

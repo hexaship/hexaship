@@ -185,6 +185,8 @@ func (d *dash) get(w http.ResponseWriter, r *http.Request) {
 		d.jobs(w, r)
 	case path == "/api/settings":
 		d.showSettings(w, r)
+	case path == memoryPath:
+		d.showMemory(w, r)
 	case strings.HasPrefix(path, jobPath):
 		id, rest, _ := strings.Cut(strings.TrimPrefix(path, jobPath), "/")
 		file, isShot := strings.CutPrefix(rest, "shot/")
@@ -215,10 +217,16 @@ func (d *dash) post(w http.ResponseWriter, r *http.Request) {
 		d.resumeAll(w, r)
 	case path == "/api/settings":
 		d.saveSettings(w, r)
+	case path == "/api/models":
+		d.listModels(w, r)
 	case path == "/api/login":
 		d.login(w, r)
 	case path == "/api/approve-for-me-off":
 		d.approveForMeOff(w, r)
+	case path == memorySetPath:
+		d.saveMemory(w, r)
+	case path == memoryTextPath:
+		d.saveNotes(w, r)
 	case strings.HasPrefix(path, jobPath):
 		id, action, _ := strings.Cut(strings.TrimPrefix(path, jobPath), "/")
 		if !store.ValidID(id) {

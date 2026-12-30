@@ -55,7 +55,69 @@ func passes(t *testing.T, h *enginetest.H, r *check.Result, findings ...core.Fin
 				t.Error(err)
 			}
 		}
-		return core.GateResult{Passed: true, Head: "head1ab", PR: 7, PRURL: "https://github.com/acme/app/pull/7", Findings: findings}, nil
+		return core.GateResult{Passed: true, Head: "head1ab", PR: 7, PRURL: "https://github.com/acme/app/pull/7", Findings: findings,
+			Builder: "claude (claude-sonnet-5-6)", Reviewer: reviewedBy, Review: "passed"}, nil
+	}
+}
+
+// reviewedBy is the reviewer the fake gate reports: the same tool as the builder on a stronger model, the default.
+var reviewedBy = "claude (claude-opus-5-6)"
+
+// Roles that give the builder and reviewer the same tool and model leave the job to the person, whatever the runs reported.
+func TestApproveForMeGoesByTheRolesToo(t *testing.T) {
+	h := forMe(t)
+	same := core.Role{Tool: "claude", Model: core.DefaultSonnet}
+	if err := core.SaveRoles(core.Roles{Planner: same, Builder: same, Reviewer: same}); err != nil {
+		t.Fatal(err)
+	}
+	h.Agents.Tools = []string{"claude"}
+	j := advance(t, h, start(t, h).ID)
+	waits(t, h, j)
+	if !strings.Contains(j.Reason, "the same tool and model built it and reviewed it") {
+		t.Fatalf("reason %q", j.Reason)
+	}
+}
+
+// A reviewer of "none" is the builder reviewing its own work: never merged for the person, even when the runs report two
+// different models: the builder on Opus 5.5 while the tool default is Sonnet.
+func TestApproveForMeNeverMergesReviewerNone(t *testing.T) {
+	h := forMe(t)
+	if err := core.SaveRoles(core.Roles{Planner: core.Role{Tool: "claude", Model: core.DefaultSonnet}, Builder: core.Role{Tool: "claude", Model: core.DefaultOpus},
+		Reviewer: core.Role{Tool: "none"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.Agents.Tools = []string{"claude", "codex"}
+	j := advance(t, h, start(t, h).ID) // the fake gate reports a reviewer that is not the builder
+	waits(t, h, j)
+	if j.Reviewer != "" || !strings.Contains(j.Reason, "the same tool and model built it and reviewed it") {
+		t.Fatalf("reviewer %q reason %q", j.Reviewer, j.Reason)
+	}
+}
+
+// Approve for me needs a second look: another tool, or the same tool on another model. The builder passing its own work, or
+// no review at all, leaves the job to the person.
+func TestApproveForMeNeedsAReviewerOtherThanTheBuilder(t *testing.T) {
+	for reviewer, why := range map[string]string{
+		"codex (its own default model)": "",
+		"claude (claude-opus-5-6)":      "",
+		"claude (claude-sonnet-5-6)":    "the same tool and model built it and reviewed it",
+		"":                              "no review ran on this version",
+	} {
+		t.Run(reviewer, func(t *testing.T) {
+			old := reviewedBy
+			reviewedBy = reviewer
+			defer func() { reviewedBy = old }()
+			h := forMe(t)
+			j := advance(t, h, start(t, h).ID)
+			if why == "" {
+				want(t, j, core.Merged, "")
+				return
+			}
+			waits(t, h, j)
+			if !strings.Contains(j.Reason, "Approve for me left this to you: "+why+".") {
+				t.Fatalf("reason %q", j.Reason)
+			}
+		})
 	}
 }
 

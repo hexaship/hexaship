@@ -21,7 +21,7 @@ Test delta:
 Not checked:
   - No check ran on this version.
 Models:
-  - Builder: claude (its own default model)
+  - Builder: claude (its own default model), profile "Small diffs"
   - Reviewer: codex (its own default model)
 Re-run:
   - hexaship retry j1 (checks it again, in boxes)

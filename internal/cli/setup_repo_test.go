@@ -34,22 +34,22 @@ const cloneAs = `[ "$1 $2" = "repo clone" ] && { git init -q "$4" && git -C "$4"
 
 func TestSetupShortNameInCode(t *testing.T) {
 	s := repoSetup(t)
-	dir := s.checkoutIn("code/ido", "owner/ido")
-	s.app.In = strings.NewReader("IDO\n")
+	dir := s.checkoutIn("code/widget", "owner/widget")
+	s.app.In = strings.NewReader("WIDGET\n")
 	s.code(0, "setup")
-	if !strings.Contains(s.out.String(), "✓ Repository      owner/ido, in "+dir) {
+	if !strings.Contains(s.out.String(), "✓ Repository      owner/widget, in "+dir) {
 		t.Fatal(s.out.String())
 	}
 }
 
 func TestSetupShortNameInThisFolder(t *testing.T) {
 	s := repoSetup(t)
-	other := s.checkoutIn("work/ido", "me/ido")
-	s.checkoutIn("code/ido", "owner/ido")
+	other := s.checkoutIn("work/widget", "me/widget")
+	s.checkoutIn("code/widget", "owner/widget")
 	s.app.Cwd = filepath.Join(s.home, "work")
-	s.app.In = strings.NewReader("ido\n")
+	s.app.In = strings.NewReader("widget\n")
 	s.code(0, "setup")
-	if !strings.Contains(s.out.String(), "✓ Repository      me/ido, in "+other) {
+	if !strings.Contains(s.out.String(), "✓ Repository      me/widget, in "+other) {
 		t.Fatal(s.out.String())
 	}
 }
@@ -57,17 +57,17 @@ func TestSetupShortNameInThisFolder(t *testing.T) {
 // Two folders hold the same repo (a second working copy, say): which one is asked, not taken in silence.
 func TestSetupShortNameTwoFolders(t *testing.T) {
 	s := repoSetup(t)
-	first := s.checkoutIn("code/ido", "owner/ido")
-	live := s.checkoutIn("code/ido-live", "owner/ido")
+	first := s.checkoutIn("code/widget", "owner/widget")
+	live := s.checkoutIn("code/widget-live", "owner/widget")
 	s.checkoutIn("code/other", "owner/other")
-	for i := range 16 { // more checkouts sorting before owner/ido than the numbered list shows
+	for i := range 16 { // more checkouts sorting before owner/widget than the numbered list shows
 		s.checkoutIn(fmt.Sprintf("code/a%02d", i), fmt.Sprintf("aaa/r%02d", i))
 	}
-	s.app.In = strings.NewReader("ido\n9\n2\n")
+	s.app.In = strings.NewReader("widget\n9\n2\n")
 	s.code(0, "setup")
 	out := s.out.String()
-	for _, want := range []string{"More than one folder holds owner/ido:", "  1  " + first, "  2  " + live, "Type a number from 1 to 2.",
-		"✓ Repository      owner/ido, in " + live} {
+	for _, want := range []string{"More than one folder holds owner/widget:", "  1  " + first, "  2  " + live, "Type a number from 1 to 2.",
+		"✓ Repository      owner/widget, in " + live} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
@@ -79,11 +79,11 @@ func TestSetupShortNameTwoFolders(t *testing.T) {
 
 func TestSetupShortNameFromGitHub(t *testing.T) {
 	s := repoSetup(t)
-	s.fake("gh", cloneAs+`[ "$1 $2" = "repo list" ] && { echo '[{"nameWithOwner":"sam/other"},{"nameWithOwner":"sam/ido"}]'; exit; }
+	s.fake("gh", cloneAs+`[ "$1 $2" = "repo list" ] && { echo '[{"nameWithOwner":"sam/other"},{"nameWithOwner":"sam/widget"}]'; exit; }
 exit 1`)
-	s.app.In = strings.NewReader("Ido\n")
+	s.app.In = strings.NewReader("Widget\n")
 	s.code(0, "setup")
-	if want := filepath.Join(s.home, "code", "ido"); !strings.Contains(s.out.String(), "✓ Repository      sam/ido, in "+want) {
+	if want := filepath.Join(s.home, "code", "widget"); !strings.Contains(s.out.String(), "✓ Repository      sam/widget, in "+want) {
 		t.Fatal(s.out.String())
 	}
 
@@ -92,25 +92,25 @@ exit 1`)
 	s.fake("gh", cloneAs+`case "$1 $2 $3" in
 "repo list --json") echo '[]' ;;
 "api user --jq") echo sam ;;
-"api repos/sam/ido --jq") echo sam/ido ;;
+"api repos/sam/widget --jq") echo sam/widget ;;
 *) exit 1 ;;
 esac`)
-	s.app.In = strings.NewReader("ido\n")
+	s.app.In = strings.NewReader("widget\n")
 	s.code(0, "setup")
-	if want := filepath.Join(s.home, "code", "ido"); !strings.Contains(s.out.String(), "✓ Repository      sam/ido, in "+want) {
+	if want := filepath.Join(s.home, "code", "widget"); !strings.Contains(s.out.String(), "✓ Repository      sam/widget, in "+want) {
 		t.Fatal(s.out.String())
 	}
 }
 
 func TestSetupShortNameAmbiguous(t *testing.T) {
 	s := repoSetup(t)
-	s.fake("gh", cloneAs+`[ "$1 $2" = "repo list" ] && { echo '[{"nameWithOwner":"sam/ido"},{"nameWithOwner":"acme/ido"}]'; exit; }
+	s.fake("gh", cloneAs+`[ "$1 $2" = "repo list" ] && { echo '[{"nameWithOwner":"sam/widget"},{"nameWithOwner":"acme/widget"}]'; exit; }
 exit 1`)
-	s.app.In = strings.NewReader("ido\nx\n2\n")
+	s.app.In = strings.NewReader("widget\nx\n2\n")
 	s.code(0, "setup")
 	out := s.out.String()
-	for _, want := range []string{"More than one repo is named ido:", "  1  sam/ido", "  2  acme/ido", "Type a number from 1 to 2.",
-		"✓ Repository      acme/ido, in " + filepath.Join(s.home, "code", "ido")} {
+	for _, want := range []string{"More than one repo is named widget:", "  1  sam/widget", "  2  acme/widget", "Type a number from 1 to 2.",
+		"✓ Repository      acme/widget, in " + filepath.Join(s.home, "code", "widget")} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
@@ -119,15 +119,15 @@ exit 1`)
 
 func TestSetupPicksFromDetectedRepos(t *testing.T) {
 	s := repoSetup(t)
-	dir := s.checkoutIn("code/ido", "owner/ido")
+	dir := s.checkoutIn("code/widget", "owner/widget")
 	if err := os.MkdirAll(filepath.Join(s.home, "code", "notes"), 0o755); err != nil { // a folder that is no checkout is not offered
 		t.Fatal(err)
 	}
 	s.app.In = strings.NewReader("7\n2\n")
 	s.code(0, "setup")
 	out := s.out.String()
-	i, j := strings.Index(out, "  1  acme/app  "+s.repo), strings.Index(out, "  2  owner/ido  "+dir)
-	if i < 0 || j < i || strings.Contains(out, "notes") || !strings.Contains(out, "✓ Repository      owner/ido, in "+dir) {
+	i, j := strings.Index(out, "  1  acme/app  "+s.repo), strings.Index(out, "  2  owner/widget  "+dir)
+	if i < 0 || j < i || strings.Contains(out, "notes") || !strings.Contains(out, "✓ Repository      owner/widget, in "+dir) {
 		t.Fatal(out)
 	}
 	if !strings.Contains(out, "Type a number from 1 to 2") || !strings.Contains(s.errb.String(), "Number from the list") {

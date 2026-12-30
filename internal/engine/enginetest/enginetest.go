@@ -594,6 +594,29 @@ type GitHub struct {
 	RulesUnknown   bool            // GitHub would not show the rules
 	NoWrite        map[string]bool // logins that cannot write to the repo; everyone else can
 	CanWriteErr    error
+
+	Required    []string          // the checks the main branch requires (RequiredChecks)
+	FailedNames []string          // with NotPassing and Failed: the names that failed (default "test")
+	CheckText   map[string]string // what each failed check said (FailedCheckText)
+	OnCheckText func()            // runs inside FailedCheckText
+}
+
+func (g *GitHub) RequiredChecks(context.Context, string, string) ([]string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Required, true
+}
+
+func (g *GitHub) FailedCheckText(_ context.Context, _, _, name string) (string, error) {
+	g.mu.Lock()
+	on := g.OnCheckText
+	g.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.CheckText[name], nil
 }
 
 func (g *GitHub) CanWrite(_ context.Context, _, login string) (bool, error) {
@@ -667,6 +690,8 @@ func (g *GitHub) Checks(context.Context, string, int) (core.Checks, error) {
 		c.Total = 0
 	}
 	switch {
+	case g.NotPassing && g.Failed && len(g.FailedNames) > 0:
+		c.Failed = append([]string(nil), g.FailedNames...)
 	case g.NotPassing && g.Failed:
 		c.Failed = []string{"test"}
 	case g.NotPassing:

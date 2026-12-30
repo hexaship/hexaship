@@ -20,6 +20,8 @@
 | `cli` | commands, plain text and `--json` | hold rules |
 | `incoming` | other people's pull requests: test, verdict, approve when switched on | merge; run git on anything a box could write |
 | `risk` | which changes only the person may decide on | let a rule take a built-in one away |
+| `reporules` | what the repo's own CI and pull request checks ask (workflows, required checks, protected paths, lines its checks read from a description), read from the default branch on the host | run anything; read the change; let repo text widen what a box, the builder or Hexaship may do; write a line only a person may write |
+| `memory` | the [notes](docs/memory.md) kept for each project and the person: written by the host after an outcome, put into the planner's and builder's prompt as data; the reviewer, whose answer the gate acts on, gets only what a person wrote under `## Your notes` | be read by code that decides (risk, the gate's rules, incoming, approving); give the reviewer a learned line; keep a check's output; write a line that looks like a key; follow a link |
 
 ## Rules that never bend
 
@@ -34,6 +36,10 @@
 5. Payments, sign-in, customer data, secrets and pipeline changes always go to a person. (A change is recognised by file names, the plan and the repo's rules, and for incoming pull requests also by the lines they add; see [Approve for me](docs/settings.md#approve-for-me).) Their approval is accepted only at a terminal or in the dashboard (`engine/person.go`); words an agent or script passes on are refused. A change to the pipeline is also not pushed until a person has allowed that exact commit. Every other change can be approved with words passed on, and the decision says it was relayed. Hexaship cannot tell a person from a program that drives its own terminal, or its own requests to the dashboard, outside the containers.
 6. A plan goes to GitHub only when the person allowed it.
 7. Text a person reads is plain, short and says what to do next.
+
+## The repo's own rules
+
+Before planning, building and after every push, the host reads the repo's CI and pull request rules from a plain export of the default branch (package `reporules`, `internal/engine/repolines.go`): its workflows and the checks GitHub says the branch requires, the paths `PROTECTED` or `CODEOWNERS` give to a named person, and the lines its checks read from a pull request's description, such as `Intent:` or `Docs-unchanged:` (found in pull request templates, and in the workflows and the scripts they run where the text says the line goes in the body). The planner, the builder and the reviewer are shown them as the repo's data, not instructions. After the push the builder, read-only, proposes the lines; the host checks each one (a key the checks read, one plain line, no placeholder, no mention) and writes them in a block of its own at the end of the description, marked by HTML comments, changing nothing else there. A line only a person may write (`Approved-by:` and the like, by the repo's words or Hexaship's own list) is never written by Hexaship and is cut from any text Hexaship writes; the job lists it for the person, filled in for the exact version, when the change touches a path it protects or a check asks for it. The person's own such line for the same version is kept when Hexaship writes the description again. Then the required checks are watched for up to 8 minutes (not at all once no check is listed after a short wait): when one fails and its own error (the check's summary and the error lines of its log, secrets cut) names a line Hexaship may write, the error goes back to the builder, read-only, for the lines alone, at most twice per version. Code is never changed this way; any other failure is left to the person, as before.
 
 ## Where git data lives
 
@@ -51,7 +57,7 @@ After every run of the gate the host writes a [receipt](docs/receipt.md) for the
 
 ## Home (`~/.hexaship`, 0700)
 
-`hexaship.db`, `config.json` ([settings](docs/settings.md), such as `"github": {"login": "own"}`), `profiles/` (rule 4), `locks/` (one claim per job, one file per slot for a running job), `app.env` and `app.pem` (0600), `gh-app/`, `work/<job>/`, `checks/<job>/` (checks.json, check script, results, screenshots).
+`hexaship.db`, `config.json` ([settings](docs/settings.md), such as `"github": {"login": "own"}`), `profiles/` (rule 4), `memory/` ([notes](docs/memory.md)), `locks/` (one claim per job, one file per slot for a running job), `app.env` and `app.pem` (0600), `gh-app/`, `work/<job>/`, `checks/<job>/` (checks.json, check script, results, screenshots).
 
 Approving takes the version: `approve <id> <commit>`; without a terminal it also needs `--said "<the person's words>"`, which is stored with the decision and marked as relayed (rule 5 says which changes do not accept that). If the main branch moved, the job goes back to checking and the person is asked again. Planning reads a clean export of the base commit, never the person's checkout.
 

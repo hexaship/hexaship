@@ -141,78 +141,98 @@ func (a *App) setupAgent(ctx context.Context) error {
 		a.row(passed, "Claude sign-in", "not needed, `claude` is not installed")
 		return nil
 	}
-	choice := "claude"
+	roles, ask := core.DefaultRoles(), hasClaude && hasCodex
 	switch {
-	case hasClaude && hasCodex:
+	case ask:
 		var err error
-		if choice, err = a.askAgent(ctx); err != nil {
+		if roles, err = a.askRoles(ctx); err != nil {
 			return err
 		}
 	case hasCodex:
-		choice = "codex"
+		roles = codexAlone
 	}
-	if choice != "codex" {
+	if roles.Uses("claude") {
 		if err := a.setupToken(ctx); err != nil {
 			return err
 		}
 	}
-	if choice != "claude" {
+	if roles.Uses("codex") {
 		if err := a.setupCodex(ctx, hasClaude); err != nil {
 			return err
 		}
 	}
-	if !hasClaude || !hasCodex { // nothing was chosen: what is installed runs the jobs
+	if !ask { // nothing was chosen: what is installed runs the jobs, on the roles saved before or the defaults
+		if r, _ := core.ReadSettings().RolesFrom(); hasClaude && r.Uses("claude") {
+			a.row(passed, "Agents", rolesLine(r))
+		}
 		return nil
 	}
-	pick := core.AgentChoice{Builder: "claude", Reviewer: "none"}
-	switch choice {
-	case "codex":
-		pick = core.AgentChoice{Builder: "codex", Reviewer: "none"}
-	case "both":
-		pick = core.AgentChoice{Builder: "claude", Reviewer: "codex"}
-	}
-	if err := core.SaveAgents(pick); err != nil {
+	if err := core.SaveRoles(roles); err != nil {
 		return fmt.Errorf("Your choice of agent was not saved: %v.", err)
 	}
-	a.row(passed, "Agents", agentsLine(pick))
+	a.row(passed, "Agents", rolesLine(roles))
 	return nil
 }
 
-// askAgent asks which of the installed agents runs jobs. Enter takes the default: the choice saved before; else both when
-// codex is already signed in, so Enter keeps an independent reviewer as before this question existed; else claude.
-func (a *App) askAgent(ctx context.Context) (string, error) {
-	def := "claude"
-	switch s := core.ReadSettings().Agents; {
-	case s.Builder == "codex" && s.Reviewer == "none":
-		def = "codex"
-	case s.Builder == "claude" && s.Reviewer == "codex":
-		def = "both"
-	case s.Builder == "claude" && s.Reviewer == "none":
-	case agent.CodexSignedIn() == nil:
-		def = "both"
+// The choices setup offers when Claude and Codex are both installed.
+var (
+	codexAlone  = core.Roles{Planner: core.Role{Tool: "codex"}, Builder: core.Role{Tool: "codex"}, Reviewer: core.Role{Tool: "none"}}
+	codexReview = core.Roles{Planner: core.Role{Tool: "claude", Model: core.DefaultSonnet}, Builder: core.Role{Tool: "claude", Model: core.DefaultSonnet},
+		Reviewer: core.Role{Tool: "codex"}}
+)
+
+// askRoles asks who runs the jobs when Claude and Codex are both installed. Enter keeps what runs today: the choice saved
+// before, else what a job gets when nobody chose, the models set in settings included, with Codex as the reviewer only when
+// it is signed in (without that it runs nothing). The older words claude, codex and both still work.
+func (a *App) askRoles(ctx context.Context) (core.Roles, error) {
+	presets := []core.Roles{core.DefaultRoles(), codexReview, codexAlone}
+	opts := []option{
+		{"claude", "Claude: builds on Sonnet 5.5 and reviews on Opus 5.5, signed in with a token made for Hexaship (recommended)"},
+		{"both", "Claude builds on Sonnet 5.5 and Codex reviews: a second tool checks the work"},
+		{"codex", "Codex builds and checks its own work, signed in with your ChatGPT account"},
+		{"choose", "Choose the tool and model for each role yourself"},
 	}
-	a.say("Coding agent: Claude and Codex are both installed. Which one runs your jobs?", "Claude and Codex are both installed. Which one runs your jobs?")
-	for _, l := range []string{
-		"claude  Claude builds and checks its own work, signed in with a token made for Hexaship",
-		"codex   Codex builds and checks its own work, signed in with your ChatGPT account",
-		"both    Claude builds and Codex reviews it: a second agent checks the work",
-	} {
-		a.say("  "+l, l)
-	}
-	for range 3 {
-		answer, err := a.ask(ctx, "Which agent runs your jobs? claude / codex / both ["+def+"] ")
-		if err != nil {
-			return "", err
+	cur, saved := core.ReadSettings().RolesFrom()
+	if !saved {
+		have := []string{"claude"}
+		if agent.CodexSignedIn() == nil {
+			have = append(have, "codex")
 		}
-		switch answer = strings.ToLower(answer); answer {
-		case "":
-			return def, nil
-		case "claude", "codex", "both":
-			return answer, nil
-		}
-		a.marked(amber, "Type claude, codex or both, or press Enter for "+def+".")
+		cur, _ = core.ReadSettings().RolesFor(have)
 	}
-	return "", errors.New("No agent chosen. Run `hexaship setup` again.")
+	def := -1
+	for i, p := range presets {
+		if p.Equal(cur) || p.Equal(stripSouls(cur)) {
+			def = i
+		}
+	}
+	if def < 0 { // a choice of their own, or their own models: Enter keeps it
+		presets = append([]core.Roles{cur}, presets...)
+		opts = append([]option{{"keep", "Keep: " + rolesLine(cur)}}, opts...)
+		def = 0
+	}
+	a.say("Coding agent: Claude and Codex are both installed. Who runs your jobs?", "Claude and Codex are both installed. Who runs your jobs?")
+	i, err := a.pick(ctx, "Who runs your jobs?", opts, def)
+	if err != nil {
+		return core.Roles{}, errors.New("No agent chosen. Run `hexaship setup` again.")
+	}
+	if i < len(presets) {
+		p := presets[i]
+		if saved, ok := core.ReadSettings().RolesFrom(); ok { // a preset sets tools and models; the instructions chosen stay
+			p.Planner.Soul, p.Builder.Soul = saved.Planner.Soul, saved.Builder.Soul
+			if p.Reviewer.Tool != "none" {
+				p.Reviewer.Soul = saved.Reviewer.Soul
+			}
+		}
+		return p, nil
+	}
+	return a.chooseRoles(ctx, cur)
+}
+
+// stripSouls is the roles with no instructions of their own: a preset with any instructions kept is still that preset.
+func stripSouls(r core.Roles) core.Roles {
+	r.Planner.Soul, r.Builder.Soul, r.Reviewer.Soul = nil, nil, nil
+	return r
 }
 
 // setupCodex checks that codex is signed in with a ChatGPT account. Hexaship never signs it in: that is codex's own command,
@@ -252,23 +272,21 @@ func installedTools() []string {
 
 // leftOut says setup saved a choice that does not include tool, so it has no sign-in to miss.
 func leftOut(tool string) bool {
-	s := core.ReadSettings().Agents
-	return s.Builder != "" && s.Builder != tool && s.Reviewer != tool
+	r, saved := core.ReadSettings().RolesFrom()
+	return saved && r.Reviewer.Tool != "" && !r.Uses(tool)
 }
 
-// jobTools is which of found run jobs: all of them unless setup saved a choice that names one that is there.
+// jobTools is which of found run jobs: all of them unless a choice was saved that names one that is there.
 func jobTools(found []string) []string {
-	s := core.ReadSettings().Agents
+	r, saved := core.ReadSettings().RolesFrom()
+	if !saved || r.Reviewer.Tool == "" { // no choice, or an older one that left the reviewer to whatever is there
+		return found
+	}
 	var want []string
-	switch {
-	case s.Builder == "":
-		return found
-	case s.Reviewer == "none":
-		want = []string{s.Builder}
-	case s.Reviewer != "":
-		want = []string{s.Builder, s.Reviewer}
-	default:
-		return found
+	for _, t := range []string{"claude", "codex"} {
+		if r.Uses(t) {
+			want = append(want, t)
+		}
 	}
 	var out []string
 	for _, t := range found {
