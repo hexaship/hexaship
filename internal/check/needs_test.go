@@ -47,6 +47,16 @@ func TestNoNodeForTheRepositoryStopsEveryCheck(t *testing.T) {
 	}
 }
 
+// The box's own Node stands in for an older exact version of its line, and the output says so.
+func TestAnExactOlderVersionRunsOnTheBoxesNode(t *testing.T) {
+	var out bytes.Buffer
+	r := &runner{w: &out, needs: core.Needs{Node: core.NodeWant{Version: "22.12.0", From: ".nvmrc"}}}
+	const said = "Node: asked 22.12.0, used 22.23.3: same major (.nvmrc)"
+	if err := r.useNode(context.Background()); err != nil || r.node != "" || r.nodeNote != said || out.String() != said+"\n" {
+		t.Fatalf("%v, folder %q, said %q", err, r.node, out.String())
+	}
+}
+
 func TestBoxesFindADownloadedNodeFirst(t *testing.T) {
 	r := &runner{}
 	mounts, cmd := r.withNode([]box.Mount{}, "npm test")

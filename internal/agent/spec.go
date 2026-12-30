@@ -424,7 +424,7 @@ func newSpec(ctx context.Context, o opts) (*prep, error) {
 // useNode gives the builder's box the Node the job's repository asks for, so it can install and test as the checks will. If
 // it cannot be had the box keeps its own, and the checks say why they cannot run.
 func useNode(ctx context.Context, dir string, spec *box.Spec) {
-	rel, err := runtimes.Choose(runtimes.Noted(dir))
+	rel, _, err := runtimes.Choose(runtimes.Noted(dir))
 	if err != nil || rel == nil {
 		return
 	}

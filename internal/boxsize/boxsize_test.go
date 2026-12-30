@@ -28,8 +28,8 @@ func TestPropose(t *testing.T) {
 		want  core.MemoryWant
 	}{
 		{"nothing known", map[string]string{"README.md": ""}, 0, core.MemoryWant{}},
-		{"go", map[string]string{"go.mod": ""}, 0, core.MemoryWant{MB: 2048, What: "Go, 1 file"}},
-		{"node", map[string]string{"package.json": `{}`}, 0, core.MemoryWant{MB: 3072, What: "Node, 1 file"}},
+		{"go", map[string]string{"go.mod": ""}, 0, core.MemoryWant{MB: 4096, What: "Go, 1 file"}},
+		{"node", map[string]string{"package.json": `{}`}, 0, core.MemoryWant{MB: 4096, What: "Node, 1 file"}},
 		{"a vite app", map[string]string{"package.json": `{"devDependencies":{"vite":"^7"}}`, "pnpm-lock.yaml": ""}, 0,
 			core.MemoryWant{MB: 6144, What: "pnpm project with vite, 2 files"}},
 		{"a pnpm monorepo with turbo", map[string]string{"package.json": `{}`, "pnpm-lock.yaml": "", "pnpm-workspace.yaml": "", "turbo.json": "",
@@ -38,11 +38,11 @@ func TestPropose(t *testing.T) {
 		{"a plain monorepo", map[string]string{"package.json": `{"workspaces":["a"]}`, "yarn.lock": ""}, 0, core.MemoryWant{MB: 4096, What: "yarn monorepo, 2 files"}},
 		{"rust", map[string]string{"Cargo.toml": ""}, 0, core.MemoryWant{MB: 6144, What: "Rust, 1 file"}},
 		{"java", map[string]string{"build.gradle.kts": ""}, 0, core.MemoryWant{MB: 6144, What: "Java, 1 file"}},
-		{"the hungriest decides", map[string]string{"go.mod": "", "web/package.json": `{}`}, 0, core.MemoryWant{MB: 3072, What: "Node, 2 files"}},
-		{"a big one", map[string]string{"go.mod": ""}, 6000, core.MemoryWant{MB: 3072, What: "Go, 6,001 files"}},
-		{"a huge one", map[string]string{"go.mod": ""}, 25000, core.MemoryWant{MB: 4096, What: "Go, 25,001 files"}},
+		{"the hungriest decides", map[string]string{"go.mod": "", "web/package.json": `{"dependencies":{"next":"16"}}`}, 0, core.MemoryWant{MB: 6144, What: "Node with Next.js, 2 files"}},
+		{"a big one", map[string]string{"go.mod": ""}, 6000, core.MemoryWant{MB: 5120, What: "Go, 6,001 files"}},
+		{"a huge one", map[string]string{"go.mod": ""}, 25000, core.MemoryWant{MB: 6144, What: "Go, 25,001 files"}},
 		{"test data is not the app", map[string]string{"go.mod": "", "testdata/x/package.json": `{}`, "examples/next.config.js": ""}, 0,
-			core.MemoryWant{MB: 2048, What: "Go, 3 files"}},
+			core.MemoryWant{MB: 4096, What: "Go, 3 files"}},
 	} {
 		if got := Propose(tree(c.extra, c.files)); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
@@ -64,7 +64,7 @@ func TestLimit(t *testing.T) {
 		{"nothing known", core.MemoryWant{}, 0, 0, 4096, "4 GB: the usual"},
 		{"lowered to leave 1 GB", big, 0, 5120, 4096, "4 GB: Rust, 1 file; lowered from 6 GB to fit; 5 GB free"},
 		{"never below 2 GB", big, 0, 2560, 2048, "2 GB: Rust, 1 file; lowered from 6 GB to fit; 2.5 GB free"},
-		{"2 GB already", core.MemoryWant{MB: 2048, What: "Go, 1 file"}, 0, 1024, 2048, "2 GB: Go, 1 file; 1 GB free"},
+		{"a small computer", core.MemoryWant{MB: 4096, What: "Go, 1 file"}, 0, 1024, 2048, "2 GB: Go, 1 file; lowered from 4 GB to fit; 1 GB free"},
 		{"the person's number wins", big, 12288, 5120, 12288, "12 GB: set by you, check.memory_mb; 5 GB free"},
 	} {
 		if mb, _ := Limit(c.want, c.override, c.free); mb != c.mb {

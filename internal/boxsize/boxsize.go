@@ -17,9 +17,10 @@ import (
 const (
 	// Setting is the key in config.json that overrides what is proposed.
 	Setting = "check.memory_mb"
-	// Usual is the limit when nothing in a repository says otherwise.
+	// Usual is the limit when nothing in a repository says otherwise, and the least proposed for any tool: only a computer
+	// short of free memory gets less.
 	Usual = 4096
-	// least is the smallest limit ever proposed, and spare what is left to the rest of the computer.
+	// least is the lowest a limit is brought down to fit, and spare what is left to the rest of the computer.
 	least = 2048
 	spare = 1024
 
@@ -53,7 +54,7 @@ func Propose(files fs.FS) core.MemoryWant {
 		use(r.nodeNeeds())
 	}
 	if r.golang {
-		use(2048, "Go")
+		use(Usual, "Go")
 	}
 	if r.rust {
 		use(6144, "Rust")
@@ -97,13 +98,10 @@ func (r repo) nodeNeeds() (int, string) {
 			heavy = append(heavy, t.name)
 		}
 	}
-	switch {
-	case len(heavy) > 0:
+	if len(heavy) > 0 {
 		return 6144, name + " with " + strings.Join(heavy, " and ")
-	case mono:
-		return 4096, name
 	}
-	return 3072, name
+	return Usual, name
 }
 
 func look(files fs.FS) repo {

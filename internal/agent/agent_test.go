@@ -498,7 +498,7 @@ func TestReviewersLoadNothingFromTheChange(t *testing.T) {
 func TestTheBuildersBoxGetsTheRepositorysNode(t *testing.T) {
 	e := newEnv(t, "", "", 0)
 	want := core.NodeWant{Version: "24", From: ".nvmrc"}
-	rel, err := runtimes.Choose(want)
+	rel, _, err := runtimes.Choose(want)
 	if err != nil {
 		t.Fatal(err)
 	}

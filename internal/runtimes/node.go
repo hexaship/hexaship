@@ -99,26 +99,51 @@ func stop(w core.NodeWant, why string) error {
 		"Update Hexaship, or change %s to %s.", w.Version, w.From, why, BoxNode(), change, supported())}
 }
 
+// A version written out in full.
+var inFull = regexp.MustCompile(`^(?:=\s*)?v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+
 // Choose says which download a box needs for w: nil when the box's own Node will do or nothing is asked for, a *StopError
-// when nothing Hexaship has will do.
-func Choose(w core.NodeWant) (*Release, error) {
+// when nothing Hexaship has will do. A version written out in full that nothing has is met by a newer one of the same major
+// line: note then says which runs and why, and is empty otherwise.
+func Choose(w core.NodeWant) (rel *Release, note string, err error) {
 	if w.Version == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	want, ok := parse(w.Version)
 	if !ok {
-		return nil, stop(w, "which Hexaship cannot read as a version;")
+		return nil, "", stop(w, "which Hexaship cannot read as a version;")
 	}
-	if have, ok := exact(BoxNode()); ok && want.has(have) {
-		return nil, nil
+	have, ok := exact(BoxNode())
+	if ok && want.has(have) {
+		return nil, "", nil
 	}
-	for _, p := range pins { // newest first
-		v, ok := exact(p.version)
-		if ok && want.has(v) && p.sha[arch] != "" {
-			return &Release{Version: p.version, sha: p.sha[arch], arch: arch}, nil
+	if r := newest(want.has); r != nil {
+		return r, "", nil
+	}
+	if inFull.MatchString(w.Version) {
+		asked := want[0].lo
+		near := func(v version) bool { return v[0] == asked[0] && !v.less(asked) }
+		why := func(used string) string {
+			return fmt.Sprintf("Node: asked %s, used %s: same major (%s)", w.Version, used, w.From)
+		}
+		if ok && near(have) {
+			return nil, why(BoxNode()), nil
+		}
+		if r := newest(near); r != nil {
+			return r, why(r.Version), nil
 		}
 	}
-	return nil, stop(w, "and")
+	return nil, "", stop(w, "and")
+}
+
+// newest is the newest pinned release for this processor that fits, nil when none does.
+func newest(fits func(version) bool) *Release {
+	for _, p := range pins { // newest first
+		if v, ok := exact(p.version); ok && fits(v) && p.sha[arch] != "" {
+			return &Release{Version: p.version, sha: p.sha[arch], arch: arch}
+		}
+	}
+	return nil
 }
 
 func exact(s string) (version, bool) {

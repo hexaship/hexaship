@@ -25,13 +25,13 @@ func TestChoose(t *testing.T) {
 	arch = "amd64"
 	ask := func(v string) core.NodeWant { return core.NodeWant{Version: v, From: ".nvmrc"} }
 	for _, fine := range []string{"", "22", ">=18", "^22.12", "22.23.3", "*", "lts/jod"} {
-		if r, err := Choose(ask(fine)); r != nil || err != nil {
+		if r, note, err := Choose(ask(fine)); r != nil || note != "" || err != nil {
 			t.Errorf("%q should keep the box's Node: %v %v", fine, r, err)
 		}
 	}
 	for want, version := range map[string]string{"24": "24.24.0", "v24.24.0": "24.24.0", ">=23": "24.24.0", "20": "20.20.2", "lts/*": "24.24.0", "22.24.0": "22.24.0"} {
-		r, err := Choose(ask(want))
-		if err != nil || r == nil || r.Version != version || r.sha == "" {
+		r, note, err := Choose(ask(want))
+		if err != nil || note != "" || r == nil || r.Version != version || r.sha == "" {
 			t.Errorf("%q: got %+v %v, want %s", want, r, err, version)
 		}
 	}
@@ -39,14 +39,42 @@ func TestChoose(t *testing.T) {
 		{"26", "This repository asks for Node 26 (.nvmrc), and the box has 22.23.3 and Hexaship has no verified download for it. Update Hexaship, or change .nvmrc to 24, 22 or 20."},
 		{"banana", "This repository asks for Node banana (.nvmrc), which Hexaship cannot read as a version; the box has 22.23.3 and Hexaship has no verified download for it. Update Hexaship, or change .nvmrc to 24, 22 or 20."},
 	} {
-		r, err := Choose(ask(c.want))
+		r, _, err := Choose(ask(c.want))
 		if r != nil || err == nil || err.Error() != c.message {
 			t.Errorf("%q: %v %v", c.want, r, err)
 		}
 	}
-	_, err := Choose(core.NodeWant{Version: "18", From: "package.json engines.node"})
+	_, _, err := Choose(core.NodeWant{Version: "18", From: "package.json engines.node"})
 	if err == nil || !strings.Contains(err.Error(), "change engines.node in package.json to 24, 22 or 20") {
 		t.Errorf("%v", err)
+	}
+}
+
+// A version written out in full that nothing has is met by a newer one of its major: the box's own first.
+func TestChooseForAnExactVersion(t *testing.T) {
+	defer func(old string) { arch = old }(arch)
+	arch = "amd64"
+	for _, c := range []struct{ want, download, note string }{
+		{"22.12.0", "", "Node: asked 22.12.0, used 22.23.3: same major (.nvmrc)"},
+		{"v22.0.0", "", "Node: asked v22.0.0, used 22.23.3: same major (.nvmrc)"},
+		{"20.11.1", "20.20.2", "Node: asked 20.11.1, used 20.20.2: same major (.nvmrc)"},
+		{"=24.1.0", "24.24.0", "Node: asked =24.1.0, used 24.24.0: same major (.nvmrc)"},
+		{"22.23.4", "22.24.0", "Node: asked 22.23.4, used 22.24.0: same major (.nvmrc)"}, // newer than the box's
+	} {
+		r, note, err := Choose(core.NodeWant{Version: c.want, From: ".nvmrc"})
+		got := ""
+		if r != nil {
+			got = r.Version
+		}
+		if err != nil || got != c.download || note != c.note {
+			t.Errorf("%s: %q %q %v", c.want, got, note, err)
+		}
+	}
+	// Newer than everything of its major, or a major there is none of.
+	for _, none := range []string{"22.24.1", "20.99.0", "24.99.0", "18.20.0", "26.0.0"} {
+		if r, note, err := Choose(core.NodeWant{Version: none, From: ".nvmrc"}); r != nil || note != "" || err == nil {
+			t.Errorf("%s: %v %q %v", none, r, note, err)
+		}
 	}
 }
 
@@ -99,7 +127,7 @@ func TestFetch(t *testing.T) {
 		tar.Header{Name: top + "lib/npm-cli.js", Typeflag: tar.TypeReg, Mode: 0o755},
 		tar.Header{Name: top + "bin/npm", Typeflag: tar.TypeSymlink, Linkname: "../lib/npm-cli.js"},
 	), "")
-	r, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+	r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
 	if err != nil || r.Have() {
 		t.Fatal(r, err)
 	}
@@ -133,7 +161,7 @@ func TestFetchRefusesAndKeepsNothing(t *testing.T) {
 		"another folder":   {[]tar.Header{{Name: "other/x", Typeflag: tar.TypeReg}}, "", "outside"},
 	} {
 		serve(t, release(t, c.entries...), c.sum)
-		r, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+		r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
 		if err != nil {
 			t.Fatal(err)
 		}

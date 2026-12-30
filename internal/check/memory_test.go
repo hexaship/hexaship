@@ -36,6 +36,16 @@ func stageOnce(t *testing.T) (*runner, *bytes.Buffer) {
 	return r, &out
 }
 
+func TestTheStageLogSaysWhichNodeRan(t *testing.T) {
+	stub(t, 0, "false")
+	r := &runner{dir: t.TempDir(), src: t.TempDir(), out: t.TempDir(), vol: "hx-test-check", w: &bytes.Buffer{}, memory: 4096,
+		nodeNote: "Node: asked 22.12.0, used 22.23.3: same major (.nvmrc)"}
+	r.stage(context.Background(), "tests", &r.res.Tests, "make test")
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "tests.log")); string(b) != r.nodeNote+"\n" || r.res.Tests != "passed" {
+		t.Fatalf("%q %+v", b, r.res)
+	}
+}
+
 func TestAStageKilledForLackOfMemorySaysSo(t *testing.T) {
 	const want = "The build ran out of memory at 4096 MB. Raise it with `hexaship settings check.memory_mb 8192` (this computer has 14000 MB free)."
 	for name, c := range map[string]struct {

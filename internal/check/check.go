@@ -156,6 +156,7 @@ type runner struct {
 	prof                         core.Profile
 	needs                        core.Needs
 	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
+	nodeNote                     string // which Node ran, when it is not the very one asked for
 	memory, free                 int    // MB: the limit of the build and test box, and what the computer had free; 0 not known
 	res                          Result
 	w                            io.Writer
@@ -315,9 +316,16 @@ func (r *runner) sizeBox(ctx context.Context) {
 
 // useNode gets the Node the repository asks for, when the box's own will not do. Nothing runs without it.
 func (r *runner) useNode(ctx context.Context) error {
-	rel, err := runtimes.Choose(r.needs.Node)
-	if err != nil || rel == nil {
+	rel, note, err := runtimes.Choose(r.needs.Node)
+	if err != nil {
 		return err
+	}
+	if note != "" {
+		r.nodeNote = note
+		fmt.Fprintln(r.w, note)
+	}
+	if rel == nil {
+		return nil
 	}
 	if !rel.Have() {
 		fmt.Fprintf(r.w, "Downloading Node %s: the repository asks for Node %s (%s).\n", rel.Version, r.needs.Node.Version, r.needs.Node.From)
@@ -493,7 +501,11 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 			oom = errors.As(err, &exit) && exit.ExitCode() == 137 || box.OOMKilled(ctx, boxName)
 		}
 	}
-	os.WriteFile(filepath.Join(r.dir, name+".log"), t.b, 0o600)
+	log := t.b
+	if r.nodeNote != "" { // at the top, so it is never taken for the command's last words
+		log = append([]byte(r.nodeNote+"\n"), log...)
+	}
+	os.WriteFile(filepath.Join(r.dir, name+".log"), log, 0o600)
 	switch {
 	case err == nil:
 		*into = "passed"

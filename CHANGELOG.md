@@ -6,14 +6,14 @@
 
 - **Test drive.** Once your check settings are saved, `hexaship setup` and `hexaship init` offer to build, test and start your main branch once in a box, the way a change will be checked. It runs only if you type yes, sends nothing to GitHub, and says what passed, what failed and what was not checked. Run it any time with `hexaship try`.
 - **Commands from your CI.** `hexaship init` takes the install, build and test commands from your repository's GitHub Actions workflows, and says which file each came from. Without CI it reads `package.json`, `turbo.json` and the `Makefile`, and the lockfile says which package manager installs.
-- **Memory that fits the repository.** The box that builds and tests gets a limit worked out from what the repository is built with and how big it is, within what your computer has free. `hexaship doctor` shows the number and why; `hexaship settings check.memory_mb` or the dashboard sets your own. A Go or small Node repository now gets less than the old fixed 4 GB.
+- **Memory that fits the repository.** The box that builds and tests gets a limit worked out from what the repository is built with and how big it is, within what your computer has free. `hexaship doctor` shows the number and why; `hexaship settings check.memory_mb` or the dashboard sets your own. No repository gets less than the old fixed 4 GB unless the computer is short of free memory.
 
 ### Fixed
 
 - In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
 - A command your CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repository: a box has no git history to tell what changed. The source line says so.
 - When there is a start command and the proposed build leaves out what CI builds, CI's build goes before it; for an app that starts from its source, it goes before the tests; with no tests, it is left out, so a build is never reported as tests that passed.
-- A repository that asks for another Node version (`.nvmrc`, `.node-version` or `engines.node` on the main branch) gets it: your computer downloads the official release once, checks it against a fixed sha256 and lets the boxes read it. A version Hexaship has no download for stops the checks with a message that says what to change. A version written out in full (such as `22.12.0`) now means exactly that one.
+- A repository that asks for another Node version (`.nvmrc`, `.node-version` or `engines.node` on the main branch) gets it: your computer downloads the official release once, checks it against a fixed sha256 and lets the boxes read it. A version Hexaship has no download for stops the checks with a message that says what to change. An exact version that is not to be had runs on a newer one of the same major, and the check says which.
 - A build or test killed for lack of memory says so, with the setting to change, and is not sent back to the builder.
 
 ## 0.1.1
