@@ -58,6 +58,16 @@ What `init` proposes comes from your CI workflows first ([how](quickstart.md#3-c
 
 `hexaship doctor` shows which is in use: `main`, or `local: <path>`. `hexaship status` says when a file is saved on this computer for the repo you are in.
 
+## The Node version
+
+The box image holds Node 22.23.3. A repository can ask for another one. Hexaship reads it from your **main branch**, never from the change: `.nvmrc`, else `.node-version`, else `engines.node` in `package.json`.
+
+- When the box's own Node fits (`22`, `>=18`, `^20.19.0 || >=22.12.0`), nothing changes.
+- When it does not, the build, test and app boxes, and the builder's box, use the newest of these that fits: 24.24.0, 22.24.0, 20.20.2. Your computer downloads it once from `nodejs.org` into `~/.hexaship/runtimes`, checks it against a sha256 that is part of Hexaship, and the boxes can only read it.
+- When none fits (`26`, `18`, or an exact version such as `22.12.0`), the checks do not run and say so. Change the file to `24`, `22` or `20`, or update Hexaship.
+
+`lts/*` means 24; `lts/jod` and `lts/iron` mean 22 and 20. `node` and `stable` name no version, so the box's own is used. Delete `~/.hexaship/runtimes` to free the space; it is downloaded again when needed.
+
 ## Package installs in a box
 
 A box cannot connect to npm, PyPI or crates.io. Hexaship fetches their packages for it, downloads only, so nothing can be published from a box. Hexaship points each tool at itself with that tool's own settings. A project that names a registry somewhere those settings do not reach fails to install. The error is usually `403` or a tunnel error.

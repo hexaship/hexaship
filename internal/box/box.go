@@ -117,12 +117,15 @@ func randHex(n int) string {
 }
 
 // underHomeOK reports whether rel, a path inside Hexaship's Home, is exactly one of a job's own folders: a work folder, an
-// agent session folder or a check folder. Never its config, database or keys.
-func underHomeOK(rel string) bool {
+// agent session folder or a check folder. Or, only to read, a downloaded runtime (package runtimes), which every box of this
+// computer shares and none may change. Never its config, database or keys.
+func underHomeOK(rel string, write bool) bool {
 	p := strings.Split(rel, "/")
 	switch p[0] {
 	case "work", "agent", "checks":
 		return len(p) >= 2
+	case "runtimes":
+		return len(p) == 2 && !write
 	}
 	return false
 }
@@ -252,7 +255,7 @@ func checkMount(m Mount) (string, error) {
 		if onMac() {
 			rel = strings.ToLower(rel)
 		}
-		if !underHomeOK(rel) {
+		if !underHomeOK(rel, m.Write) {
 			return "", fmt.Errorf("box: %s is not one of a job's own folders", m.Host)
 		}
 	} else if inside(home, h) {

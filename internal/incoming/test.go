@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 	jobreceipt "github.com/hexaship/hexaship/internal/receipt"
 	"github.com/hexaship/hexaship/internal/risk"
@@ -40,7 +41,7 @@ type Source interface {
 
 // Tester builds, tests and starts the files in src inside boxes. complete is false when it could not test at all.
 type Tester interface {
-	Test(ctx context.Context, name, src, head string, p core.Profile) (lines []string, passed, complete bool)
+	Test(ctx context.Context, name, src, head string, p core.Profile, needs core.Needs) (lines []string, passed, complete bool)
 }
 
 const maxFiles = 300
@@ -127,7 +128,13 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		v.Complete = true
 		return fail("not tested: a clean copy of this version could not be made: %v", err)
 	}
-	lines, passed, complete := w.Tester.Test(ctx, fmt.Sprintf("in-%s-%d", safeName(remote), p.Number), src, p.Head, prof)
+	// What the boxes need is read from the main branch, like the settings, never from the pull request.
+	needs, err := w.needs(ctx, remote, tip, filepath.Join(dir, "main"))
+	if err != nil {
+		v.Complete = true
+		return fail("not tested: a clean copy of the main branch could not be made: %v", err)
+	}
+	lines, passed, complete := w.Tester.Test(ctx, fmt.Sprintf("in-%s-%d", safeName(remote), p.Number), src, p.Head, prof, needs)
 	for _, u := range risk.Untested(rules, ch.Files) {
 		lines = append(lines, "NOT TESTED  "+u)
 		v.Person = append(v.Person, "not tested: "+u)
@@ -172,6 +179,20 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		fail("the reviewer does not recommend approving it")
 	}
 	return v
+}
+
+// needs is what commit of the main branch asks of the check boxes, read from a plain copy made at dir.
+func (w *Watcher) needs(ctx context.Context, remote, commit, dir string) (core.Needs, error) {
+	if err := w.Source.Export(ctx, remote, commit, dir); err != nil {
+		return core.Needs{}, err
+	}
+	defer os.RemoveAll(dir)
+	root, err := os.OpenRoot(dir) // a link in the repo cannot lead the read outside it
+	if err != nil {
+		return core.Needs{}, err
+	}
+	defer root.Close()
+	return check.ReadNeeds(root.FS()), nil
 }
 
 type review struct {

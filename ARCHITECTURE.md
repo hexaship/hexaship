@@ -13,6 +13,7 @@
 | `plan` | prompts for plan, checks and profile | run code |
 | `learn` | what a repo's committed files say about installing, building and testing it: workflows (the one reader of them, also for `repocheck`), lockfile, workspace settings | run anything; take a command from a change (it reads the default branch) |
 | `check` | builds, starts and uses the app in a browser; runs repo tests | pass when something was not tested |
+| `runtimes` | the Node a repository's default branch asks for: reading it, and the pinned downloads | read the change or a job's copy; unpack a download whose sha256 is not the pinned one |
 | `roadmap` | a goal as milestones and tickets: the saved draft, and publishing exactly that after a yes | publish without a yes |
 | `repocheck` | what keeps a repo's changes from being proven: measured on the host from the default branch and GitHub, by its own reads and by the pinned OpenSSF Scorecard binary (run on the host, not in a box, with your full `gh` sign-in token: see rule 3), explained by one read-only agent. Also the test drive (`try`): package `check` once on the default branch, held the same way | write to the repo or GitHub; read a pull request or a job's copy; let the agent change a finding or add one without a file and line |
 | `gate` | updates from main, review, checks, fixes, push and pull request | push a version that did not pass all of them |
@@ -58,7 +59,7 @@ After every run of the gate the host writes a [receipt](docs/receipt.md) for the
 
 ## Home (`~/.hexaship`, 0700)
 
-`hexaship.db`, `config.json` ([settings](docs/settings.md), such as `"github": {"login": "own"}`), `profiles/` (rule 4), `memory/` ([notes](docs/memory.md)), `locks/` (one claim per job, one file per slot for a running job), `app.env` and `app.pem` (0600), `gh-app/`, `work/<job>/`, `checks/<job>/` (checks.json, check script, results, screenshots).
+`hexaship.db`, `config.json` ([settings](docs/settings.md), such as `"github": {"login": "own"}`), `profiles/` (rule 4), `memory/` ([notes](docs/memory.md)), `locks/` (one claim per job, one file per slot for a running job), `runtimes/` (other Node versions a repository asks for, downloaded by the host, pinned by sha256; a box may only read one, package `runtimes`), `app.env` and `app.pem` (0600), `gh-app/`, `work/<job>/`, `checks/<job>/` (checks.json, check script, results, screenshots).
 
 Approving takes the version: `approve <id> <commit>`; without a terminal it also needs `--said "<the person's words>"`, which is stored with the decision and marked as relayed (rule 5 says which changes do not accept that). If the main branch moved, the job goes back to checking and the person is asked again. Planning reads a clean export of the base commit, never the person's checkout.
 

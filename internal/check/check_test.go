@@ -47,7 +47,7 @@ func setupBrowser(t *testing.T) {
 func inDir(t *testing.T, cwd string, p core.Profile, checks string) (int, string, Result, string) {
 	t.Helper()
 	d := t.TempDir()
-	if _, err := Prepare(d, p, json.RawMessage(checks), "/bin/false"); err != nil {
+	if _, err := Prepare(d, p, json.RawMessage(checks), "/bin/false", core.Needs{}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -61,7 +61,7 @@ func inDir(t *testing.T, cwd string, p core.Profile, checks string) (int, string
 
 func TestPrepare(t *testing.T) {
 	d := filepath.Join(t.TempDir(), "c")
-	s, err := Prepare(d, core.Profile{Build: "x"}, nil, "/opt/it's/hexaship")
+	s, err := Prepare(d, core.Profile{Build: "x"}, nil, "/opt/it's/hexaship", core.Needs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestCacheNotCarriedOver(t *testing.T) {
 	w := t.TempDir()
 	d := t.TempDir()
 	run := func(test string) int {
-		if _, err := Prepare(d, core.Profile{Test: test}, nil, "x"); err != nil {
+		if _, err := Prepare(d, core.Profile{Test: test}, nil, "x", core.Needs{}); err != nil {
 			t.Fatal(err)
 		}
 		return runIn(context.Background(), d, w, &bytes.Buffer{})

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
 //go:embed run.cjs
@@ -62,8 +64,14 @@ type step struct {
 	Steps json.RawMessage `json:"steps"`
 }
 
+// ReadNeeds is what the repository's files ask of the check boxes. files must be a copy of the default branch.
+func ReadNeeds(files fs.FS) core.Needs {
+	return core.Needs{Node: runtimes.ReadNode(files)}
+}
+
 // Prepare writes everything one check run needs into dir and returns the script the gate runs from inside a copy of the change.
-func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (string, error) {
+// needs is ReadNeeds of the default branch.
+func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -72,6 +80,13 @@ func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string
 	}
 	pj, err := json.Marshal(p)
 	if err != nil {
+		return "", err
+	}
+	nj, err := json.Marshal(needs)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "needs.json"), nj, 0o600); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "checks.json"), checks, 0o600); err != nil {
@@ -135,6 +150,8 @@ type runner struct {
 	dir, cwd, tmp, src, out, vol string
 	head                         string // set for a plain export: no git is run there
 	prof                         core.Profile
+	needs                        core.Needs
+	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
 	res                          Result
 	w                            io.Writer
 }
@@ -203,6 +220,10 @@ func (r *runner) run(ctx context.Context) int {
 		r.line("not_tested", "profile", "the build profile is not readable")
 		return 2
 	}
+	if b, err := os.ReadFile(filepath.Join(r.dir, "needs.json")); err == nil && json.Unmarshal(b, &r.needs) != nil {
+		r.line("not_tested", "everything", "what the repository needs is not readable")
+		return 2
+	}
 	p := r.prof
 	if p.Build == "" && p.Test == "" && p.Start == "" && len(cs.Scenarios) == 0 {
 		r.line("not_tested", "everything", "nothing to build, test or run was set up")
@@ -221,6 +242,10 @@ func (r *runner) run(ctx context.Context) int {
 		r.res.Head = r.head
 	} else {
 		r.res.Head = checkHead(r.cwd)
+	}
+	if err := r.useNode(ctx); err != nil {
+		r.stopAll(err.Error(), cs.Scenarios)
+		return 2
 	}
 	// The copy goes on real disk, not the temp folder: on many Linux systems /tmp is a RAM disk of a few GB, and a big
 	// pnpm monorepo puts its store and node_modules next to the project, so the install fills it (ENOSPC) and, that disk
@@ -269,6 +294,48 @@ func (r *runner) run(ctx context.Context) int {
 		r.line("not_tested", "everything", "nothing was tested")
 	}
 	return r.code()
+}
+
+// useNode gets the Node the repository asks for, when the box's own will not do. Nothing runs without it.
+func (r *runner) useNode(ctx context.Context) error {
+	rel, err := runtimes.Choose(r.needs.Node)
+	if err != nil || rel == nil {
+		return err
+	}
+	if !rel.Have() {
+		fmt.Fprintf(r.w, "Downloading Node %s: the repository asks for Node %s (%s).\n", rel.Version, r.needs.Node.Version, r.needs.Node.From)
+	}
+	if r.node, err = rel.Fetch(ctx); err != nil {
+		return fmt.Errorf("could not get Node %s, which %s asks for: %w. Check the internet connection and run it again", rel.Version, r.needs.Node.From, err)
+	}
+	return nil
+}
+
+// stopAll marks everything this run would have done as not tested.
+func (r *runner) stopAll(why string, scenarios []step) {
+	if r.prof.Build != "" {
+		r.res.Build = "not_tested"
+		r.line("not_tested", "build", why)
+	}
+	if r.prof.Test != "" {
+		r.res.Tests = "not_tested"
+		r.line("not_tested", "tests", why)
+	}
+	for _, s := range scenarios {
+		r.line("not_tested", s.Name, why)
+		r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why})
+	}
+	if r.res.NotTested == 0 { // only a page to start
+		r.line("not_tested", "everything", why)
+	}
+}
+
+// withNode gives a box the downloaded Node, when there is one: its folder, read-only, and a command that finds it first.
+func (r *runner) withNode(mounts []box.Mount, cmdline string) ([]box.Mount, string) {
+	if r.node == "" {
+		return mounts, cmdline
+	}
+	return append(mounts, box.Mount{Host: r.node, Path: runtimes.Path}), "PATH=" + runtimes.Path + "/bin:$PATH; export PATH\n" + cmdline
 }
 
 const (
@@ -382,10 +449,12 @@ func (r *runner) env(extra map[string]string) map[string]string {
 // stage runs the build or the repo's tests in one box that may fetch packages.
 func (r *runner) stage(ctx context.Context, name string, into *string, cmdline string) {
 	t := &tail{}
+	mounts, script := r.withNode(append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
+		strings.ReplaceAll(cmdline, "{out}", outPath))
 	cmd, done, err := box.Command(ctx, box.Spec{
 		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: 4096, CPUs: 4,
-		Mounts: append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
-		Cmd:    []string{"sh", "-c", strings.ReplaceAll(cmdline, "{out}", outPath)},
+		Mounts: mounts,
+		Cmd:    []string{"sh", "-c", script},
 	})
 	if err == nil {
 		defer done()
@@ -525,12 +594,13 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 	if r.prof.Build != "" {
 		dir = outPath
 	}
+	mounts, start := r.withNode([]box.Mount{{Host: r.src, Path: "/work"}, {Host: r.out, Path: outMount}}, strings.ReplaceAll(r.prof.Start, "{out}", outPath))
 	app, err := box.Start(ctx, box.Spec{
 		// With a build, the start command runs from {out}, as the profile is told (plan.go): a static server that serves its
 		// working folder must find the build there, not the source.
 		Image: image, Dir: dir, Env: env, Net: box.NetNone, MemoryMB: 512, CPUs: 1,
-		Mounts: []box.Mount{{Host: r.src, Path: "/work"}, {Host: r.out, Path: outMount}},
-		Cmd:    []string{"sh", "-c", strings.ReplaceAll(r.prof.Start, "{out}", outPath)},
+		Mounts: mounts,
+		Cmd:    []string{"sh", "-c", start},
 	})
 	if err != nil {
 		return "not_tested", "the app stopped right after starting", ""

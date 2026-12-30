@@ -12,6 +12,7 @@
 - In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
 - A command your CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repository: a box has no git history to tell what changed. The source line says so.
 - When there is a start command and the proposed build leaves out what CI builds, CI's build goes before it; for an app that starts from its source, it goes before the tests; with no tests, it is left out, so a build is never reported as tests that passed.
+- A repository that asks for another Node version (`.nvmrc`, `.node-version` or `engines.node` on the main branch) gets it: your computer downloads the official release once, checks it against a fixed sha256 and lets the boxes read it. A version Hexaship has no download for stops the checks with a message that says what to change. A version written out in full (such as `22.12.0`) now means exactly that one.
 
 ## 0.1.1
 

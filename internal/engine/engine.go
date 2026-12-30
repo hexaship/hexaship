@@ -49,7 +49,7 @@ type Workspace interface {
 
 // Checker turns the checks and the profile into one script the gate can run (package check).
 type Checker interface {
-	Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (script string, err error)
+	Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (script string, err error)
 }
 
 // Error is a plain sentence meant for the person.
@@ -728,7 +728,9 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 	if note, ok := e.pendingNote(ctx, j.ID); ok || j.SessionID == "" {
 		bj := *j
 		if j.SessionID == "" { // a fresh builder reads the repo's rules once, from the main branch; a resumed session has them and the notes already
-			bj.Rules = reporules.ForPrompt(e.repoRules(ctx, j))
+			rules, needs := e.mainBranch(ctx, j)
+			e.keepNode(ctx, j, needs)
+			bj.Rules = reporules.ForPrompt(rules)
 			bj.Memory = e.notes(ctx, j)
 		}
 		req := core.AgentRequest{Tool: j.Builder, Model: core.RoleModel("builder", j.Builder), Dir: j.WorkDir,
@@ -824,7 +826,10 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err != nil {
 		return false, err
 	}
-	script, err := e.Check.Prepare(e.checksDir(j.ID), prof, checks, e.Self)
+	// The repo's rules and what its boxes need, from the main branch, as everything that judges a change is.
+	rules, needs := e.mainBranch(ctx, j)
+	e.keepNode(ctx, j, needs)
+	script, err := e.Check.Prepare(e.checksDir(j.ID), prof, checks, e.Self, needs)
 	if err != nil {
 		return false, err
 	}
@@ -865,7 +870,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		Settings: local, Tidy: tidy,
 		Step:     func(text string) { e.step(ctx, j.ID, text) },
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
-		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
+		Rules:    rules, // the reviewer judges the change knowing what the repo asks of it
 		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
 			e.learnSentBack(ctx, j, findings, failed)
 		},

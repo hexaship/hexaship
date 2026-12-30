@@ -49,7 +49,13 @@ func InBox(self string) TestRunner {
 
 // inBox is one check run of the plain files in src, with its logs written to dir.
 func inBox(ctx context.Context, self, dir, src, sha string, p core.Profile) TestRun {
-	if _, err := check.Prepare(dir, p, nil, self); err != nil {
+	root, err := os.OpenRoot(src) // src is the main branch's export
+	if err != nil {
+		return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
+	}
+	needs := check.ReadNeeds(root.FS())
+	root.Close()
+	if _, err := check.Prepare(dir, p, nil, self, needs); err != nil {
 		return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
 	}
 	var out bytes.Buffer

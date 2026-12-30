@@ -57,7 +57,7 @@ exit 0
 
 	dir := t.TempDir()
 	checks := `{"scenarios":[{"name":"kept after a restart","steps":[{"do":"open","path":"/"},{"do":"restart"},{"do":"see","text":"saved"}]}]}`
-	if _, err := Prepare(dir, core.Profile{Start: "app"}, json.RawMessage(checks), "/bin/false"); err != nil {
+	if _, err := Prepare(dir, core.Profile{Start: "app"}, json.RawMessage(checks), "/bin/false", core.Needs{}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

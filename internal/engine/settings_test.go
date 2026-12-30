@@ -65,8 +65,8 @@ func (realWork) ReadCommit(ctx context.Context, dir, commit, name string) ([]byt
 
 type realChecker struct{}
 
-func (realChecker) Prepare(dir string, p core.Profile, checks json.RawMessage, self string) (string, error) {
-	return check.Prepare(dir, p, checks, self)
+func (realChecker) Prepare(dir string, p core.Profile, checks json.RawMessage, self string, needs core.Needs) (string, error) {
+	return check.Prepare(dir, p, checks, self, needs)
 }
 
 // runCheck stands in for `hexaship run-check`: it runs the test command of the profile it was prepared with, on the export.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/relay"
+	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
 func TestMain(m *testing.M) {
@@ -489,5 +491,34 @@ func TestReviewersLoadNothingFromTheChange(t *testing.T) {
 	codex, err := codexArgs(core.AgentRequest{ReadOnly: true}, "", "/o")
 	if j := strings.Join(codex, " "); err != nil || !strings.Contains(j, "exec --ignore-rules --ignore-user-config -c project_doc_max_bytes=0 "+strings.Join(codexNoReach, " ")+" --json") {
 		t.Errorf("codex: %q %v", j, err)
+	}
+}
+
+// The builder's box has the Node the job's repository asks for, found before the box's own.
+func TestTheBuildersBoxGetsTheRepositorysNode(t *testing.T) {
+	e := newEnv(t, "", "", 0)
+	want := core.NodeWant{Version: "24", From: ".nvmrc"}
+	rel, err := runtimes.Choose(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(rel.Dir(), 0o700); err != nil { // as if it were downloaded
+		t.Fatal(err)
+	}
+	if err := runtimes.Note(e.dir, want); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { runtimes.Note(e.dir, core.NodeWant{}) })
+	for _, readOnly := range []bool{false, true} {
+		p, err := newSpec(context.Background(), opts{tool: "claude", dir: e.dir, readOnly: readOnly, cmd: []string{"claude", "-p"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mounted := slices.Contains(p.spec.Mounts, box.Mount{Host: rel.Dir(), Path: runtimes.Path})
+		wrapped := p.spec.Cmd[0] == "sh" && slices.Equal(p.spec.Cmd[len(p.spec.Cmd)-2:], []string{"claude", "-p"})
+		if mounted == readOnly || wrapped == readOnly {
+			t.Errorf("read only %v: mounts %+v, command %q", readOnly, p.spec.Mounts, p.spec.Cmd)
+		}
+		p.done()
 	}
 }

@@ -251,8 +251,8 @@ func (workspace) ReadCommit(ctx context.Context, dir, commit, name string) ([]by
 
 type checker struct{}
 
-func (checker) Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (string, error) {
-	return check.Prepare(dir, p, checks, hexaship)
+func (checker) Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (string, error) {
+	return check.Prepare(dir, p, checks, hexaship, needs)
 }
 
 // repoNext is what to do when GitHub's answer for this repo is not Ready: the command that makes the missing choice, or the

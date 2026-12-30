@@ -476,12 +476,14 @@ type Check struct {
 	mu       sync.Mutex // parallel jobs prepare at the same time (TestJobLimit)
 	Err      error
 	Profiles []core.Profile // the settings each check was prepared with; read once the jobs are done
+	Needs    []core.Needs   // what each was told the boxes need
 }
 
-func (c *Check) Prepare(dir string, p core.Profile, _ json.RawMessage, _ string) (string, error) {
+func (c *Check) Prepare(dir string, p core.Profile, _ json.RawMessage, _ string, needs core.Needs) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Profiles = append(c.Profiles, p)
+	c.Needs = append(c.Needs, needs)
 	return dir + "/check.sh", c.Err
 }
 

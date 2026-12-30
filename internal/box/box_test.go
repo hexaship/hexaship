@@ -407,6 +407,27 @@ func TestMountRulesForJobFoldersAndLogins(t *testing.T) {
 	}
 }
 
+func TestADownloadedRuntimeIsOnlyEverRead(t *testing.T) {
+	hx := filepath.Join(t.TempDir(), "hx")
+	t.Setenv("HEXASHIP_HOME", hx)
+	node := filepath.Join(hx, "runtimes", "node-v24.0.0-linux-x64")
+	if err := os.MkdirAll(filepath.Join(node, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkMount(Mount{Host: node, Path: "/opt/node"}); err != nil {
+		t.Errorf("refused to read it: %v", err)
+	}
+	for _, m := range []Mount{
+		{Host: node, Path: "/opt/node", Write: true},
+		{Host: filepath.Join(hx, "runtimes"), Path: "/opt/node"},
+		{Host: filepath.Join(node, "bin"), Path: "/opt/node"},
+	} {
+		if _, err := checkMount(m); err == nil {
+			t.Errorf("accepted %+v", m)
+		}
+	}
+}
+
 func TestReadFileRefusesSymlinkPipeAndBigFiles(t *testing.T) {
 	d := t.TempDir()
 	os.WriteFile(d+"/ok", []byte("fine"), 0o600)

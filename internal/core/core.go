@@ -197,6 +197,17 @@ type Package struct {
 	Dir  string `json:"dir"`
 }
 
+// Needs is what a repository's default branch asks of the check boxes. The host reads it, never from the change.
+type Needs struct {
+	Node NodeWant `json:"node"`
+}
+
+// NodeWant is the Node version or range a repository asks for, and the file that says so. Empty when none does.
+type NodeWant struct {
+	Version string `json:"version"`
+	From    string `json:"from"`
+}
+
 var (
 	ErrNotFound    = errors.New("not found")
 	ErrNotSignedIn = errors.New("not signed in")

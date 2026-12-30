@@ -17,6 +17,8 @@ The title, summary and commit messages describe the change, so they show what yo
 
 Installing, updating and building the image also download from `hexaship.dev`, GitHub, `go.dev`, the Go module proxy, your `apt` mirrors, Docker Hub, Debian, npm, Playwright's download server and, if you accept it, `claude.ai`. The image build has normal network access, not the list below. `claude setup-token` talks to Anthropic itself.
 
+When a repository asks for a Node version the box does not hold ([the Node version](settings.md#the-node-version)), your computer downloads that release once from `nodejs.org`. Nothing of yours is sent.
+
 `hexaship doctor --repo` downloads OpenSSF Scorecard once from its GitHub release and runs it on your computer to read the repo's workflows, branch rules, pull requests and code from GitHub. It gets your full `gh` sign-in token, which is usually able to write to every repo you can, not only read this one, and it runs as you, outside a box, so like `gh` and `git` it could read your files. Skip it with `--no-scorecard` ([what this means](repo-check.md#scorecard-runs-on-your-computer)).
 
 To download the ready-made image, setup asks `ghcr.io`, GitHub's container registry, with no sign-in: the package is public, so nothing of yours is sent.
@@ -30,6 +32,7 @@ Every agent, build and test runs in a rootless podman container. It gets no home
 - Planner and reviewer: a copy of the files, or the job folder read-only, plus their own session folder.
 - Builder: the job folder, writable, plus its own session folder and package cache.
 - Build, test and browser checks: a clean copy of the version being checked.
+- Where a repository asks for another Node version, its folder, read-only.
 
 An agent working in the job folder can also read the job's git objects. These are only the history of GitHub's main branch, as your checkout last fetched it or as it is on GitHub now, and the job's own commits. Your unpushed branches, stashes and local commits are not copied into the job, so they are not readable by the agent. Anything already pushed to main is. The one exception is a folder that is not a checkout of a GitHub repo: there the first settings proposal reads the files committed at your current HEAD, and only if that commit is already on a remote of yours; otherwise it is refused.
 

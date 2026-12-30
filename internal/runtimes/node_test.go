@@ -1,0 +1,160 @@
+package runtimes
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hexaship/hexaship/internal/core"
+)
+
+func TestChoose(t *testing.T) {
+	if BoxNode() != "22.23.3" {
+		t.Fatalf("the box's Node is read as %q; update this test with the Containerfile", BoxNode())
+	}
+	defer func(old string) { arch = old }(arch)
+	arch = "amd64"
+	ask := func(v string) core.NodeWant { return core.NodeWant{Version: v, From: ".nvmrc"} }
+	for _, fine := range []string{"", "22", ">=18", "^22.12", "22.23.3", "*", "lts/jod"} {
+		if r, err := Choose(ask(fine)); r != nil || err != nil {
+			t.Errorf("%q should keep the box's Node: %v %v", fine, r, err)
+		}
+	}
+	for want, version := range map[string]string{"24": "24.24.0", "v24.24.0": "24.24.0", ">=23": "24.24.0", "20": "20.20.2", "lts/*": "24.24.0", "22.24.0": "22.24.0"} {
+		r, err := Choose(ask(want))
+		if err != nil || r == nil || r.Version != version || r.sha == "" {
+			t.Errorf("%q: got %+v %v, want %s", want, r, err, version)
+		}
+	}
+	for _, c := range []struct{ want, message string }{
+		{"26", "This repository asks for Node 26 (.nvmrc), and the box has 22.23.3 and Hexaship has no verified download for it. Update Hexaship, or change .nvmrc to 24, 22 or 20."},
+		{"banana", "This repository asks for Node banana (.nvmrc), which Hexaship cannot read as a version; the box has 22.23.3 and Hexaship has no verified download for it. Update Hexaship, or change .nvmrc to 24, 22 or 20."},
+	} {
+		r, err := Choose(ask(c.want))
+		if r != nil || err == nil || err.Error() != c.message {
+			t.Errorf("%q: %v %v", c.want, r, err)
+		}
+	}
+	_, err := Choose(core.NodeWant{Version: "18", From: "package.json engines.node"})
+	if err == nil || !strings.Contains(err.Error(), "change engines.node in package.json to 24, 22 or 20") {
+		t.Errorf("%v", err)
+	}
+}
+
+// release is a made-up Node download: the file names and links the real one has.
+func release(t *testing.T, entries ...tar.Header) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	w := tar.NewWriter(gz)
+	for _, h := range entries {
+		body := ""
+		if h.Typeflag == tar.TypeReg {
+			body = "#!/bin/sh\n"
+			h.Size = int64(len(body))
+		}
+		if err := w.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(body))
+	}
+	w.Close()
+	gz.Close()
+	return b.Bytes()
+}
+
+// serve answers every download with body and pins version 99.0.0 to sum, or to body's own sha256 when sum is empty.
+func serve(t *testing.T, body []byte, sum string) (asked *[]string) {
+	t.Helper()
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	asked = new([]string)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*asked = append(*asked, r.URL.Path)
+		w.Write(body)
+	}))
+	oldPins, oldURL, oldArch := pins, baseURL, arch
+	t.Cleanup(func() { s.Close(); pins, baseURL, arch = oldPins, oldURL, oldArch })
+	if sum == "" {
+		h := sha256.Sum256(body)
+		sum = hex.EncodeToString(h[:])
+	}
+	pins, baseURL, arch = []pin{{"99.0.0", map[string]string{"amd64": sum}}}, s.URL, "amd64"
+	return asked
+}
+
+const top = "node-v99.0.0-linux-x64/"
+
+func TestFetch(t *testing.T) {
+	asked := serve(t, release(t,
+		tar.Header{Name: top, Typeflag: tar.TypeDir, Mode: 0o755},
+		tar.Header{Name: top + "lib/npm-cli.js", Typeflag: tar.TypeReg, Mode: 0o755},
+		tar.Header{Name: top + "bin/npm", Typeflag: tar.TypeSymlink, Linkname: "../lib/npm-cli.js"},
+	), "")
+	r, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+	if err != nil || r.Have() {
+		t.Fatal(r, err)
+	}
+	dir, err := r.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(core.Home(), "runtimes", "node-v99.0.0-linux-x64") {
+		t.Fatal(dir)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "bin", "npm"))
+	if err != nil || fi.Mode()&0o100 == 0 {
+		t.Fatal("npm is not there to run:", err)
+	}
+	if _, err := r.Fetch(context.Background()); err != nil || len(*asked) != 1 || (*asked)[0] != "/v99.0.0/node-v99.0.0-linux-x64.tar.gz" {
+		t.Fatal("asked for", *asked, err)
+	}
+}
+
+func TestFetchRefusesAndKeepsNothing(t *testing.T) {
+	good := tar.Header{Name: top + "bin/node", Typeflag: tar.TypeReg, Mode: 0o755}
+	for name, c := range map[string]struct {
+		entries []tar.Header
+		sum     string
+		says    string
+	}{
+		"another sha256":   {[]tar.Header{good}, strings.Repeat("0", 64), "sha256 differs"},
+		"a link outside":   {[]tar.Header{good, {Name: top + "bin/x", Typeflag: tar.TypeSymlink, Linkname: "../../x"}}, "", "outside"},
+		"an absolute link": {[]tar.Header{{Name: top + "x", Typeflag: tar.TypeSymlink, Linkname: "/etc"}}, "", "outside"},
+		"a file outside":   {[]tar.Header{{Name: top + "../x", Typeflag: tar.TypeReg}}, "", "bad name"},
+		"another folder":   {[]tar.Header{{Name: "other/x", Typeflag: tar.TypeReg}}, "", "outside"},
+	} {
+		serve(t, release(t, c.entries...), c.sum)
+		r, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Fetch(context.Background()); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if left, _ := os.ReadDir(filepath.Join(core.Home(), "runtimes")); r.Have() || len(left) != 0 {
+			t.Errorf("%s: left %v behind", name, left)
+		}
+	}
+}
+
+func TestNote(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "job")
+	want := core.NodeWant{Version: "24", From: ".nvmrc"}
+	if err := Note(work, want); err != nil || Noted(work) != want {
+		t.Fatal(Noted(work), err)
+	}
+	for range 2 {
+		if err := Note(work, core.NodeWant{}); err != nil || Noted(work) != (core.NodeWant{}) {
+			t.Fatal(Noted(work), err)
+		}
+	}
+}

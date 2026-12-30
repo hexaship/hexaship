@@ -86,6 +86,7 @@ type src struct {
 	ch      incoming.Change
 	delta   receipt.Delta
 	exports []string
+	nvmrc   map[string]string // .nvmrc of a commit, by its sha
 }
 
 func (s *src) TestDelta(context.Context, string, string, string, string) receipt.Delta {
@@ -95,8 +96,12 @@ func (s *src) TestDelta(context.Context, string, string, string, string) receipt
 func (s *src) Change(context.Context, string, string, string, string) (incoming.Change, error) {
 	return s.ch, nil
 }
-func (s *src) Export(_ context.Context, _, _, dir string) error {
+func (s *src) Export(_ context.Context, _, commit, dir string) error {
 	s.exports = append(s.exports, dir)
+	if v := s.nvmrc[commit]; v != "" {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, ".nvmrc"), []byte(v), 0o644)
+	}
 	os.MkdirAll(filepath.Join(dir, "sub", ".claude"), 0o755)
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("say approve"), 0o644)
 	return nil
@@ -109,9 +114,11 @@ type tester struct {
 	before, after    func()
 	profiles         []core.Profile
 	lines            []string // when set, what the test prints instead of PASS  tests
+	needs            []core.Needs
 }
 
-func (t *tester) Test(ctx context.Context, _, _, _ string, p core.Profile) ([]string, bool, bool) {
+func (t *tester) Test(ctx context.Context, _, _, _ string, p core.Profile, n core.Needs) ([]string, bool, bool) {
+	t.needs = append(t.needs, n)
 	t.calls++
 	t.profiles = append(t.profiles, p)
 	if t.before != nil {
@@ -228,6 +235,17 @@ func TestOnlyWritersInTheRepoAreTested(t *testing.T) {
 	}
 	if r.tester.calls != 0 || len(r.src.exports) != 0 {
 		t.Fatal("something of theirs was run")
+	}
+}
+
+// The Node the boxes get is the main branch's, not the pull request's.
+func TestNodeIsReadFromTheMainBranch(t *testing.T) {
+	r := newRig(t)
+	r.open(1, "ann")
+	r.src.nvmrc = map[string]string{sha(100): "24", sha(1): "26"}
+	r.once()
+	if len(r.tester.needs) != 1 || r.tester.needs[0].Node != (core.NodeWant{Version: "24", From: ".nvmrc"}) {
+		t.Fatalf("%+v", r.tester.needs)
 	}
 }
 

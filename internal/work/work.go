@@ -555,6 +555,9 @@ func Remove(ctx context.Context, repoDir, dir string) error {
 			return err
 		}
 	}
+	if err := os.Remove(abs + ".node"); err != nil && !errors.Is(err, fs.ErrNotExist) { // package runtimes' note
+		return err
+	}
 	return os.Remove(markerPath(abs))
 }
 

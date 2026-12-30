@@ -55,7 +55,7 @@ func (checkSrc) Export(_ context.Context, _, _, dir string) error { return os.Mk
 
 type checkTester struct{}
 
-func (checkTester) Test(context.Context, string, string, string, core.Profile) ([]string, bool, bool) {
+func (checkTester) Test(context.Context, string, string, string, core.Profile, core.Needs) ([]string, bool, bool) {
 	return []string{"PASS  tests", "1 passed, 0 failed, 0 not tested"}, true, true
 }
 

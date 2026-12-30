@@ -123,12 +123,12 @@ func (g Git) Export(ctx context.Context, remote, commit, dir string) error {
 // Checks tests with package check, exactly as a job's own change is checked.
 type Checks struct{ Self string }
 
-func (c Checks) Test(ctx context.Context, name, src, head string, p core.Profile) ([]string, bool, bool) {
+func (c Checks) Test(ctx context.Context, name, src, head string, p core.Profile, needs core.Needs) ([]string, bool, bool) {
 	dir := filepath.Join(core.Home(), "checks", name)
 	if err := os.RemoveAll(dir); err != nil {
 		return []string{"NOT TESTED  " + err.Error()}, false, false
 	}
-	if _, err := check.Prepare(dir, p, nil, c.Self); err != nil {
+	if _, err := check.Prepare(dir, p, nil, c.Self, needs); err != nil {
 		return []string{"NOT TESTED  " + err.Error()}, false, false
 	}
 	var out bytes.Buffer

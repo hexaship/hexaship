@@ -10,7 +10,7 @@ You need:
 
 - A GitHub account.
 - A repo on GitHub that you can push to. It needs at least one commit on its main branch.
-- A project in that repo that is a web app or has tests. The containers hold Go, Node and Python.
+- A project in that repo that is a web app or has tests. The containers hold Go, Node and Python; a repository that asks for [another Node version](settings.md#the-node-version) gets it.
 - A Claude subscription (for Claude Code) or a ChatGPT account (for Codex).
 - About 10 GB of free disk. The container image is about a 1.2 GB download and about 2.8 GB on disk, more while it is built here if you build it yourself.
 
