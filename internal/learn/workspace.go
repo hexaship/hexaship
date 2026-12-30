@@ -175,6 +175,9 @@ func members(files fs.FS, root PackageJSON) (out []member) {
 // named says a filter's value names the package: by its name, with or without its scope, or its folder; * and ** as in a
 // workspace. pkg... also takes what pkg needs, which is not counted.
 func (m member) named(ref string) bool {
+	if strings.Contains(ref, "[") { // only those of them that changed: not all of any
+		return false
+	}
 	ref = strings.Trim(strings.ReplaceAll(ref, "...", ""), "{}^ ")
 	ref = strings.TrimSuffix(strings.TrimPrefix(ref, "./"), "/")
 	short := m.Name

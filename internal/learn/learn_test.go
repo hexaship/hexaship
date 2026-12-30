@@ -213,6 +213,7 @@ func TestMissed(t *testing.T) {
 		"pnpm install && pnpm --filter web build":                 "apps/api packages/renderer",
 		"cd apps/web && pnpm build && cp -r dist {out}/":          "apps/api packages/renderer",
 		"pnpm --filter @acme/web... build":                        "apps/api packages/renderer",
+		"turbo run build --filter={apps/*}[origin/main]":          "apps/api apps/web packages/renderer",
 		"pnpm --filter './apps/*' build":                          "packages/renderer",
 		"pnpm turbo run build":                                    "",
 		"pnpm build && pnpm --filter web deploy {out}/web":        "",
