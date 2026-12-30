@@ -18,6 +18,8 @@ const (
 	BlockEnd   = "<!-- /hexaship lines -->"
 	// LeftOut replaces a line in Hexaship's own text that only a person may write.
 	LeftOut = "(left out: a line only the repo's owner may write)"
+	// LeftOutRead replaces one that the repo's checks would read: such a line counts only from the block, once checked.
+	LeftOutRead = "(left out: a line the repo's checks read)"
 )
 
 // breaks are the characters some readers take as the end of a line.
@@ -57,6 +59,8 @@ func Lines(r core.RepoRules, in []core.PRLine, head string) (out []core.PRLine, 
 			why = "the value must be one plain line"
 		case strings.Contains(v, "@"):
 			why = "the value may not mention anyone"
+		case len(keyHits(r, v)) > 0 || mixed(v):
+			why = "the value may not hold another line's key and a colon"
 		case strings.ContainsAny(v, "<>`"):
 			why = "the value may not hold < > or a backtick (a placeholder or markup left in)"
 		case len(out) >= maxLines:
@@ -86,24 +90,50 @@ func oneLine(s string) string {
 	return s
 }
 
-// SetBlock puts lines (never one only a person may write) in Hexaship's block at the end of body, replacing the block that was there. With no lines the block goes.
+// SetBlock puts lines (never one only a person may write) in Hexaship's block of body: where the block is, else at the end.
+// With no lines the block goes. Every line outside the block stays as it is, and so does what a person typed inside it.
 func SetBlock(r core.RepoRules, body string, lines []core.PRLine) string {
 	lines = slices.DeleteFunc(slices.Clone(lines), func(l core.PRLine) bool { return IsOwnerKey(r, l.Key) }) // never, whoever asks
 	if len(lines) == 0 && !strings.Contains(body, blockOpen) {
 		return body
 	}
-	body = strings.TrimRight(dropBlock(body), "\n")
-	if len(lines) == 0 {
-		return body + "\n"
-	}
 	var b strings.Builder
-	b.WriteString(body)
-	b.WriteString("\n\n" + BlockStart + "\n")
-	for _, l := range lines {
-		b.WriteString(l.Key + ": " + l.Value + "\n")
+	if len(lines) > 0 {
+		b.WriteString(BlockStart + "\n")
+		for _, l := range lines {
+			b.WriteString(l.Key + ": " + l.Value + "\n")
+		}
+		b.WriteString(BlockEnd)
 	}
-	b.WriteString(BlockEnd)
-	return b.String()
+	if i := strings.Index(body, blockOpen); i >= 0 {
+		if j := strings.Index(body[i:], BlockEnd); j >= 0 {
+			for _, l := range typedInBlock(r, body[i:i+j]) {
+				if b.Len() > 0 {
+					b.WriteString("\n")
+				}
+				b.WriteString(l)
+			}
+			return body[:i] + b.String() + body[i+j+len(BlockEnd):]
+		}
+	}
+	rest := strings.TrimRight(dropBlock(body), "\n")
+	if len(lines) == 0 {
+		return rest + "\n"
+	}
+	return rest + "\n\n" + b.String()
+}
+
+// typedInBlock is the lines between the block's marks that Hexaship cannot have written: a line only a person may write,
+// and anything that is not a "Key: value" line.
+func typedInBlock(r core.RepoRules, block string) []string {
+	var out []string
+	for _, l := range strings.Split(block, "\n")[1:] {
+		m := lineKeyRe.FindStringSubmatch(strip(l))
+		if strings.TrimSpace(l) != "" && (m == nil || OwnerLine(r, l)) {
+			out = append(out, strings.TrimRight(l, "\r"))
+		}
+	}
+	return out
 }
 
 func dropBlock(body string) string {
@@ -143,41 +173,28 @@ func Block(body string) []core.PRLine {
 	return out
 }
 
-// Sanitize cuts every line only a person may write out of text Hexaship wrote, wherever it sits (a quoted request included):
-// such a line in Hexaship's text would read as the person's. It says whether it cut one.
-func Sanitize(r core.RepoRules, text string) (string, bool) {
-	lines := strings.Split(breaks.Replace(text), "\n")
-	cut := false
-	for i, l := range lines {
-		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil && IsOwnerKey(r, m[1]) {
-			lines[i], cut = LeftOut, true
+// Unwritten is the lines whose key has no filled-in line yet in text, which is what people wrote: theirs stands, and
+// Hexaship does not write a second one.
+func Unwritten(text string, lines []core.PRLine) []core.PRLine {
+	have := map[string]bool{}
+	for _, l := range strings.Split(breaks.Replace(dropBlock(text)), "\n") {
+		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil {
+			if _, v, _ := strings.Cut(l, ":"); strings.TrimSpace(v) != "" && !placeholderRe.MatchString(v) {
+				have[strings.ToLower(m[1])] = true
+			}
 		}
 	}
-	return strings.Join(lines, "\n"), cut
-}
-
-// Kept is the lines of body, outside Hexaship's block, that only a person may write and that name head: their approval of
-// this exact version. A description Hexaship writes again for the same version keeps them as they are; an older version's
-// line is not kept, since a new version needs a new one.
-func Kept(r core.RepoRules, body, head string) []string {
-	if len(head) < 7 {
-		return nil
-	}
-	var out []string
-	for _, l := range strings.Split(breaks.Replace(dropBlock(body)), "\n") {
-		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil && IsOwnerKey(r, m[1]) && strings.Contains(l, head) {
-			out = append(out, strings.TrimSpace(l))
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(lines), func(l core.PRLine) bool { return have[strings.ToLower(l.Key)] })
 }
 
 // Ask is one line the person, not Hexaship, has to put in the description.
 type Ask struct {
-	Line  string   // filled in: "Approved-by: @maintainer <full sha>"
-	Owner string   // the login that must write it
-	Paths []string // the changed files that need it (at most a few)
-	Rule  string   // where the repo says so
+	Line string // filled in: "Approved-by: @maintainer <full sha>"
+	// Versioned says the line names the version it is for. Without that, a line written for an earlier version reads the same.
+	Versioned bool
+	Owner     string   // the login that must write it
+	Paths     []string // the changed files that need it (at most a few)
+	Rule      string   // where the repo says so
 }
 
 // OwnerAsks lists the lines only a person may write that this change needs, filled in for head: for each owner rule tied
@@ -221,7 +238,8 @@ func OwnerAsks(r core.RepoRules, files []string, head string, needed ...string) 
 			if strings.Contains(o, "/") { // a team cannot write a line; one of its members writes it with their own login
 				who = "<your login>"
 			}
-			out = append(out, Ask{Line: b.Key + ": " + fill(form(b), who, head), Owner: o, Paths: paths, Rule: b.Source})
+			out = append(out, Ask{Line: b.Key + ": " + fill(form(b), who, head), Versioned: shaSlotRe.MatchString(form(b)),
+				Owner: o, Paths: paths, Rule: b.Source})
 		}
 	}
 	return out

@@ -3,12 +3,9 @@ package box
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -113,12 +110,12 @@ func TestPullWatchEndsOnTheConfig(t *testing.T) {
 	}
 }
 
-// A refused anonymous pull at a terminal shows nothing of what podman said; the log has it.
+// At a terminal podman's lines go to the log, not the screen.
 func TestRefusedPullAtATerminalIsQuiet(t *testing.T) {
 	stubSizes(t, 0)
 	var log bytes.Buffer
-	said, _, _, _ := pullCase{prog: &Progress{Log: &log}}.run(t)
-	if strings.Contains(said, "unauthorized") || strings.Contains(said, "Trying to pull") {
+	said, _, _, _ := pullCase{prog: &Progress{Log: &log}, pull: `echo "Error: unauthorized" >&2; exit 125`}.run(t)
+	if strings.Contains(said, "Error: unauthorized") {
 		t.Errorf("screen:\n%s", said)
 	}
 	if !strings.Contains(log.String(), "unauthorized") {
@@ -152,58 +149,23 @@ fi`)
 	}
 }
 
-// Each way the download fails is told apart, so a message can name the one fix.
-func TestNotBuiltAccess(t *testing.T) {
-	fail := func(msg string) string { return `echo "` + msg + `" >&2; exit 125` }
-	for name, c := range map[string]struct {
-		pullCase
-		want Access
-	}{
-		"no gh":             {pullCase{gh: "exit 1"}, AccessNoGH},
-		"no scope":          {pullCase{scopes: "repo", pull: fail("Error: denied")}, AccessNoScope},
-		"no access":         {pullCase{scopes: "read:packages", pull: fail("Error: reading manifest: manifest unknown")}, AccessNoAccount},
-		"scopes not said":   {pullCase{pull: fail("Error: reading manifest: manifest unknown")}, AccessUnclear},
-		"no network":        {pullCase{pull: fail("Error: dial tcp: lookup ghcr.io: no such host")}, AccessOther},
-		"nothing published": {pullCase{noPin: true}, AccessOther},
-	} {
-		_, _, _, err := c.pullCase.run(t)
-		var no *NotBuilt
-		if !errors.As(err, &no) || no.Access() != c.want {
-			t.Errorf("%s: %v, want access %d", name, err, c.want)
-		}
-	}
-}
-
-// The manifest is asked for without the gh token first; the token goes only after a refusal.
-func TestManifestSizeAsksAnonymouslyFirst(t *testing.T) {
+// The manifest is asked for with no sign-in.
+func TestManifestSizeAsksWithNoSignIn(t *testing.T) {
 	var auths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/token"):
+		if strings.HasPrefix(r.URL.Path, "/token") {
 			auths = append(auths, r.Header.Get("Authorization"))
-			if r.Header.Get("Authorization") == "" && os.Getenv("PRIVATE") != "" {
-				w.WriteHeader(401)
-				return
-			}
 			io.WriteString(w, `{"token":"t"}`)
-		default:
-			io.WriteString(w, `{"layers":[{"size":600},{"size":400}]}`)
+			return
 		}
+		io.WriteString(w, `{"layers":[{"size":600},{"size":400}]}`)
 	}))
 	defer srv.Close()
-	oldBase, oldGH := ghcrBase, ghBin
-	t.Cleanup(func() { ghcrBase, ghBin = oldBase, oldGH })
+	oldBase := ghcrBase
+	t.Cleanup(func() { ghcrBase = oldBase })
 	ghcrBase = srv.URL
-	bin := filepath.Join(t.TempDir(), "gh")
-	os.WriteFile(bin, []byte("#!/bin/sh\necho tok\n"), 0o700)
-	ghBin = bin
-	ref := prebuiltRepo + "@" + testDigest
-	if n, err := registryTotalSize(context.Background(), ref); err != nil || n != 1000 || len(auths) != 1 || auths[0] != "" {
-		t.Fatalf("public: %d %v %q", n, err, auths)
-	}
-	auths = nil
-	t.Setenv("PRIVATE", "1")
-	if n, err := registryTotalSize(context.Background(), ref); err != nil || n != 1000 || len(auths) != 2 || auths[0] != "" || auths[1] == "" {
-		t.Fatalf("private: %d %v %q", n, err, auths)
+	n, err := registryTotalSize(context.Background(), prebuiltRepo+"@"+testDigest)
+	if err != nil || n != 1000 || len(auths) != 1 || auths[0] != "" {
+		t.Errorf("size %d, auths %q: %v", n, auths, err)
 	}
 }

@@ -332,8 +332,10 @@ main() {
 	# On a Mac also:
 	#   TestExportCaseTwinsWithTheRealProbe  its disk folds case
 	#   TestDoctorNamesTheImageNotPodman     doctor words a missing image in its own way there
-	#   TestProxyUnderALongTempFolder        the proxy has a socket, with its limit on the path, on Linux only
-	allow_mac="$allow_linux|TestExportCaseTwinsWithTheRealProbe|TestDoctorNamesTheImageNotPodman|TestProxyUnderALongTempFolder"
+	#   TestProxyUnderALongTempFolder        it pretends to be Linux, which names the owner from /proc; a Mac has no /proc
+	#   TestInstallFetchesGo                 a Mac's install never fetches Go (it hands over to the Mac installer first)
+	#   TestExportKeepsCaseTwinsOnACaseSensitiveDisk  its disk folds case
+	allow_mac="$allow_linux|TestExportCaseTwinsWithTheRealProbe|TestDoctorNamesTheImageNotPodman|TestProxyUnderALongTempFolder|TestInstallFetchesGo|TestExportKeepsCaseTwinsOnACaseSensitiveDisk"
 
 	has_tests='{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}'
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fork pull requests and the pull request slots: the guard with a fake job environment, and ci.yml's runs-on.
+# Fork pull requests and our own runners: the quick slots' guard with a fake job environment, and ci.yml's runs-on.
 # Needs jq. Run: bash ci/runner/fork-guard_test.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,10 +46,14 @@ if [ ! -e /etc/hexaship-ci-slot ]; then
   if env -i PATH="$PATH" "${good[@]}" bash -e "$guard" >/dev/null; then echo "ok   run as a hook, passed"; else echo "FAIL run as a hook: refused"; failed=1; fi
 fi
 
-# ci.yml: every job sends a fork to the label nobody has, and none has an "if:" (a skipped required check counts as passed).
+# ci.yml runs pull requests, forks' too: every job must ask for a GitHub-hosted runner and none of ours. None may have an
+# "if:" (a skipped required check counts as passed), and the two checks the branch rules require must be there.
 ci=$here/../../.github/workflows/ci.yml
-jobs=$(grep -cE '^    runs-on:' "$ci")
-waits=$(grep -cE "^    runs-on: .*head\.repo\.full_name != github\.repository.*hexaship-fork-waits.*hexaship-ci\"\]" "$ci" || true)
-if [ "$jobs" -gt 0 ] && [ "$jobs" = "$waits" ]; then echo "ok   ci.yml: forks wait"; else echo "FAIL ci.yml: $waits of $jobs jobs make forks wait"; failed=1; fi
+jobs=$(grep -cE '^  [A-Za-z0-9_-]+:$' <(sed -n '/^jobs:/,$p' "$ci") || true)
+hosted=$(grep -cE '^    runs-on: (ubuntu|macos)-[0-9]+(\.[0-9]+)?(-arm)?$' "$ci" || true)
+if [ "$jobs" -gt 0 ] && [ "$jobs" = "$hosted" ]; then echo "ok   ci.yml: every job is on a GitHub-hosted runner"; else echo "FAIL ci.yml: $hosted of $jobs jobs ask for a GitHub-hosted runner"; failed=1; fi
 if grep -qE '^    if:' "$ci"; then echo "FAIL ci.yml: a job has an if:"; failed=1; else echo "ok   ci.yml: no job can be skipped"; fi
+for job in test install; do
+  if grep -qx "  $job:" "$ci"; then echo "ok   ci.yml: the job $job"; else echo "FAIL ci.yml: no job $job, which the branch rules require"; failed=1; fi
+done
 exit $failed

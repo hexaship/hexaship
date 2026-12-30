@@ -9,6 +9,8 @@ type RepoRules struct {
 	Known     bool            // Required could be read
 	Protected []ProtectedRule // paths only a named person may approve (PROTECTED, CODEOWNERS)
 	Body      []BodyRule      // lines the checks read from the pull request's description
+	// Unreadable says the rules could not be read, which is not the same as a repo that has none.
+	Unreadable bool
 }
 
 type Workflow struct {

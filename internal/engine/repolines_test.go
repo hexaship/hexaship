@@ -2,8 +2,10 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -129,8 +131,8 @@ func TestRepoRulesFollowed(t *testing.T) {
 	}
 }
 
-// The person's own line for this version stays when Hexaship writes the description again; an older version's does not
-// count, and the person is asked again.
+// The person's own line for this version stays when Hexaship writes the description again, and they are not asked for it
+// again.
 func TestOwnersLineKept(t *testing.T) {
 	h := enginetest.New(t)
 	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, time.Second
@@ -146,13 +148,163 @@ func TestOwnersLineKept(t *testing.T) {
 		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
 	}
 	j := ready(t, h)
-	if !strings.Contains(h.GH.Body, "Approved-by: @maintainer "+sha) || strings.Contains(h.GH.Body, "old\n") {
+	if !strings.Contains(h.GH.Body, "Approved-by: @maintainer "+sha) || !strings.Contains(h.GH.Body, "old\n") {
 		t.Fatalf("body:\n%s", h.GH.Body)
 	}
 	for _, f := range j.Findings {
 		if strings.Contains(f.Text, "Approved-by") {
 			t.Fatalf("asked again for a line that is there: %+v", f)
 		}
+	}
+}
+
+// The main branch of a repo whose approval line names no version.
+func unversionedMain(protects bool) func(string) error {
+	return func(dir string) error {
+		if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o700); err != nil {
+			return err
+		}
+		note := "Say who looked."
+		if protects {
+			note = "A change to a protected path needs this."
+			if err := os.WriteFile(filepath.Join(dir, "PROTECTED"), []byte("src/widgets/**   @maintainer\n"), 0o600); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(filepath.Join(dir, ".github", "pull_request_template.md"), []byte(note+"\nApproved-by: @maintainer\n"), 0o600)
+	}
+}
+
+// An approval that names no version, written for one version, never lets Approve for me merge the next: it stays in the
+// description, and the person is asked to look again. So does one that names the earlier version.
+func TestStaleOwnerLineIsNotMerged(t *testing.T) {
+	const head2 = "0123456abcdef01234567890abcdef1234567890"
+	for name, c := range map[string]struct {
+		main func(string) error
+		line string
+		says string
+	}{
+		"protected, no version": {unversionedMain(true), "Approved-by: @maintainer", "Check that your Approved-by line still holds for version 0123456"},
+		"not protected":         {unversionedMain(false), "Approved-by: @maintainer", "Check that your Approved-by line in the pull request description still holds"},
+		"an earlier version":    {ruledMain, "Approved-by: @maintainer head1ab", "Only you can add this line"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := forMe(t)
+			h.Work.ExportFn, h.Work.Files = c.main, []string{"src/widgets/list.js"}
+			if name == "an earlier version" {
+				h.Work.Files = []string{"app.config.js"}
+			}
+			h.GH.Files = h.Work.Files
+			h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+				if isLinesAsk(r) {
+					return core.AgentResult{Text: `{"lines":[]}`}, nil
+				}
+				return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+			}
+			// Something else leaves the first version to the person, who then writes the line.
+			passes(t, h, clean(), core.Finding{Step: "review", Severity: "warning", Text: "look"})
+			j := advance(t, h, start(t, h).ID)
+			waits(t, h, j)
+			h.GH.Body = c.line + "\n\n" + h.GH.Body
+
+			second := clean()
+			second.Head = head2
+			h.GH.SetHead(head2)
+			passesAt(t, h, head2, second)
+			if _, err := h.Eng.Retry(ctx, j.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			j = advance(t, h, j.ID)
+			waits(t, h, j)
+			said := ""
+			for _, f := range j.Findings {
+				said += f.Text + "\n"
+			}
+			if len(j.Findings) != 1 || !strings.Contains(said, c.says) {
+				t.Fatalf("findings:\n%s\nreason %q", said, j.Reason)
+			}
+			if !strings.Contains(h.GH.Body, c.line+"\n") {
+				t.Fatalf("the person's line went:\n%s", h.GH.Body)
+			}
+		})
+	}
+}
+
+// Rules that cannot be read are not the same as no rules: an approval line that does not name the version is flagged, and
+// Approve for me merges nothing.
+func TestUnreadableRulesAreNotMerged(t *testing.T) {
+	for _, line := range []string{"Approved-by: @x 1234567\n\n", ""} {
+		h := forMe(t)
+		h.Work.ExportFn = func(dir string) error {
+			if strings.HasSuffix(dir, ".rules") {
+				return errors.New("disk")
+			}
+			return nil
+		}
+		j := start(t, h)
+		h.GH.Body = line
+		j = advance(t, h, j.ID)
+		waits(t, h, j)
+		if !strings.Contains(j.Reason, "the repo's rules could not be read") {
+			t.Fatalf("reason %q", j.Reason)
+		}
+		flagged := slices.ContainsFunc(j.Findings, func(f core.Finding) bool { return strings.Contains(f.Text, "approved-by line") })
+		if flagged != (line != "") {
+			t.Fatalf("findings %+v", j.Findings)
+		}
+	}
+}
+
+// The line asked for counts only as a whole line of a person's: not as part of a sentence about it.
+func TestOwnerLineInsideASentenceIsStillAsked(t *testing.T) {
+	h := enginetest.New(t)
+	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, time.Second
+	h.Work.ExportFn = ruledMain
+	h.Work.Files = []string{"app.config.js"}
+	h.GH.Files, h.GH.Head = h.Work.Files, sha
+	h.GH.Body = "Do not merge until there is Approved-by: @maintainer " + sha + " below\n"
+	gateWithResult(h, sha, nil)
+	h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+		if isLinesAsk(r) {
+			return core.AgentResult{Text: `{"lines":[]}`}, nil
+		}
+		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+	}
+	j := ready(t, h)
+	if !slices.ContainsFunc(j.Findings, func(f core.Finding) bool { return strings.Contains(f.Text, "Only you can add this line") }) {
+		t.Fatalf("%+v", j.Findings)
+	}
+}
+
+// A line a person wrote for a key Hexaship also writes is theirs: no second one is added, and a check that fails on it is
+// theirs to mend.
+func TestPersonsLineIsNotWrittenTwice(t *testing.T) {
+	h := enginetest.New(t)
+	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, 10*time.Second
+	h.Work.ExportFn = ruledMain
+	h.GH.Head = sha
+	h.GH.Body = "Intent: docs/intents/001-mine.md\n"
+	h.GH.NotPassing, h.GH.Failed, h.GH.FailedNames = true, true, []string{"policy"}
+	h.GH.CheckText = map[string]string{"policy": "##[error]Intent: the file does not exist"}
+	gateWithResult(h, sha, nil)
+	n := 0
+	h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+		if isLinesAsk(r) {
+			n++
+			return core.AgentResult{Text: `{"lines":[{"key":"Intent","value":"docs/intents/002-other.md"}]}`}, nil
+		}
+		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+	}
+	j := ready(t, h)
+	if n != 1 || strings.Contains(h.GH.Body, "002-other") || strings.Count(h.GH.Body, "Intent:") != 1 {
+		t.Fatalf("asks %d:\n%s", n, h.GH.Body)
+	}
+	said := false
+	for _, f := range j.Findings {
+		said = said || strings.Contains(f.Text, "a description line you wrote (Intent)")
+	}
+	if !said {
+		t.Fatalf("%+v", j.Findings)
 	}
 }
 

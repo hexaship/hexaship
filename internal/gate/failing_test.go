@@ -185,17 +185,23 @@ func TestTheReviewerIsShownTheReposRules(t *testing.T) {
 	for name, c := range map[string]struct {
 		form string
 		file bool
-	}{"a line that names a file": {"docs/intents/<ticket>.md", true}, "a line that is only words": {"<head-sha> <reason>", false}, "no rules": {"", false}} {
+	}{"a line that names a file": {"docs/intents/<ticket>.md", true}, "a line that is only words": {"<head-sha> <reason>", false}, "no rules": {"", false},
+		"owners only": {"owners", false}} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "new line")
 			req := f.request()
-			if c.form != "" {
+			switch c.form {
+			case "":
+			case "owners": // every file has an owner, and nothing else: the reviewer once stopped the job to ask for that approval
+				req.Rules = core.RepoRules{Protected: []core.ProtectedRule{{Glob: "*", Owners: []string{"o"}, Source: "CODEOWNERS"}}}
+			default:
 				req.Rules = core.RepoRules{Body: []core.BodyRule{{Key: "Intent", Forms: []string{c.form}, Source: "ci/intent.ts:1"}}}
 			}
 			if _, err := f.gate().Run(context.Background(), req, nil); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(f.prompt, expected) != c.file || strings.Contains(f.prompt, `Description line "Intent"`) != (c.form != "") {
+			if strings.Contains(f.prompt, expected) != c.file || strings.Contains(f.prompt, `Description line "Intent"`) != (c.form != "" && c.form != "owners") ||
+				strings.Contains(f.prompt, ownersAsked) != (c.form != "") {
 				t.Fatalf("review prompt:\n%s", f.prompt)
 			}
 		})

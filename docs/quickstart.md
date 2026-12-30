@@ -70,7 +70,7 @@ It does four things and skips what is already done:
 1. **Claude token.** It opens `claude setup-token`. Sign in, and type the code if it asks for one. Setup reads the token it makes and saves it; the token is not shown. If setup cannot read it, it says so and asks you to copy the token and paste it (the paste does not show).
 2. **Repo.** In a checkout, it asks whether to work on that one. Otherwise it asks for a folder, or `owner/name` to clone into `~/code`.
 3. **GitHub login.** `own` is your `gh` login: pull requests are by you. `app` is a GitHub App of your own: pull requests are by the App, so your yes counts as the review. A login you chose before is checked on this repo. [Step A8](#a8-choose-how-hexaship-signs-in-to-github) compares them.
-4. **Check.** It gets the container image. A ready-made one is downloaded from `ghcr.io/hexaship/hexaship-box` when one is published for your version, with no sign-in: the package is public. If it is refused anyway, setup may first offer to refresh your `gh` sign-in (`gh auth refresh -h github.com -s read:packages`); otherwise, or if that does not help, a line says why and setup asks `Build it here instead (about 15 minutes)? [y/N]`. It never builds without your yes: on no it stops and says what to run next. `hexaship setup --build-image` builds without asking. Then an agent reads your main branch and proposes the check settings (`.hexaship.json`). If main has none, they are saved on this computer.
+4. **Check.** It gets the container image. A ready-made one is downloaded from `ghcr.io/hexaship/hexaship-box` when one is published for your version, with no sign-in: the package is public. If it cannot be downloaded, a line says why and setup asks `Build it here instead (about 15 minutes)? [y/N]`. It never builds without your yes: on no it stops and says what to run next. `hexaship setup --build-image` builds without asking. Then an agent reads your main branch and proposes the check settings (`.hexaship.json`). If main has none, they are saved on this computer.
 
 You should see `✓ Ready in` and how long it took, any commands to run first under `First, run:`, then how to use Hexaship from your agent and from the command line. If it says `Not ready. Next:` instead, the first step under it is what still stands in the way of a job, for example installing the GitHub App on this repo.
 
@@ -142,7 +142,7 @@ Type `yes` when asked.
 
 A change to payments, sign-in, customer data or the pipeline is approved only here or in the dashboard, not through an agent. A change to the pipeline asks first whether it may be pushed (`needs_you/push`): the same command allows that, and asks again later before merging. This stops an agent from passing on your yes; it does not stop a program on your computer that pretends to be you.
 
-You should see: `Merged. Job <id> is done.` Then update your checkout with `git pull`.
+You should see each step as it goes, ending with `Merged. Job <id> is done.` Then update your checkout with `git pull`.
 
 If not:
 

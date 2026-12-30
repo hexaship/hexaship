@@ -404,6 +404,11 @@ func (e *Engine) approveAs(ctx context.Context, j *core.Job, commit, by, via, wh
 	if len(commit) < 7 || !strings.HasPrefix(j.Passed, strings.ToLower(commit)) {
 		return j, plain(nil, "That is not the version that was checked. Job %s is at version %s. Show the person the pull request again before approving.", id, j.Passed[:min(8, len(j.Passed))])
 	}
+	seen := "you looked at"
+	if by == ByApproveForMe {
+		seen = "that was checked"
+	}
+	e.step(ctx, id, "Checking the pull request is still the version "+seen+", and its checks")
 	pr, err := e.GitHub.PR(ctx, j.Remote, j.PR)
 	if by == ByApproveForMe { // before anything is made of what was read: a reject meanwhile closes the pull request
 		if rerr := e.rejected(ctx, id); rerr != nil {
@@ -478,6 +483,7 @@ func (e *Engine) relayed(ctx context.Context, j *core.Job) bool {
 
 // postReview leaves the person's approval on GitHub and remembers for which version it got there.
 func (e *Engine) postReview(ctx context.Context, j *core.Job, why string) error {
+	e.step(ctx, j.ID, "Posting your approval, where the pull request takes one")
 	if err := e.GitHub.Approve(ctx, j.Remote, j.PR, j.Head, why); err != nil {
 		return err
 	}
@@ -506,6 +512,7 @@ func (e *Engine) approval(ctx context.Context, j *core.Job) (why, by string, ok 
 // finish merges the exact head, after reading the PR again, and cleans up. It also continues a merge a dead process left
 // behind, so it trusts nothing: every check Approve makes is made again, and the person's review is posted before any merge.
 func (e *Engine) finish(ctx context.Context, j *core.Job) (*core.Job, error) {
+	e.step(ctx, j.ID, "Reading the pull request again before merging")
 	pr, err := e.GitHub.PR(ctx, j.Remote, j.PR)
 	if err != nil {
 		return e.mergeErr(ctx, j, err)
@@ -572,11 +579,13 @@ func (e *Engine) finish(ctx context.Context, j *core.Job) (*core.Job, error) {
 				return e.mergeErr(ctx, j, err)
 			}
 		}
+		e.step(ctx, j.ID, "Merging, after one last look at its checks and the main branch")
 		if err := e.GitHub.Merge(ctx, j.Remote, j.PR, j.Head, prtext.Title(j.Plan.Title)); err != nil {
 			return e.mergeErr(ctx, j, err)
 		}
 	}
 	if j.WorkDir != "" {
+		e.step(ctx, j.ID, "Removing the job's working copy")
 		if err := e.Work.Remove(ctx, j.RepoDir, j.WorkDir); err != nil {
 			e.note(ctx, j.ID, "info", "could not remove the work copy: "+err.Error())
 		}

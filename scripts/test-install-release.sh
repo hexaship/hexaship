@@ -2,7 +2,7 @@
 # install.sh's release path on a pretend release served from a folder (file://), or through a stand-in gh that serves the same
 # folder: the download, the SHA256SUMS check and the ways it stops. The computer is pretend too: only plain tools are on the
 # PATH, so there is no Go, and gh is a stand-in or absent; nothing is installed outside a temporary folder. The Mac runs are
-# stand-ins; nothing here runs on a Mac, and the real GitHub is never asked.
+# stand-ins here; CI's macos job also runs this file on a real Mac. The real GitHub is never asked.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,6 +11,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 
 mkdir "$tmp/tools" "$tmp/fake" "$tmp/mac" "$tmp/gh" "$tmp/nocurl" "$tmp/stubs"
+# The certificates install.sh looks for, so these runs do not depend on where this computer keeps its own.
+mkdir -p "$tmp/etc/ssl/certs"
+: >"$tmp/etc/ssl/certs/ca-certificates.crt"
 for t in awk bash cat chmod cp curl mkdir mktemp mv rm sha256sum tar gzip sed grep head; do
 	ln -s "$(command -v "$t")" "$tmp/tools/$t"
 done

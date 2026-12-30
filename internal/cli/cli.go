@@ -63,7 +63,7 @@ type App struct {
 
 	Spawn        func(id string) error // starts `run-job <id>` in the background
 	Doctor       func() []Tool
-	Install      func(ctx context.Context, out io.Writer, allow, askBuild func(context.Context) bool, build bool) error
+	Install      func(ctx context.Context, out io.Writer, askBuild func(context.Context) bool, build bool) error
 	Prepare      func(ctx context.Context) error // re-owns the built image for this user, once
 	OldImage     func(ctx context.Context) bool  // the image here is an older one: setup installs again, doctor says so
 	RepoTests    repocheck.TestRunner            // runs a repo's own tests for `doctor --repo`
@@ -83,13 +83,11 @@ type App struct {
 	Screen       io.Writer                                            // the unfiltered terminal, for a program that draws on it; nil: Out
 	NewWatcher   func() (*incoming.Watcher, error)                    // what `check` and the pull request commands run on; nil builds it from Eng (tests set it)
 
-	pos                    []string // the words after the command that are not flags
-	inSetup                bool     // `setup` is running init, and prints the next steps itself
-	logShown, logNamed     bool     // the layout is done with the log; a problem block already named it
-	renamedOld, renamedNow string   // gh's saved sign-in is for the first, and the browser signed in as the second
-	inRefresh              bool     // setup is asking whether gh may read packages, or gh is adding that permission
-	setupStep              string   // what the last of setup's checks found in the way of a job, "" when nothing
-	toldClaude             bool     // `setup` has already shown the line about the claude token and containers
+	pos                []string // the words after the command that are not flags
+	inSetup            bool     // `setup` is running init, and prints the next steps itself
+	logShown, logNamed bool     // the layout is done with the log; a problem block already named it
+	setupStep          string   // what the last of setup's checks found in the way of a job, "" when nothing
+	toldClaude         bool     // `setup` has already shown the line about the claude token and containers
 	// page is set on the copy that runs the dashboard's Approve button: the person is at the page, as at a terminal.
 	page       bool
 	buildImage bool // --build-image: build the box image here when it cannot be downloaded
@@ -594,7 +592,7 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 	if said != "" {
 		why = said
 	}
-	nj, err := a.Eng.ApproveVia(ctx, id, commit, via, why)
+	nj, err := a.Eng.ApproveVia(engine.WithSteps(ctx, a.mergeSteps(jsonOut)), id, commit, via, why)
 	if err != nil {
 		if errors.Is(err, engine.ErrRecheck) {
 			if serr := a.start(ctx, id); serr != nil {
@@ -610,6 +608,26 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 		return a.done(jsonOut, id, "Allowed. Job "+id+" is checked once more, then pushed; you will be asked again before it merges.", "hexaship inbox")
 	}
 	return a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+}
+
+// mergeSteps prints each step of a merge as it starts, with the time since the first: plain lines, the same with or without a
+// terminal. With --json they go to stderr, so stdout stays the answer alone.
+func (a *App) mergeSteps(jsonOut bool) func(string) {
+	w := a.Out
+	if jsonOut {
+		w = a.Err
+	}
+	var start time.Time
+	return func(step string) {
+		if start.IsZero() {
+			start = time.Now()
+			fmt.Fprintln(w, "Checking before merging, this can take a minute...")
+		}
+		if d := time.Since(start).Round(time.Second); d >= time.Second {
+			step += " (" + d.String() + ")"
+		}
+		fmt.Fprintln(w, "  "+step)
+	}
 }
 
 // readYes reads the whole line typed at a prompt. Only "yes" or "y" and nothing else is a yes: "yes, but..." is not.

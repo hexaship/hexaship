@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -54,6 +55,11 @@ func newMachine(t *testing.T) *machine {
 	m.env = map[string]string{"PATH": m.path("bin"), "HOME": m.path("home"), "FAKE": m.root, "HEXASHIP_SRC": m.path("src"),
 		"HEXASHIP_ETC": m.path("etc"), "HEXASHIP_SYSTEM_GO": m.path("none"), "HEXASHIP_NO_PROMPT": "1",
 		"HEXASHIP_GH_RETRY_WAIT": "0"}
+	// The certificates install.sh looks for, so these tests do not depend on where this computer keeps its own.
+	if err := os.MkdirAll(m.path("etc/ssl/certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.write("etc/ssl/certs/ca-certificates.crt", "")
 	m.write("etc/subuid", "tester:100000:65536\n")
 	m.write("etc/subgid", "tester:100000:65536\n")
 	m.write("src/go.mod", "module github.com/hexaship/hexaship\n\ngo 1.27.3\n")
@@ -513,6 +519,10 @@ func TestInstallAsksForSudoOnceAndHandsOver(t *testing.T) {
 }
 
 func TestInstallFetchesGo(t *testing.T) {
+	// install.sh hands a Mac to install-macos.sh before it gets to fetch_go, and a Mac's sha256sum has no --status.
+	if runtime.GOOS != "linux" {
+		t.Skip("install.sh fetches Go only on Linux")
+	}
 	var tarball bytes.Buffer
 	gz := gzip.NewWriter(&tarball)
 	tw := tar.NewWriter(gz)
