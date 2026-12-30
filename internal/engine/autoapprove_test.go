@@ -334,20 +334,20 @@ func TestApproveForMeTakenBackInFlight(t *testing.T) {
 		},
 	}
 	moments := map[string]func(*enginetest.H, func()){
-		"waiting for checks": func(h *enginetest.H, f func()) { // the check itself looks twice; the third look is the wait's
+		"waiting for checks": func(h *enginetest.H, f func()) { // the check itself looks three times; the fourth look is the wait's
 			n := 0
 			h.GH.NotPassing = true
 			h.GH.OnPR = func() {
-				if n++; n == 3 {
+				if n++; n == 4 {
 					f()
 				}
 			}
 		},
-		// Looks at the pull request: the check's two, the wait's two, the yes, the merge's own, then its reviews.
+		// Looks at the pull request: the check's three, the wait's two, the yes, the merge's own, then its reviews.
 		"looking at reviews": func(h *enginetest.H, f func()) {
 			n := 0
 			h.GH.OnPR = func() {
-				if n++; n == 7 {
+				if n++; n == 8 {
 					f()
 				}
 			}
@@ -384,7 +384,7 @@ func TestApproveForMeNewCommitCancels(t *testing.T) {
 		"before the decision": func(h *enginetest.H) {
 			n := 0
 			h.GH.OnPR = func() {
-				if n++; n == 3 {
+				if n++; n == 4 {
 					h.GH.SetHead("late-push")
 				}
 			}
@@ -392,7 +392,7 @@ func TestApproveForMeNewCommitCancels(t *testing.T) {
 		"after the decision": func(h *enginetest.H) { // the merge's own look, after the yes was written
 			n := 0
 			h.GH.OnPR = func() {
-				if n++; n == 6 {
+				if n++; n == 7 {
 					h.GH.SetHead("late-push")
 				}
 			}
@@ -479,7 +479,7 @@ func TestYourOwnDecisionWhileTheSettingWaits(t *testing.T) {
 			h.GH.NotPassing = true
 			n := 0
 			h.GH.OnPR = func() {
-				if n++; n != 3 {
+				if n++; n != 4 {
 					return
 				}
 				h.GH.NotPassing = false
@@ -529,11 +529,11 @@ func TestApproveForMeWithSomeoneElsesApproval(t *testing.T) {
 	}
 }
 
-// thirdLook runs f at the third look at the pull request: the first one of the wait, after the check's own two.
-func thirdLook(h *enginetest.H, f func()) {
+// firstWaitLook runs f at the fourth look at the pull request: the first one of the wait, after the check's own three.
+func firstWaitLook(h *enginetest.H, f func()) {
 	n := 0
 	h.GH.OnPR = func() {
-		if n++; n == 3 {
+		if n++; n == 4 {
 			f()
 		}
 	}
@@ -571,7 +571,7 @@ func TestApproveForMeOnlyMergesWhatItCleared(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := forMe(t)
-			thirdLook(h, func() { since(t, h) })
+			firstWaitLook(h, func() { since(t, h) })
 			j := advance(t, h, start(t, h).ID)
 			waits(t, h, j)
 			ds, _ := h.Store.Decisions(ctx, j.ID)
@@ -590,13 +590,13 @@ func TestApproveForMeReadsEveryReview(t *testing.T) {
 		h := forMe(t)
 		n := 0
 		h.GH.OnPR = func() {
-			if n++; n == 7 {
+			if n++; n == 8 {
 				h.GH.Reviews = []core.Review{{User: "sam", State: "CHANGES_REQUESTED"}}
 			}
 		}
 		j := advance(t, h, start(t, h).ID)
 		waits(t, h, j)
-		if n < 7 || !strings.Contains(j.Reason, "asks for changes") {
+		if n < 8 || !strings.Contains(j.Reason, "asks for changes") {
 			t.Fatalf("looks %d, reason %q", n, j.Reason)
 		}
 	})
@@ -609,7 +609,7 @@ func TestApproveForMeReadsEveryReview(t *testing.T) {
 }
 
 func TestApproveForMeWaitsWhenTheHistoryCannotBeRead(t *testing.T) {
-	for name, look := range map[string]int{"at the check": 1, "while waiting": 3, "before the merge": 7} {
+	for name, look := range map[string]int{"at the check": 1, "while waiting": 4, "before the merge": 8} {
 		t.Run(name, func(t *testing.T) {
 			h := forMe(t)
 			n := 0
@@ -639,7 +639,7 @@ func TestApproveForMeAfterStopAllAndResume(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for name, look := range map[string]int{"during the check": 2, "while waiting": 3, "while merging": 7} {
+	for name, look := range map[string]int{"during the check": 2, "while waiting": 4, "while merging": 8} {
 		t.Run(name, func(t *testing.T) {
 			h := forMe(t)
 			h.Eng.Now, h.Eng.Poll = time.Now, time.Hour // the watcher never sees the switch
@@ -669,7 +669,7 @@ func TestApproveForMeAfterStopAllAndResume(t *testing.T) {
 // The setting switched off in the records counts, even while config.json still says on.
 func TestApproveForMeSwitchedOffInTheRecords(t *testing.T) {
 	h := forMe(t)
-	thirdLook(h, func() {
+	firstWaitLook(h, func() {
 		if err := h.Store.AddRecord(ctx, core.Record{Action: core.RecordForMeOff, At: time.Now()}); err != nil {
 			t.Error(err)
 		}
@@ -699,7 +699,7 @@ func TestApproveForMeKeepsTheNewerWordsWhenItLosesTheJob(t *testing.T) {
 	h := forMe(t)
 	n := 0
 	h.GH.OnPR = func() {
-		if n++; n == 5 { // the yes's own look, just before the job is taken
+		if n++; n == 6 { // the yes's own look, just before the job is taken
 			if _, err := h.Store.Update(ctx, "j1", func(j *core.Job) error { j.Reason = newer; return nil }); err != nil {
 				t.Error(err)
 			}
@@ -734,9 +734,9 @@ func TestStopAllIsOnRecordBeforeTheJobs(t *testing.T) {
 // writes first.
 func TestYourRejectBeatsTheSetting(t *testing.T) {
 	moments := map[string]func(*enginetest.H, func()){
-		"the yes's look":     func(h *enginetest.H, f func()) { atLook(h, 5, f) },
-		"the merge's look":   func(h *enginetest.H, f func()) { atLook(h, 6, f) },
-		"looking at reviews": func(h *enginetest.H, f func()) { atLook(h, 7, f) },
+		"the yes's look":     func(h *enginetest.H, f func()) { atLook(h, 6, f) },
+		"the merge's look":   func(h *enginetest.H, f func()) { atLook(h, 7, f) },
+		"looking at reviews": func(h *enginetest.H, f func()) { atLook(h, 8, f) },
 		"merging":            func(h *enginetest.H, f func()) { h.GH.OnMerge = f },
 	}
 	for when, at := range moments {
@@ -787,7 +787,7 @@ func atLook(h *enginetest.H, nth int, f func()) {
 
 // The setting cannot tell whether the person said no when the decisions cannot be read: it never merges then.
 func TestApproveForMeWaitsWhenTheDecisionsCannotBeRead(t *testing.T) {
-	for name, look := range map[string]int{"at the check": 1, "while waiting": 3, "before the merge": 7} {
+	for name, look := range map[string]int{"at the check": 1, "while waiting": 4, "before the merge": 8} {
 		t.Run(name, func(t *testing.T) {
 			h := forMe(t)
 			n := 0

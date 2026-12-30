@@ -62,4 +62,19 @@ has Containerfile 'COPY fork-guard.sh /usr/local/bin/hexaship-ci-fork-guard.sh'
 has Containerfile 'COPY entry.sh /usr/local/bin/hexaship-ci-entry'
 has Containerfile 'ENTRYPOINT ["/usr/local/bin/hexaship-ci-entry"]'
 has entry.sh 'export ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/hexaship-ci-fork-guard.sh'
+
+# The minter: what the pull request slots' runners register, and no other label. gh is a stand-in.
+cat > "$dir/bin/gh" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$STUB_LOG"
+case "$*" in *generate-jitconfig*) echo config ;; esac
+STUB
+chmod +x "$dir/bin/gh"
+mkdir -p "$dir/mint/quick"
+env -i PATH="$dir/bin:$PATH" ROOT="$dir/mint" BOXES_SPOOL="$dir/none" RELEASE_SPOOL="$dir/none" POOL_QUICK=1 STUB_LOG="$dir/gh" \
+  timeout 20 bash "$here/host/hexaship-ci-mint" >/dev/null 2>&1 || true
+labels=$(grep -oE 'labels\[\]=[^ ]+' "$dir/gh" | tr '\n' ' ' || true)
+if [ "$labels" = "labels[]=self-hosted labels[]=hexaship-ci " ]; then echo "ok   minter: the pull request slots' labels"
+else echo "FAIL minter: the pull request slots' labels: $labels"; failed=1
+fi
 exit $failed

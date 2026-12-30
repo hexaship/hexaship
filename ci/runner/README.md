@@ -8,7 +8,7 @@ Every CI job runs in its own rootless container that exists for that job only.
 - **What a job container never sees:** a host folder it can write, a container socket, a login or key, a cache shared with another job. Everything is downloaded fresh or comes from the image.
 - **Limits:** 6 GB and 4,096 processes per container, inside the ghrunner slice caps (9 GB, 10 CPUs) and its firewall (no tailnet, LAN or private ranges).
 
-Labels: `self-hosted`, `hexaship-ci`, `workshop` (a label name only, kept so registered runners need no change; old branches that still ask for `workshop` run in containers too).
+Labels: `self-hosted`, `hexaship-ci`.
 
 ## Install, update, revert
 1. Stage: copy this folder, the runner tarball (`actions-runner-linux-x64-2.339.1.tar.gz`, sha256 `54f81005…ba11f`).

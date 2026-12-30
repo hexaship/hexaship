@@ -77,7 +77,7 @@ git init -q "$4" && git -C "$4" remote add origin "https://github.com/$3.git"`)
 	s.app.GitHubStatus = func(context.Context) cli.RepoState { // a login that can push: nothing stands in the way of a job
 		return cli.RepoState{Message: "Ready: the Hexaship App is installed on acme/app.", Ready: true}
 	}
-	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, func(context.Context) bool, bool) error {
+	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, bool) error {
 		s.builds++
 		s.imageReady = true
 		return nil
@@ -516,34 +516,25 @@ func drain(master *os.File) string {
 	}
 }
 
-// Ctrl-C says how to carry on, not "context canceled" or advice to read what podman said. Only a stop at gh's question or
-// device code, where nothing has changed yet, says that nothing was changed.
+// Ctrl-C says how to carry on, not "context canceled" or advice to read what podman said.
 func TestSetupStopped(t *testing.T) {
-	for name, atGH := range map[string]bool{"at gh's device code": true, "downloading": false} {
-		s := newSetupRig(t)
-		s.login, s.saved = "own", "x"
-		c, cancel := context.WithCancel(context.Background())
-		s.app.Install = func(ctx context.Context, _ io.Writer, allow, _ func(context.Context) bool, _ bool) error {
-			if atGH {
-				s.fake("gh", "sleep 0.3; exit 130") // the device code, until Ctrl-C reaches gh too
-				go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-				allow(ctx)
-			} else {
-				cancel()
-			}
-			<-ctx.Done()
-			return ctx.Err()
-		}
-		s.app.In = strings.NewReader("y\nyes\n")
-		s.out.Reset()
-		s.errb.Reset()
-		s.app.TTY = true
-		code := s.app.Run(c, []string{"setup"})
+	s := newSetupRig(t)
+	s.login, s.saved = "own", "x"
+	c, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.app.Install = func(ctx context.Context, _ io.Writer, _ func(context.Context) bool, _ bool) error {
 		cancel()
-		all := s.out.String() + s.errb.String()
-		if code == 0 || !strings.Contains(all, "To carry on, run: hexaship setup") || strings.Contains(all, "context canceled") ||
-			strings.Contains(all, "podman said") || strings.Contains(all, "Nothing was changed") != atGH {
-			t.Errorf("%s: exit %d, said:\n%s", name, code, all)
-		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.app.In = strings.NewReader("y\n")
+	s.out.Reset()
+	s.errb.Reset()
+	s.app.TTY = true
+	code := s.app.Run(c, []string{"setup"})
+	all := s.out.String() + s.errb.String()
+	if code == 0 || !strings.Contains(all, "To carry on, run: hexaship setup") || strings.Contains(all, "context canceled") ||
+		strings.Contains(all, "podman said") {
+		t.Errorf("exit %d, said:\n%s", code, all)
 	}
 }

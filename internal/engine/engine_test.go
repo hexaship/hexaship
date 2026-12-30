@@ -15,6 +15,7 @@ import (
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/engine"
 	"github.com/hexaship/hexaship/internal/engine/enginetest"
+	"github.com/hexaship/hexaship/internal/prtext"
 )
 
 var ctx = context.Background()
@@ -698,7 +699,7 @@ const sha = "abcdef1234567890abcdef1234567890abcdef12"
 
 func TestDescriptionReplaced(t *testing.T) {
 	h := enginetest.New(t)
-	h.GH.Body, h.GH.Head = "long first text\n", sha
+	h.GH.Body, h.GH.Head = prtext.Section("Checked by Hexaship\n"), sha
 	gateWithResult(h, sha, map[string][]byte{"01.png": png(3000), "02.png": png(5000), "03.png": png(5000)})
 	j := ready(t, h)
 	if len(h.GH.PicFiles) != 2 || h.GH.PicPrefix != j.ID+"/abcdef1" {
@@ -710,11 +711,40 @@ func TestDescriptionReplaced(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", w, b)
 		}
 	}
-	if strings.Contains(b, "://evil") || strings.Contains(b, "@everyone") || strings.Contains(b, "long first text") {
+	if strings.Contains(b, "://evil") || strings.Contains(b, "@everyone") || strings.Count(b, "Checked by Hexaship") != 1 {
 		t.Fatalf("unsafe or old text:\n%s", b)
 	}
-	if !strings.HasSuffix(b, "Checked by Hexaship\n") {
+	if !strings.HasPrefix(b, prtext.SectionStart+"\n") || !strings.HasSuffix(b, "Checked by Hexaship\n"+prtext.SectionEnd+"\n") {
 		t.Fatal(b)
+	}
+}
+
+// A job checked again because the main branch moved: the lines a person added above and below stay where they are, and
+// only Hexaship's part of the description is written again.
+func TestDescriptionRecheckKeepsAddedLines(t *testing.T) {
+	const sha2 = "0123456abcdef01234567890abcdef1234567890"
+	h := enginetest.New(t)
+	h.GH.Body, h.GH.Head = prtext.Section("Checked by Hexaship\n"), sha
+	gateWithResult(h, sha, nil)
+	j := ready(t, h)
+	first := h.GH.Body
+	const above, below = "Intent: docs/intents/007-export.md", "Approved-by: @maintainer " + sha
+	h.GH.Body = above + "\n\n" + first + "\n" + below + "\n"
+	h.GH.SetBehind(1)
+	if _, err := h.Eng.ApproveVia(context.Background(), j.ID, j.Head, core.ViaTerminal, "ok"); !errors.Is(err, engine.ErrRecheck) {
+		t.Fatal(err)
+	}
+	h.GH.SetBehind(0)
+	h.GH.SetHead(sha2)
+	gateWithResult(h, sha2, nil)
+	advance(t, h, j.ID)
+	b := h.GH.Body
+	if !strings.HasPrefix(b, above+"\n\n"+prtext.SectionStart+"\n") || !strings.HasSuffix(b, prtext.SectionEnd+"\n\n"+below+"\n") {
+		t.Fatalf("the person's lines moved or went:\n%s", b)
+	}
+	if !strings.Contains(b, "Checked on version "+sha2[:7]) || strings.Contains(b, "Checked on version "+sha[:7]) ||
+		strings.Count(b, prtext.SectionStart) != 1 {
+		t.Fatalf("Hexaship's part was not updated:\n%s", b)
 	}
 }
 

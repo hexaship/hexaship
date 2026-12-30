@@ -1,0 +1,121 @@
+package prtext
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hexaship/hexaship/internal/check"
+	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/receipt"
+)
+
+const newHead = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+
+// version is a whole description as Hexaship writes one: every section, for one version of a job.
+func version(at, check1, summary string, private bool) string {
+	j := core.Job{ID: "j1", Request: "Add a search box.\n\nKeep it simple.", Ticket: 12, Passed: at,
+		Plan:     core.Plan{Summary: summary, Risk: "high", Touches: []string{"sign-in"}},
+		Findings: []core.Finding{{Text: "Very long lists are not paged.", File: "export.go"}, {Step: core.StepNotTested, Text: "Not tested: the wall"}}}
+	r := check.Result{Head: at, NotTested: 1, Scenarios: []check.Scenario{{Name: check1, Status: "passed"}}, Build: "passed", Tests: "none"}
+	pics := []Picture{{check1, "https://github.com/acme/app/raw/0123456789abcdef0123456789abcdef01234567/j1/" + at[:7] + "/01.png"}}
+	b, _ := Body(j, r, pics, private, "Seen: why "+check1+".")
+	b = WithReceipt(b, receipt.Receipt{Head: at, Builder: "claude", Reviewer: "codex", SentBack: []string{check1},
+		Checks: []receipt.Check{{Name: check1, Status: "passed", Seconds: 3}}, ReRun: []string{"git fetch && git checkout " + at + " && make test", "npm test  (in a box)"},
+		Delta: receipt.Delta{Changed: []string{check1 + "_test.go"}}})
+	return WithSettings(b, SettingsAdded)
+}
+
+func owner(line string) bool {
+	return strings.HasPrefix(line, "Approved-by:") || strings.HasPrefix(line, "Intent:")
+}
+
+const (
+	above = "Intent: docs/intents/007-export.md"
+	below = "Approved-by: @maintainer " + head
+)
+
+// A person adds lines above and below; a new check keeps them where they are and changes only Hexaship's part.
+func TestKeepMarked(t *testing.T) {
+	was, is := version(head, "one", "First words.", true), version(newHead, "two", "Other words.", true)
+	for _, nl := range []string{"\n", "\r\n"} { // GitHub's page saves a description with CRLF
+		old := strings.ReplaceAll(above+"\n\n"+Section(was)+"\n"+below+"\nDocs-unchanged: footer only\n", "\n", nl)
+		got := Keep(old, is, 12, owner)
+		want := above + nl + nl + strings.TrimSuffix(Section(is), "\n") + "\n" + nl + below + nl + "Docs-unchanged: footer only" + nl
+		if got != want {
+			t.Fatalf("got\n%q\nwant\n%q", got, want)
+		}
+		if again := Keep(got, is, 12, owner); again != got {
+			t.Fatalf("changed again:\n%q", again)
+		}
+	}
+	if strings.Contains(Outside(above+"\n"+Section(was)+below), "First words.") {
+		t.Fatal("Outside kept Hexaship's part")
+	}
+}
+
+// A line a person typed between the marks is moved below them, not lost.
+func TestKeepLineTypedInside(t *testing.T) {
+	was, is := version(head, "one", "First words.", true), version(newHead, "two", "Other words.", true)
+	old := strings.Replace(Section(was), "## Risk\n", below+"\n## Risk\n", 1)
+	if got, want := Keep(old, is, 12, owner), Section(is)+below+"\n"; got != want {
+		t.Fatalf("got\n%s", got)
+	}
+}
+
+// A description from before the marks: Hexaship's own lines go, every other line stays.
+func TestKeepUnmarked(t *testing.T) {
+	for _, private := range []bool{true, false} {
+		was, is := version(head, "one", "First words.", private), version(newHead, "two", "First words.", private)
+		if got := Keep(was, is, 12, owner); got != Section(is) {
+			t.Fatalf("private %v: old text of Hexaship's was left:\n%s", private, got)
+		}
+		mine := "## Notes for the reviewer\n\n- Passed: by hand\n\n```sh\nmake\n```"
+		old := above + "\n\n" + strings.Replace(was, "## Risk\n", "Docs-unchanged: footer only\n\n"+mine+"\n\n## Risk\n", 1) + "\n" + below + "\n"
+		got := Keep(old, is, 12, owner)
+		want := above + "\n\n" + Section(is) + "\nDocs-unchanged: footer only\n\n" + mine + "\n\n" + below + "\n"
+		if got != want {
+			t.Fatalf("private %v: got\n%q\nwant\n%q", private, got, want)
+		}
+		if got := Keep(strings.ReplaceAll(old, "\n", "\r\n"), is, 12, owner); strings.Contains(got, "First words.\r") ||
+			!strings.Contains(got, above+"\r") || !strings.Contains(got, below) || !strings.Contains(got, "- Passed: by hand\r") {
+			t.Fatalf("CRLF:\n%q", got)
+		}
+	}
+}
+
+// Words Hexaship cannot show to be its own stay, even inside its old sections.
+func TestKeepUnknownLines(t *testing.T) {
+	is := version(newHead, "two", "New words.", false)
+	old := version(head, "one", "Words a person has since rewritten.", false)
+	old = strings.Replace(old, "## Check times\n\n", "## Check times\n\nI ran it too.\n", 1)
+	got := Keep(old, is, 12, owner)
+	for _, want := range []string{"Words a person has since rewritten.", "I ran it too."} {
+		if strings.Count(got, want) != 1 {
+			t.Errorf("lost %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestKeepBareAndForeign(t *testing.T) {
+	is := version(newHead, "two", "New words.", false)
+	bare := Signature + "\n"
+	for old, want := range map[string]string{
+		"":                                 Section(is),
+		bare:                               Section(is),
+		above + "\n" + bare + below + "\n": above + "\n\n" + Section(is) + "\n" + below + "\n",
+		"my own words\n":                   Section(is) + "\nmy own words\n",
+		SectionStart + "\n" + above + "\n": Section(is) + "\n" + above + "\n", // the closing mark was removed
+	} {
+		if got := Keep(old, is, 0, owner); got != want {
+			t.Errorf("%q: got\n%q\nwant\n%q", old, got, want)
+		}
+	}
+}
+
+// Quoted text cannot close Hexaship's part early.
+func TestSectionMarksCannotBeQuoted(t *testing.T) {
+	quoted := "```\n" + SectionEnd + "\n```\nmore of the request\n"
+	if got := Keep(Section(quoted), "new", 0, owner); got != Section("new") {
+		t.Fatalf("%q", got)
+	}
+}

@@ -43,7 +43,7 @@ func TestSetupRunsTheChecksAgainOnlyAfterABuild(t *testing.T) {
 		}
 		runs := 0
 		s.app.Doctor = func() []cli.Tool { runs++; return []cli.Tool{{Name: "containers", OK: s.imageReady}} }
-		s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, func(context.Context) bool, bool) error {
+		s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, bool) error {
 			s.imageReady = true
 			return nil
 		}

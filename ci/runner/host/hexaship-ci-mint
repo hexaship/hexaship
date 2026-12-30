@@ -2,7 +2,7 @@
 # Keeps single-use runner configs ready for the job containers, one spool per kind of slot.
 # Runs as the repo owner (holds the GitHub login); the login never reaches the runner user
 # or a container. Each config registers one runner that takes one job and is then gone.
-#   quick: pull requests and main, strict container       labels self-hosted,hexaship-ci,workshop (a label name only)
+#   quick: pull requests and main, strict container       labels self-hosted,hexaship-ci
 #   boxes: container security tests, pushes to main only   labels self-hosted,hexaship-ci-boxes
 #   release: the release job, pushed tags only             labels self-hosted,hexaship-ci-release
 # A kind is minted only while its spool folder exists (boxes, release: set up and removed by
@@ -13,7 +13,7 @@ ROOT=${ROOT:-/var/lib/hexaship-ci/spool}
 declare -A SPOOL=([quick]=$ROOT/quick [boxes]=${BOXES_SPOOL:-/var/lib/hexaship-ci-boxes/spool/boxes}
   [release]=${RELEASE_SPOOL:-/var/lib/hexaship-ci-release/spool/release})
 declare -A POOL=([quick]=${POOL_QUICK:-2} [boxes]=${POOL_BOXES:-1} [release]=${POOL_RELEASE:-1})
-declare -A LABELS=([quick]="self-hosted,hexaship-ci,workshop" [boxes]="self-hosted,hexaship-ci-boxes"
+declare -A LABELS=([quick]="self-hosted,hexaship-ci" [boxes]="self-hosted,hexaship-ci-boxes"
   [release]="self-hosted,hexaship-ci-release")
 umask 027
 mint() { # kind

@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -490,90 +488,24 @@ func (a *App) show(ctx context.Context, jsonOut bool) (int, error) {
 	return 0, nil
 }
 
-// allowPackages is how a person at a terminal lets gh read packages, so that the ready-made image can be downloaded: the
-// command is run only on their yes. nil when there is nobody to ask.
-func (a *App) allowPackages(jsonOut bool) func(context.Context) bool {
-	if jsonOut || !a.TTY || a.agentInside() {
-		return nil
-	}
-	return func(ctx context.Context) bool {
-		answer, err := a.ask(ctx, "Run it now? Type yes: ")
-		if err != nil || !strings.EqualFold(answer, "yes") && !strings.EqualFold(answer, "y") {
-			return false
-		}
-		c := exec.Command("gh", "auth", "refresh", "-h", "github.com", "-s", "read:packages") // no ctx: see claude setup-token
-		a.attach(c)
-		said := &tail{max: 8192} // what gh says is still shown; the end is kept to tell a renamed account
-		c.Stderr = io.MultiWriter(c.Stderr, said)
-		// The tee makes stderr a pipe, and a browser gh starts for the device code inherits it: without a limit Run would
-		// wait until that browser is closed, though gh is done.
-		c.WaitDelay = time.Second
-		err = c.Run()
-		if err == nil || errors.Is(err, exec.ErrWaitDelay) && c.ProcessState != nil && c.ProcessState.Success() {
-			return true
-		}
-		if old, now, ok := renamedLogin(said.String()); ok {
-			a.renamedOld, a.renamedNow = old, now
-			if a.ui != nil { // setup says it, with the fix, when it tells what went wrong
-				return false
-			}
-			fmt.Fprintf(a.Err, "gh's saved sign-in is for %s, but the browser signed in as %s. If %s is right (%s may be "+
-				"that account's old name), sign in again, then run `hexaship setup` again:\n"+
-				"  %s\nIf not, run `hexaship setup` again and sign in as %s in the browser.\n", old, now, now, old, reloginCommand, old)
-			return false
-		}
-		if a.ui == nil {
-			fmt.Fprintln(a.Err, "gh did not add the permission.")
-		}
-		return false
-	}
-}
-
-// reloginCommand signs gh in afresh with the permission to read packages: the fix when the saved sign-in is for an
-// account's old name.
-const reloginCommand = "gh auth login -h github.com -s read:packages"
-
-// ghRenamed is what gh says when the browser gave it credentials for another login than the saved one, which is what a
-// GitHub account renamed since gh signed in looks like.
-var ghRenamed = regexp.MustCompile(`error refreshing credentials for ([^,\s]+), received credentials for ([^,\s]+)`)
-
-// renamedLogin finds that message in what gh said and gives both logins.
-func renamedLogin(said string) (old, now string, ok bool) {
-	m := ghRenamed.FindStringSubmatch(said)
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], m[2], true
-}
-
 // install gets the box image. It is built here only with --build-image, or on a person's yes at a terminal.
 func (a *App) install(ctx context.Context, jsonOut bool) error {
-	allow := a.allowPackages(jsonOut)
-	if allow != nil {
-		ask := allow
-		allow = func(ctx context.Context) bool { // a stop in here changed nothing, and setup says so
-			a.inRefresh = true
-			ok := ask(ctx)
-			a.inRefresh = ctx.Err() != nil // stopped in here: it stays set until setup has said so
-			return ok
-		}
-	}
 	ask := a.askBuild(jsonOut)
 	if a.ui == nil {
-		return a.Install(ctx, a.logged(a.Err), allow, ask, a.buildImage)
+		return a.Install(ctx, a.logged(a.Err), ask, a.buildImage)
 	}
-	return a.installMoving(ctx, allow, ask)
+	return a.installMoving(ctx, ask)
 }
 
 // installMoving is install in the layout: podman's own output goes to the setup log, and the screen has Hexaship's
 // sentences and one moving line that says what is happening, with the time it has taken.
-func (a *App) installMoving(ctx context.Context, allow, ask func(context.Context) bool) error {
+func (a *App) installMoving(ctx context.Context, ask func(context.Context) bool) error {
 	w := a.ui.Begin("Getting the box")
 	var log io.Writer = io.Discard
 	if a.uiLog != nil {
 		log = &scrubbed{a.uiLog.Only()}
 	}
-	// A question, or gh drawing its own sign-in, needs the screen: the moving line steps aside and comes back.
+	// A question needs the screen: the moving line steps aside and comes back.
 	paused := func(f func(context.Context) bool) func(context.Context) bool {
 		if f == nil {
 			return nil
@@ -585,7 +517,7 @@ func (a *App) installMoving(ctx context.Context, allow, ask func(context.Context
 		}
 	}
 	ctx = box.WithProgress(ctx, &box.Progress{Log: log, Update: w.Update})
-	if err := a.Install(ctx, &noteWriter{a: a, log: log}, paused(allow), paused(ask), a.buildImage); err != nil {
+	if err := a.Install(ctx, &noteWriter{a: a, log: log}, paused(ask), a.buildImage); err != nil {
 		w.Cancel()
 		return err
 	}
@@ -626,33 +558,25 @@ func (a *App) askBuild(jsonOut bool) func(context.Context) bool {
 	}
 }
 
-// notBuilt is what a person is told when there is no image and nothing was built: why, and what to run next. again is
-// the command to repeat once gh may read packages, build the one that builds it here.
-func notBuilt(no *box.NotBuilt, again, build string) error {
-	next := ""
-	if no.NoScope {
-		next = fmt.Sprintf("To download it, run `%s`, then `%s` again. ", box.ScopeCommand, again)
-	}
+// notBuilt is what a person is told when there is no image and nothing was built: why, and what to run next. build is the
+// command that builds it here.
+func notBuilt(no *box.NotBuilt, build string) error {
 	why := error(no)
 	if no.Told {
 		why = errors.New("nothing was built")
 	}
-	return fmt.Errorf("The image was not installed: %w. %sTo build it here (about 15 minutes), run `%s`.", why, next, build)
+	return fmt.Errorf("The image was not installed: %w. To build it here (about 15 minutes), run `%s`.", why, build)
 }
 
 // keptImage is what a person is told when no new image was got and the one from before is still there: that jobs go on
-// using it, and how to update it. again and build are as in notBuilt.
-func keptImage(no *box.NotBuilt, again, build string) string {
+// using it, and how to update it. build is as in notBuilt.
+func keptImage(no *box.NotBuilt, build string) string {
 	line := "Keeping the image built here before: jobs go on using it"
 	if no.Downloaded {
 		line = "Keeping the image downloaded before: jobs go on using it"
 	}
 	if !no.Told {
 		line += fmt.Sprintf(" (the ready-made image cannot be used: %v)", no.Why)
-	}
-	if no.NoScope {
-		return line + fmt.Sprintf(". To update it, run `%s`, then `%s` again, or build it here with `%s` (about 15 minutes).",
-			box.ScopeCommand, again, build)
 	}
 	return line + fmt.Sprintf(". To update it, run `%s` (about 15 minutes).", build)
 }
@@ -712,9 +636,9 @@ func (a *App) doctor(ctx context.Context, jsonOut, install, verbose bool) (int, 
 			case !errors.As(err, &no):
 				return 1, err
 			case !no.Kept:
-				return 1, notBuilt(no, "hexaship doctor --install", "hexaship doctor --install --build-image")
+				return 1, notBuilt(no, "hexaship doctor --install --build-image")
 			}
-			kept := keptImage(no, "hexaship doctor --install", "hexaship doctor --install --build-image")
+			kept := keptImage(no, "hexaship doctor --install --build-image")
 			if jsonOut {
 				a.imageNote = kept // in the JSON as image_note, so a script sees the old image was kept
 			} else {

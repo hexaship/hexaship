@@ -81,7 +81,7 @@ Ready. Next: hexaship build "what you want"
 	s.saved = ""
 	s.app.Screen = s.out // one stream, to see the order
 	s.app.In = strings.NewReader(fakeToken + "\ny\n")
-	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, func(context.Context) bool, bool) error {
+	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, bool) error {
 		return nil
 	}
 	s.code(0, "setup")

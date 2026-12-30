@@ -41,7 +41,7 @@ func layoutRunCodex(t *testing.T, env ...string) string {
 func layoutRunWith(t *testing.T, install func(s *setupRig, ctx context.Context, out io.Writer) error, env ...string) (string, *setupRig) {
 	s := newSetupRig(t)
 	if install != nil {
-		s.app.Install = func(ctx context.Context, out io.Writer, _, _ func(context.Context) bool, _ bool) error {
+		s.app.Install = func(ctx context.Context, out io.Writer, _ func(context.Context) bool, _ bool) error {
 			s.builds++
 			return install(s, ctx, out)
 		}
@@ -311,7 +311,7 @@ func TestSetupBoxStepAtATerminal(t *testing.T) {
 func TestSetupBoxStepWithoutATerminalKeepsTheOutput(t *testing.T) {
 	s := newSetupRig(t)
 	s.h.Work.Profile = ""
-	s.app.Install = func(ctx context.Context, out io.Writer, _, _ func(context.Context) bool, _ bool) error {
+	s.app.Install = func(ctx context.Context, out io.Writer, _ func(context.Context) bool, _ bool) error {
 		if box.ProgressFrom(ctx) != nil {
 			t.Error("progress without a terminal")
 		}
@@ -333,7 +333,7 @@ func errorRun(t *testing.T, err error, env ...string) (string, *setupRig) {
 	s.h.Work.Profile = ""
 	s.app.OutTTY = true
 	s.envVar = append([]string{"NO_COLOR=1"}, env...)
-	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, func(context.Context) bool, bool) error {
+	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, bool) error {
 		return err
 	}
 	s.app.In = strings.NewReader(fakeToken + "\n\ny\nmaybe\nOwn\n")
@@ -365,10 +365,13 @@ func wantProblem(t *testing.T, out string, what string, fix ...string) {
 	}
 }
 
-func TestSetupErrorPackageUnreadable(t *testing.T) {
-	out, _ := errorRun(t, &box.NotBuilt{Why: errors.New("ghcr.io refused"), NoScope: true})
-	wantProblem(t, out, "Can't download the box: your GitHub sign-in can't read the package yet.",
-		"Fix, about 1 min:  gh auth refresh -h github.com -s read:packages", "Or build it here instead, about 15 minutes:  hexaship setup --build-image")
+func TestSetupErrorDownloadRefused(t *testing.T) {
+	out, _ := errorRun(t, &box.NotBuilt{Why: errors.New("ghcr.io refused the download")})
+	wantProblem(t, out, "Can't download the box: ghcr.io refused the download.",
+		"Fix:  check the internet works", "Or build it here instead, about 15 minutes:  hexaship setup --build-image")
+	if strings.Contains(out, "gh auth") || strings.Contains(out, "private") || strings.Contains(out, "read:packages") {
+		t.Fatalf("sign-in advice for a public image:\n%s", out)
+	}
 }
 
 func TestSetupErrorOffline(t *testing.T) {
@@ -411,8 +414,8 @@ func TestSetupErrorPrepareFailed(t *testing.T) {
 func TestSetupErrorWithoutTerminalIsAsBefore(t *testing.T) {
 	s := newSetupRig(t)
 	s.h.Work.Profile = ""
-	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, func(context.Context) bool, bool) error {
-		return &box.NotBuilt{Why: errors.New("ghcr.io refused"), NoScope: true}
+	s.app.Install = func(context.Context, io.Writer, func(context.Context) bool, bool) error {
+		return &box.NotBuilt{Why: errors.New("ghcr.io refused the download")}
 	}
 	s.app.In = strings.NewReader(fakeToken + "\n\ny\nmaybe\nOwn\n")
 	s.code(1, "setup")
@@ -432,7 +435,7 @@ func transcriptS3S5(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "setup-plain-s3.txt"), []byte(shown(out)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, _ = errorRun(t, &box.NotBuilt{Why: errors.New("ghcr.io refused"), NoScope: true})
+	out, _ = errorRun(t, &box.NotBuilt{Why: errors.New("ghcr.io refused the download")})
 	out, _, _ = strings.Cut(out, "Paste the token here") // what the test's reader leaves after the exit is not on a screen
 	if err := os.WriteFile(filepath.Join(dir, "error-s5.txt"), []byte(shown(out)), 0o644); err != nil {
 		t.Fatal(err)

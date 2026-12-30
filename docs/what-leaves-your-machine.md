@@ -19,7 +19,7 @@ Installing, updating and building the image also download from `hexaship.dev`, G
 
 `hexaship doctor --repo` downloads OpenSSF Scorecard once from its GitHub release and runs it on your computer to read the repo's workflows, branch rules, pull requests and code from GitHub. It gets your full `gh` sign-in token, which is usually able to write to every repo you can, not only read this one, and it runs as you, outside a box, so like `gh` and `git` it could read your files. Skip it with `--no-scorecard` ([what this means](repo-check.md#scorecard-runs-on-your-computer)).
 
-To download the ready-made image, setup asks `ghcr.io`, GitHub's container registry, with no sign-in: the package is public, so nothing of yours is sent. Only if `ghcr.io` refuses that does your `gh` token go to `ghcr.io`, kept in a private file for that one download and then deleted. If the download is refused, `gh` also asks `api.github.com` (`gh api --include rate_limit`) what your sign-in may do, so that Hexaship can tell you which permission is missing.
+To download the ready-made image, setup asks `ghcr.io`, GitHub's container registry, with no sign-in: the package is public, so nothing of yours is sent.
 
 ## What a box can see and reach
 

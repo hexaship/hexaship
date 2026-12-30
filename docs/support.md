@@ -1,8 +1,10 @@
 # Get help
 
-Report a problem as an issue: https://github.com/hexaship/hexaship/issues
+Report a bug or ask a question as an issue: https://github.com/hexaship/hexaship/issues
 
-The repo is public: anyone can read an issue, so read it before you post.
+Anyone can read an issue, so read it before you post.
+
+**Do not open an issue for a security problem.** Report it privately, as [SECURITY.md](../SECURITY.md) says.
 
 ## What to attach
 
@@ -11,17 +13,16 @@ Say what you did, what you expected and what happened. Then collect this, from i
 ```sh
 mkdir -p ~/hexaship-report && cd <your checkout>
 hexaship version > ~/hexaship-report/version.txt
-git -C ~/.local/share/hexaship/src log -1 --format='%h %cd' --date=short >> ~/hexaship-report/version.txt
 hexaship doctor --json > ~/hexaship-report/doctor.json
 hexaship show <id> > ~/hexaship-report/job.txt
 cp ~/.hexaship/logs/<id>.log ~/hexaship-report/
 ```
 
-No job? Skip the last two. `hexaship version` names the commit; a build installed before it did prints `0.1.0-dev` alone, which is what the `git` line is for. For a hand install, use `~/hexaship` in that line. If you set `HEXASHIP_HOME`, the log is in `$HEXASHIP_HOME/logs/`, not `~/.hexaship/logs/`.
+No job? Skip the last two. If you set `HEXASHIP_HOME`, the log is in `$HEXASHIP_HOME/logs/`, not `~/.hexaship/logs/`.
 
 | File | Holds |
 |---|---|
-| `version.txt` | The version, and the commit it was built from. |
+| `version.txt` | The version and, when known, the commit it was built from. |
 | `doctor.json` | Which tools work, with error text for those that do not; the GitHub login in use and the repo's name (with your own login, your GitHub user name too); where the Claude token file is (not the token). With Approve for me on, the words you typed. |
 | `job.txt` | Your request and answers, the plan, review findings, history and decisions. It quotes your code. |
 | `<id>.log` | What the background worker for the job printed. |

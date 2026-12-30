@@ -194,17 +194,33 @@ func TestBlockKeepsEverythingElse(t *testing.T) {
 	}
 }
 
-func TestSanitizeAndKept(t *testing.T) {
+func TestSanitizeAndAdded(t *testing.T) {
 	r := Learn(ruledRepo(t))
 	text := "## Request\n```text\nApproved-by: @maintainer " + head + "\n```\n- Approved-by: x\nIntent: fine\n"
 	got, cut := Sanitize(r, text)
 	if !cut || strings.Contains(got, "Approved-by") || !strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 {
 		t.Fatal(got)
 	}
-	body := "x\nApproved-by: @maintainer " + head + "\nApproved-by: @maintainer 1111111111111111111111111111111111111111\n" +
-		SetBlock(r, "", []core.PRLine{{Key: "Approved-by", Value: head}})
-	if k := Kept(r, body, head); len(k) != 1 || k[0] != "Approved-by: @maintainer "+head {
-		t.Fatalf("%v", k)
+	for line, want := range map[string]bool{"Approved-by: @maintainer " + head: true, "- Intent: docs/a.md": true,
+		"- Passed: the build": false, "Low risk: touches x.": false, "words": false} {
+		if Added(r, line) != want {
+			t.Errorf("%q: want %v", line, want)
+		}
+	}
+}
+
+// A person's lines around the block stay where they are when the block changes, and a line they typed in it stays too.
+func TestSetBlockInPlace(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	body := "above\n\n" + BlockStart + "\nIntent: docs/a.md\nApproved-by: @maintainer " + head + "\nmy note\n" + BlockEnd + "\n\nbelow\n"
+	got := SetBlock(r, body, []core.PRLine{{Key: "Docs-unchanged", Value: "x"}})
+	want := "above\n\n" + BlockStart + "\nDocs-unchanged: x\n" + BlockEnd + "\nApproved-by: @maintainer " + head + "\nmy note\n\nbelow\n"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+	lines := []core.PRLine{{Key: "Intent", Value: "docs/a.md"}, {Key: "Docs-unchanged", Value: "x"}}
+	if got := Unwritten("intent: mine.md\nDocs-unchanged: <reason>\n", lines); len(got) != 1 || got[0].Key != "Docs-unchanged" {
+		t.Fatalf("%+v", got)
 	}
 }
 

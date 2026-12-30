@@ -86,24 +86,50 @@ func oneLine(s string) string {
 	return s
 }
 
-// SetBlock puts lines (never one only a person may write) in Hexaship's block at the end of body, replacing the block that was there. With no lines the block goes.
+// SetBlock puts lines (never one only a person may write) in Hexaship's block of body: where the block is, else at the end.
+// With no lines the block goes. Every line outside the block stays as it is, and so does what a person typed inside it.
 func SetBlock(r core.RepoRules, body string, lines []core.PRLine) string {
 	lines = slices.DeleteFunc(slices.Clone(lines), func(l core.PRLine) bool { return IsOwnerKey(r, l.Key) }) // never, whoever asks
 	if len(lines) == 0 && !strings.Contains(body, blockOpen) {
 		return body
 	}
-	body = strings.TrimRight(dropBlock(body), "\n")
-	if len(lines) == 0 {
-		return body + "\n"
-	}
 	var b strings.Builder
-	b.WriteString(body)
-	b.WriteString("\n\n" + BlockStart + "\n")
-	for _, l := range lines {
-		b.WriteString(l.Key + ": " + l.Value + "\n")
+	if len(lines) > 0 {
+		b.WriteString(BlockStart + "\n")
+		for _, l := range lines {
+			b.WriteString(l.Key + ": " + l.Value + "\n")
+		}
+		b.WriteString(BlockEnd)
 	}
-	b.WriteString(BlockEnd)
-	return b.String()
+	if i := strings.Index(body, blockOpen); i >= 0 {
+		if j := strings.Index(body[i:], BlockEnd); j >= 0 {
+			for _, l := range typedInBlock(r, body[i:i+j]) {
+				if b.Len() > 0 {
+					b.WriteString("\n")
+				}
+				b.WriteString(l)
+			}
+			return body[:i] + b.String() + body[i+j+len(BlockEnd):]
+		}
+	}
+	rest := strings.TrimRight(dropBlock(body), "\n")
+	if len(lines) == 0 {
+		return rest + "\n"
+	}
+	return rest + "\n\n" + b.String()
+}
+
+// typedInBlock is the lines between the block's marks that Hexaship cannot have written: a line only a person may write,
+// and anything that is not a "Key: value" line.
+func typedInBlock(r core.RepoRules, block string) []string {
+	var out []string
+	for _, l := range strings.Split(block, "\n")[1:] {
+		m := lineKeyRe.FindStringSubmatch(strip(l))
+		if strings.TrimSpace(l) != "" && (m == nil || IsOwnerKey(r, m[1])) {
+			out = append(out, strings.TrimRight(l, "\r"))
+		}
+	}
+	return out
 }
 
 func dropBlock(body string) string {
@@ -156,20 +182,25 @@ func Sanitize(r core.RepoRules, text string) (string, bool) {
 	return strings.Join(lines, "\n"), cut
 }
 
-// Kept is the lines of body, outside Hexaship's block, that only a person may write and that name head: their approval of
-// this exact version. A description Hexaship writes again for the same version keeps them as they are; an older version's
-// line is not kept, since a new version needs a new one.
-func Kept(r core.RepoRules, body, head string) []string {
-	if len(head) < 7 {
-		return nil
-	}
-	var out []string
-	for _, l := range strings.Split(breaks.Replace(dropBlock(body)), "\n") {
-		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil && IsOwnerKey(r, m[1]) && strings.Contains(l, head) {
-			out = append(out, strings.TrimSpace(l))
+// Added says line is one a person may have added by hand to a description: a line only they may write, or one the repo's
+// checks read.
+func Added(r core.RepoRules, line string) bool {
+	m := lineKeyRe.FindStringSubmatch(strip(line))
+	return m != nil && (IsOwnerKey(r, m[1]) || slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, m[1]) }))
+}
+
+// Unwritten is the lines whose key has no filled-in line yet in text, which is what people wrote: theirs stands, and
+// Hexaship does not write a second one.
+func Unwritten(text string, lines []core.PRLine) []core.PRLine {
+	have := map[string]bool{}
+	for _, l := range strings.Split(breaks.Replace(dropBlock(text)), "\n") {
+		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil {
+			if _, v, _ := strings.Cut(l, ":"); strings.TrimSpace(v) != "" && !placeholderRe.MatchString(v) {
+				have[strings.ToLower(m[1])] = true
+			}
 		}
 	}
-	return out
+	return slices.DeleteFunc(slices.Clone(lines), func(l core.PRLine) bool { return have[strings.ToLower(l.Key)] })
 }
 
 // Ask is one line the person, not Hexaship, has to put in the description.

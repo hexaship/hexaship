@@ -129,8 +129,8 @@ func TestRepoRulesFollowed(t *testing.T) {
 	}
 }
 
-// The person's own line for this version stays when Hexaship writes the description again; an older version's does not
-// count, and the person is asked again.
+// The person's own line for this version stays when Hexaship writes the description again, and they are not asked for it
+// again.
 func TestOwnersLineKept(t *testing.T) {
 	h := enginetest.New(t)
 	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, time.Second
@@ -146,13 +146,45 @@ func TestOwnersLineKept(t *testing.T) {
 		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
 	}
 	j := ready(t, h)
-	if !strings.Contains(h.GH.Body, "Approved-by: @maintainer "+sha) || strings.Contains(h.GH.Body, "old\n") {
+	if !strings.Contains(h.GH.Body, "Approved-by: @maintainer "+sha) || !strings.Contains(h.GH.Body, "old\n") {
 		t.Fatalf("body:\n%s", h.GH.Body)
 	}
 	for _, f := range j.Findings {
 		if strings.Contains(f.Text, "Approved-by") {
 			t.Fatalf("asked again for a line that is there: %+v", f)
 		}
+	}
+}
+
+// A line a person wrote for a key Hexaship also writes is theirs: no second one is added, and a check that fails on it is
+// theirs to mend.
+func TestPersonsLineIsNotWrittenTwice(t *testing.T) {
+	h := enginetest.New(t)
+	h.Eng.RulesPoll, h.Eng.RulesSettle, h.Eng.RulesWait = 5*time.Millisecond, time.Millisecond, 10*time.Second
+	h.Work.ExportFn = ruledMain
+	h.GH.Head = sha
+	h.GH.Body = "Intent: docs/intents/001-mine.md\n"
+	h.GH.NotPassing, h.GH.Failed, h.GH.FailedNames = true, true, []string{"policy"}
+	h.GH.CheckText = map[string]string{"policy": "##[error]Intent: the file does not exist"}
+	gateWithResult(h, sha, nil)
+	n := 0
+	h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+		if isLinesAsk(r) {
+			n++
+			return core.AgentResult{Text: `{"lines":[{"key":"Intent","value":"docs/intents/002-other.md"}]}`}, nil
+		}
+		return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+	}
+	j := ready(t, h)
+	if n != 1 || strings.Contains(h.GH.Body, "002-other") || strings.Count(h.GH.Body, "Intent:") != 1 {
+		t.Fatalf("asks %d:\n%s", n, h.GH.Body)
+	}
+	said := false
+	for _, f := range j.Findings {
+		said = said || strings.Contains(f.Text, "a description line you wrote (Intent)")
+	}
+	if !said {
+		t.Fatalf("%+v", j.Findings)
 	}
 }
 

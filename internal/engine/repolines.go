@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/prtext"
 	"github.com/hexaship/hexaship/internal/reporules"
 )
 
@@ -128,20 +129,22 @@ func (e *Engine) askLines(ctx context.Context, j *core.Job, r core.RepoRules, he
 	return nil, fmt.Errorf("the builder's description lines were refused: %s", strings.Join(refused, "; "))
 }
 
-// writeLines puts lines in Hexaship's block of the pull request's description, leaving every other line as it is.
-func (e *Engine) writeLines(ctx context.Context, j *core.Job, r core.RepoRules, pr int, head string, lines []core.PRLine, gh string) error {
+// writeLines puts lines in Hexaship's block of the pull request's description, leaving every other line as it is. A key a
+// person already wrote a line for is left to them. It returns the lines Hexaship wrote.
+func (e *Engine) writeLines(ctx context.Context, j *core.Job, r core.RepoRules, pr int, head string, lines []core.PRLine, gh string) ([]core.PRLine, error) {
 	now, err := e.GitHub.PR(ctx, j.Remote, pr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if now.Head != head {
-		return fmt.Errorf("the pull request moved on to another version")
+		return nil, fmt.Errorf("the pull request moved on to another version")
 	}
+	lines = reporules.Unwritten(prtext.Outside(now.Body), lines)
 	body := reporules.SetBlock(r, now.Body, lines)
 	if body == now.Body {
-		return nil
+		return lines, nil
 	}
-	return e.GitHub.SetPR(ctx, j.Remote, pr, "", body, gh)
+	return lines, e.GitHub.SetPR(ctx, j.Remote, pr, "", body, gh)
 }
 
 // followRules writes the description lines for the pushed version, lists the lines only the person may write, and watches
@@ -193,7 +196,8 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		say("repo-lines", "The lines the repo's checks read were not written: "+err.Error())
 		return out
 	}
-	if err := e.writeLines(ctx, j, r, pr, head, lines, gh); err != nil {
+	lines, err = e.writeLines(ctx, j, r, pr, head, lines, gh)
+	if err != nil {
 		say("repo-lines", "The lines the repo's checks read were not written: "+err.Error())
 		return out
 	}
@@ -247,6 +251,11 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		if fixable == "" {
 			return out
 		}
+		if now, err := e.GitHub.PR(ctx, j.Remote, pr); err == nil && len(reporules.Unwritten(prtext.Outside(now.Body), keyed(fixKeys))) == 0 {
+			say("repo-lines-yours", "The required check "+checkNames([]string{fixable})[2:]+" fails on a description line you wrote ("+
+				strings.Join(fixKeys, ", ")+"). Hexaship does not change your lines; correct it on GitHub.")
+			return out
+		}
 		if fixes == 0 {
 			e.learnRepoRule(ctx, j, "the required check "+fixable+" failed on the pull request description lines: "+strings.Join(fixKeys, ", "))
 		}
@@ -262,7 +271,7 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		}
 		lines, err := e.askLines(ctx, j, r, head, files, reporules.Block(now.Body), text)
 		if err == nil {
-			err = e.writeLines(ctx, j, r, pr, head, lines, gh)
+			_, err = e.writeLines(ctx, j, r, pr, head, lines, gh)
 		}
 		if err != nil {
 			say("repo-lines", "The lines the repo's checks read could not be fixed: "+err.Error())
@@ -271,6 +280,15 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		e.note(ctx, j.ID, "info", "The required check "+checkNames([]string{fixable})[2:]+" failed on the description; Hexaship rewrote its lines from the check's own error.")
 		wrote, wroteAny = time.Now(), true
 	}
+}
+
+// keyed is keys as lines with no value.
+func keyed(keys []string) []core.PRLine {
+	var out []core.PRLine
+	for _, k := range keys {
+		out = append(out, core.PRLine{Key: k})
+	}
+	return out
 }
 
 // pause waits d or until ctx ends; false when it ended.

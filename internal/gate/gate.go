@@ -365,11 +365,11 @@ func (s *session) publish(ctx context.Context, head string, findings []core.Find
 		return s.res, fmt.Errorf("could not push the change: %w", err)
 	}
 	s.say("Opening the pull request")
-	body := "Checked by Hexaship\n"
+	body := prtext.Signature + "\n"
 	if s.holdsSettings(ctx, head) {
 		body = prtext.WithSettings(body, prtext.SettingsAdded)
 	}
-	n, url, err := s.g.hub.OpenPR(ctx, j.Remote, j.Branch, j.Base, prtext.Title(j.Plan.Title), body, gh)
+	n, url, err := s.g.hub.OpenPR(ctx, j.Remote, j.Branch, j.Base, prtext.Title(j.Plan.Title), prtext.Section(body), gh)
 	if err != nil {
 		return s.res, fmt.Errorf("could not open the pull request: %w", err)
 	}

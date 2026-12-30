@@ -284,7 +284,7 @@ const folderAge = 14 * 24 * time.Hour
 const (
 	envPrefix   = "hexaship-env-"
 	proxyPrefix = "hexaship-px-"
-	authPrefix  = "hexaship-auth-" // the gh sign-in for one image download
+	authPrefix  = "hexaship-auth-" // the sign-in file for one image download
 )
 
 // Owned is how the name of a folder made by this process begins: the prefix and the owner id of the box labels (pid and

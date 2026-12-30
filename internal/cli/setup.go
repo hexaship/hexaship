@@ -50,10 +50,6 @@ func (a *App) stopped(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		// Ctrl-C: what failed failed because of it, so its words ("context canceled", or advice to read what podman said)
 		// would mislead. Nothing is undone, and setup skips what is done, so running it again carries on.
-		if a.inRefresh { // at gh's question or its device code: gh saves the new sign-in only once it is complete
-			return errors.New("Stopped. Nothing was changed: gh's sign-in is as it was, and no image was downloaded. " +
-				"To carry on, run: hexaship setup")
-		}
 		return errors.New("Stopped. To carry on, run: hexaship setup")
 	}
 	return err
@@ -623,9 +619,9 @@ func (a *App) setupCheck(ctx context.Context) error {
 					plain := fmt.Errorf("The image was not built: %v. Read what podman said above (it needs the internet), then run `hexaship setup` again.", err)
 					return a.failImage(ctx, plain, err)
 				case !no.Kept:
-					return a.failImage(ctx, notBuilt(no, "hexaship setup", "hexaship setup --build-image"), err)
+					return a.failImage(ctx, notBuilt(no, "hexaship setup --build-image"), err)
 				}
-				a.marked(amber, keptImage(no, "hexaship setup", "hexaship setup --build-image"))
+				a.marked(amber, keptImage(no, "hexaship setup --build-image"))
 			}
 		}
 	}

@@ -63,7 +63,7 @@ type App struct {
 
 	Spawn        func(id string) error // starts `run-job <id>` in the background
 	Doctor       func() []Tool
-	Install      func(ctx context.Context, out io.Writer, allow, askBuild func(context.Context) bool, build bool) error
+	Install      func(ctx context.Context, out io.Writer, askBuild func(context.Context) bool, build bool) error
 	Prepare      func(ctx context.Context) error // re-owns the built image for this user, once
 	OldImage     func(ctx context.Context) bool  // the image here is an older one: setup installs again, doctor says so
 	RepoTests    repocheck.TestRunner            // runs a repo's own tests for `doctor --repo`
@@ -83,13 +83,11 @@ type App struct {
 	Screen       io.Writer                                            // the unfiltered terminal, for a program that draws on it; nil: Out
 	NewWatcher   func() (*incoming.Watcher, error)                    // what `check` and the pull request commands run on; nil builds it from Eng (tests set it)
 
-	pos                    []string // the words after the command that are not flags
-	inSetup                bool     // `setup` is running init, and prints the next steps itself
-	logShown, logNamed     bool     // the layout is done with the log; a problem block already named it
-	renamedOld, renamedNow string   // gh's saved sign-in is for the first, and the browser signed in as the second
-	inRefresh              bool     // setup is asking whether gh may read packages, or gh is adding that permission
-	setupStep              string   // what the last of setup's checks found in the way of a job, "" when nothing
-	toldClaude             bool     // `setup` has already shown the line about the claude token and containers
+	pos                []string // the words after the command that are not flags
+	inSetup            bool     // `setup` is running init, and prints the next steps itself
+	logShown, logNamed bool     // the layout is done with the log; a problem block already named it
+	setupStep          string   // what the last of setup's checks found in the way of a job, "" when nothing
+	toldClaude         bool     // `setup` has already shown the line about the claude token and containers
 	// page is set on the copy that runs the dashboard's Approve button: the person is at the page, as at a terminal.
 	page       bool
 	buildImage bool // --build-image: build the box image here when it cannot be downloaded
