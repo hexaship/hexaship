@@ -22,7 +22,8 @@ def named: (. // "") | sub(" \\(same tool as the builder\\)$"; "");
     if $r.review != "passed" then "the review did not pass (\($r.review // "none ran"))" else empty end,
     if $builder | startswith($tool + " (") | not then "the receipt's builder is not \($tool)" else empty end,
     if $reviewer | test("^(claude|codex) \\(") | not then "no reviewer is named"
-    elif $reviewer == $builder then "the reviewer is the builder, \($reviewer)" else empty end,
+    elif $reviewer == $builder then "the reviewer is the builder, \($reviewer)"
+    elif $reviewer | startswith($tool + " (") then "the reviewer is the same tool as the builder, \($reviewer)" else empty end,
     if any(.open_findings[]?; .severity == "error") then "a blocking finding is open" else empty end
   ]
 | .[]

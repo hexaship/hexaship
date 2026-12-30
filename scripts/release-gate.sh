@@ -320,7 +320,8 @@ main() {
 	# The only tests that may skip in `go test ./...`, which has no accounts. Any other SKIP fails the step: a test that did not run
 	# has not passed.
 	#   the ones in live_tests               the live part runs them
-	#   TestLiveOneBuildsTheOtherReviews     each of the two live jobs has one tool build and the other review
+	#   TestLiveOneBuildsTheOtherReviews     each of the two live jobs has one tool build and the other review (the job check
+	#                                        refuses a same-tool review); that a reviewer blocks a wrong change is not proven live
 	#   TestLiveStop                         stopping a box is tested by TestCancelRemovesContainer and TestCancelKillsABoxThatIgnoresSIGTERM
 	#   TestLiveReadOnly                     needs a repo with one certain pull request and issue
 	#   TestLiveTicketMerged                 closes a real ticket that a person names for it

@@ -54,7 +54,8 @@ func TestReleaseGateReadsShow(t *testing.T) {
 	}
 	for _, c := range []struct{ name, reviewer, review, build, want string }{
 		{"passed", "codex (its own default model)", "passed", "passed", ""},
-		{"same tool, another model", "claude (another-model)", "passed", "passed", ""},
+		{"same tool, another model", "claude (another-model)", "passed", "passed",
+			"the reviewer is the same tool as the builder, claude (another-model)"},
 		{"reviewed its own work", "claude (its own default model)", "passed", "passed",
 			"the reviewer is the builder, claude (its own default model)"},
 		{"no review", "", "", "passed", "the review did not pass (none ran)\nno reviewer is named"},

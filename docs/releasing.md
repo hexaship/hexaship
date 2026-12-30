@@ -6,7 +6,7 @@ A release is tagged only after the release gate is green on that exact commit.
 
 On the Linux computer that runs the gate: git, Go, podman, `claude`, `codex` (signed in), `gh` (signed in), `ssh`, `jq`, `python3`, `node` and `timeout` (coreutils).
 
-- **The gate's own Hexaship Home.** In a clone of the live repo, run `HEXASHIP_HOME=~/.hexaship-gate hexaship setup`: it takes the claude token and the GitHub login, and both Claude Code and Codex must be ready. Leave "Approve for me" off. It must be a Home of its own: the gate refuses your `~/.hexaship`. The gate copies no login anywhere (Codex keeps its own in `~/.codex`).
+- **The gate's own Hexaship Home.** In a clone of the live repo, run `HEXASHIP_HOME=~/.hexaship-gate hexaship setup`: it takes the claude token and the GitHub login, and both Claude Code and Codex must be ready. Leave "Approve for me" off. It must be a Home of its own: the gate refuses your `~/.hexaship`. The gate puts no login anywhere lasting: the live tests keep a copy of the claude token in the run's temporary folder, removed when the gate ends (Codex keeps its own login in `~/.codex`).
 - **A live repo** that exists for this, with a `README.md` and a `.hexaship.json` on main that has a `build` command. Each run opens two pull requests there and closes them.
 - **A Mac** with Apple silicon (arm64 shell and arm64 Go, not Rosetta) that ssh reaches without asking anything (a key, and its host key already known), with git 2.41 or newer, Go, podman, `jq`, `python3` and `node`, and `podman machine init` done.
 
@@ -26,7 +26,7 @@ It takes hours at worst: each live job may take 45 minutes, and each package's t
 
 - Linux: the box image built fresh, `gofmt`, `go vet`, every test with the containers required, shellcheck, the install and release script tests, and a release build.
 - The Mac: the image built there, `gofmt`, `go vet`, every test with the containers required, and the install script with the Mac's own bash.
-- Live: the tests that use real AI accounts and guard the walls (the relay refuses everything but a model call, neither tool has a web tool, the person's hooks do not run), with the claude token of the gate's Home and the `codex` login in `~/.codex` (or `CODEX_HOME`). The tests keep a copy of the token in a temporary folder that goes when the gate ends.
+- Live: the tests that use real AI accounts and guard the walls (the relay refuses everything but a model call, neither tool has a web tool, hooks committed in the repository do not run), with the claude token of the gate's Home and the `codex` login in `~/.codex` (or `CODEX_HOME`). The tests keep a copy of the token in a temporary folder that goes when the gate ends.
 - Live, once with Claude building and once with Codex: a pull request was opened, its build passed, another agent reviewed it and passed it, and the job waited for a person. The pull request on GitHub was still the version that was built and reviewed: one that moved, or that GitHub would not show, fails. The gate then rejects it. It approves and merges nothing. Whether the live repo's own GitHub checks passed does not count.
 
 A test that skips fails its step, apart from the few `scripts/release-gate.sh` names with the reason; the report lists every skipped test. So does a package with tests of which none ran.
