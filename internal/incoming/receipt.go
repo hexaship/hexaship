@@ -40,6 +40,8 @@ type Covered struct {
 	URL    string   `json:"url,omitempty"`
 	Into   string   `json:"merged_into,omitempty"` // set when it was not merged straight into the main branch
 	Risk   []string `json:"risk,omitempty"`        // what in its own files only a person may decide on
+	// SaidReverted names what says it reverted this one, when the files do not show it: it stays counted.
+	SaidReverted string `json:"said_reverted_by,omitempty"`
 }
 
 const notTested = "NOT TESTED  "
@@ -155,14 +157,17 @@ func (r Receipt) Sections() []Section {
 	person, risks, covered := "For a person to judge", r.Person, []string{}
 	if r.Since != "" {
 		person = "Risk, for a person to judge"
-		// Said only when a check ran: without one the change may never have been read.
-		if len(risks) == 0 && len(r.Checks) > 0 {
+		// Said only when the review ran: without it, or when it was too big, nobody read the whole change.
+		if len(risks) == 0 && r.Review != "" {
 			risks = []string{"Hexaship found nothing in the combined change that only a person may decide on."}
 		}
 		for _, p := range r.PullRequests {
 			line := fmt.Sprintf("#%d %s", p.Number, p.Title)
 			if p.Into != "" {
 				line += " (merged into " + p.Into + ", then reached " + r.Base + ")"
+			}
+			if p.SaidReverted != "" {
+				line += " (said to be reverted by " + p.SaidReverted + ", which its files do not confirm, so it stays counted)"
 			}
 			if len(p.Risk) > 0 {
 				line += ". Risk: " + strings.Join(p.Risk, "; ")

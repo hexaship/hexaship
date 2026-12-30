@@ -99,6 +99,8 @@ how it was before that date, as one change, with the check settings it had then.
 covered, what passed, what failed, what was not checked and the risk. It is only printed: nothing is merged, pushed or
 posted to GitHub. A pull request that should be in it and could not be checked makes it fail. More than 100 merged pull
 requests are refused: choose a later date. A large range may be too big to review, and then it does not pass.
+Where the range starts is placed by commit dates and by the commits of those pull requests, so a commit pushed straight
+to the main branch with a date before yours may not be checked.
 
 Options:
   --branch <name>  check this branch on GitHub instead of the one you are on

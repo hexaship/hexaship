@@ -199,8 +199,9 @@ hexaship check --since 2026-12-01T09:00:00+08:00
 This checks your main branch as it is now against how it was just before that date, as one change: one clean copy in locked boxes, one review of the whole difference. You get one receipt: the pull requests covered, each with the risks in its own files, what passed, what failed, the risk of the combined change, and what was not checked. A date starts at midnight on your computer.
 
 - The check settings and rules are the ones the main branch had before the date, never those of the changes being checked.
-- A pull request that was reverted, or merged into another branch that never reached main, is listed under not checked with the reason. One that is on main but could not be placed makes the check fail.
-- Commits pushed straight to main since the date are part of the difference and are checked too.
+- The range starts at the newest commit on main with nothing behind it dated on or after your date, and nothing that belongs to the pull requests listed. A commit's date is written by its author, so a commit pushed straight to main with an earlier date may fall before that point and not be checked. The receipt says so.
+- A pull request that a later change says it reverted is left out only when its files are as they were before the date. Otherwise it stays covered, marked "said to be reverted", with its risks.
+- A pull request merged into another branch that never reached main is listed under not checked. One that is on main but could not be placed, or has so many commits that GitHub does not list them all (250), makes the check fail.
 - It is only printed (`--json` for JSON). Nothing is approved, merged, pushed or posted.
 - With nothing merged since the date it says so and exits 0. More than 100 merged pull requests are refused. A difference too big to review in full does not pass: choose a later date.
 

@@ -180,11 +180,16 @@ type sinceGH struct {
 func (g sinceGH) MergedSince(context.Context, string, time.Time, int) ([]core.MergedPull, error) {
 	return slices.Clone(g.merged), nil
 }
-func (sinceGH) PRFiles(context.Context, string, int) ([]string, error) { return []string{"a.go"}, nil }
+func (sinceGH) PRFiles(context.Context, string, int) ([]string, error)   { return []string{"a.go"}, nil }
+func (sinceGH) PRCommits(context.Context, string, int) ([]string, error) { return nil, nil }
 
 type sinceSrc struct{ checkSrc }
 
-func (sinceSrc) Since(context.Context, string, string, string, time.Time) (incoming.Span, error) {
+func (sinceSrc) Unchanged(context.Context, string, string, string, []string) (bool, error) {
+	return false, nil
+}
+
+func (sinceSrc) Since(context.Context, string, string, string, time.Time, map[string]bool) (incoming.Span, error) {
 	return incoming.Span{Base: strings.Repeat("c", 40), Commits: map[string]string{strings.Repeat("d", 40): "Merge"}}, nil
 }
 

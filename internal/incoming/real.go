@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,16 +88,29 @@ func (g Git) fetch(ctx context.Context, repoDir, remote string, shas ...string) 
 }
 
 // Since reads what reached the branch tip is on since a time, and the rules and settings it had before.
-func (g Git) Since(ctx context.Context, repoDir, remote, tip string, since time.Time) (Span, error) {
+func (g Git) Since(ctx context.Context, repoDir, remote, tip string, since time.Time, merged map[string]bool) (Span, error) {
 	dir, err := g.fetch(ctx, repoDir, remote, tip)
 	if err != nil {
 		return Span{}, err
 	}
-	return readSpan(ctx, dir, tip, since)
+	return readSpan(ctx, dir, tip, since, merged)
 }
 
-func readSpan(ctx context.Context, dir, tip string, since time.Time) (s Span, err error) {
-	if s.Base, s.Commits, err = work.History(ctx, dir, tip, since); err != nil || s.Base == "" {
+// Unchanged says whether every one of files is the same at tip as at base, in what Since fetched.
+func (g Git) Unchanged(ctx context.Context, remote, base, tip string, files []string) (bool, error) {
+	return unchanged(ctx, g.dir(remote), base, tip, files)
+}
+
+func unchanged(ctx context.Context, dir, base, tip string, files []string) (bool, error) {
+	changed, _, err := work.DiffFiles(ctx, dir, base, tip)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(files, func(f string) bool { return slices.Contains(changed, f) }), nil
+}
+
+func readSpan(ctx context.Context, dir, tip string, since time.Time, merged map[string]bool) (s Span, err error) {
+	if s.Base, s.Commits, err = work.History(ctx, dir, tip, since, merged); err != nil || s.Base == "" {
 		return s, err
 	}
 	read := func(commit, name string) ([]byte, error) {

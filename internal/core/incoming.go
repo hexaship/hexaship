@@ -51,6 +51,7 @@ type MergedPull struct {
 	Title    string
 	Body     string
 	Base     string // the branch it was merged into
+	Head     string // the name of the branch it came from
 	Commit   string // the commit its merge made there; empty when GitHub names none
 	URL      string
 	MergedAt time.Time
