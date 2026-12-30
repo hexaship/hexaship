@@ -164,6 +164,34 @@ func TestRequestStaysInItsBlock(t *testing.T) {
 	}
 }
 
+// Backticks in the request do not decide whether a line a person typed after it is quoted: the block closes only on the
+// fence Hexaship opened.
+func TestKeepLineAfterARequestWithBackticks(t *testing.T) {
+	const typed = "Approved-by: @maintainer " + head
+	for _, request := range []string{"```go\nx := 1", "```go\nx := 1\n```", "````\n```", "~~~\nx", "```\n```\n```"} {
+		was, _ := Body(core.Job{Request: request, Passed: head, Plan: core.Plan{Summary: "Words.", Risk: "low"}}, check.Result{Head: head}, nil, true)
+		old := strings.Replace(Section(was), "</details>\n", "</details>\n"+typed+"\n", 1)
+		if !strings.Contains(old, typed) {
+			t.Fatalf("%q: not typed in:\n%s", request, old)
+		}
+		if got, want := Keep(old, "new", 0, owner), Section("new")+typed+"\n"; got != want {
+			t.Errorf("%q: got\n%s", request, got)
+		}
+	}
+	for text, want := range map[string]string{
+		"````text\n```\n" + typed + "\n````":        "", // inside the block: quoted
+		"  ```sh\r\n  x\r\n  ```\r\n" + typed:       typed + "\n",
+		"```\n" + typed:                             typed + "\n", // never closed: not Hexaship's block, so the line is kept
+		"``` not ` a fence\n" + typed:               typed + "\n",
+		"~~~\n```\n" + typed + "\n~~~\n" + typed:    typed + "\n",
+		"```\n``` x\n" + typed + "\n```\n" + "text": "",
+	} {
+		if got := Keep(Section(text), "new", 0, owner); got != Section("new")+want {
+			t.Errorf("%q: got\n%q", text, got)
+		}
+	}
+}
+
 // Quoted text cannot close Hexaship's part early.
 func TestSectionMarksCannotBeQuoted(t *testing.T) {
 	quoted := "```\n" + SectionEnd + "\n```\nmore of the request\n"

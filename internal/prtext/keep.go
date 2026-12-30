@@ -65,14 +65,24 @@ func Keep(old, desc string, ticket int, theirs func(line string) bool) string {
 		for _, l := range strings.Split(desc, "\n") {
 			written[strings.TrimSpace(l)] = true
 		}
-		fenced := false
+		// A line quoted in a code block is not a line of the description. Hexaship closes every block it writes, so one
+		// still open at the end of the part was not its own, and the lines in it are kept too.
+		var open string
+		var quoted []string
 		for _, l := range lines[start+1 : end] {
-			if strings.HasPrefix(strings.TrimSpace(l), "```") {
-				fenced = !fenced
-			} else if !fenced && theirs != nil && theirs(l) && !written[strings.TrimSpace(l)] {
+			was := open
+			open = openFence(open, l)
+			switch {
+			case was != "" && open == "":
+				quoted = nil
+			case theirs == nil || !theirs(l) || written[strings.TrimSpace(l)]:
+			case open != "":
+				quoted = append(quoted, l)
+			default:
 				out = append(out, l)
 			}
 		}
+		out = append(out, quoted...)
 		out = append(out, lines[end+1:]...)
 		return endLine(strings.Join(out, "\n"))
 	}
@@ -82,6 +92,25 @@ func Keep(old, desc string, ticket int, theirs func(line string) bool) string {
 	before, after := unmarked(lines, desc, ticket)
 	parts := append(before, strings.Join(mine, "\n"))
 	return strings.Join(append(parts, after...), "\n\n") + "\n"
+}
+
+// fenceRe is a line that can open or close a code block: at most three spaces, three or more of one mark, then the rest.
+var fenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+
+// openFence is the marks of the code block open after line, when open were those before it, as CommonMark reads them: a block
+// closes only on its own mark, at least as long, with nothing else on the line.
+func openFence(open, line string) string {
+	m := fenceRe.FindStringSubmatch(strings.TrimRight(line, "\r"))
+	switch {
+	case m == nil:
+	case open == "":
+		if m[1][0] == '~' || !strings.Contains(m[2], "`") {
+			return m[1]
+		}
+	case strings.HasPrefix(m[1], open) && strings.TrimSpace(m[2]) == "":
+		return ""
+	}
+	return open
 }
 
 func endLine(s string) string {
