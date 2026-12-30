@@ -1,5 +1,5 @@
 #!/bin/bash
-# The pull request slots' job script and an image without the fork guard: the real script, with stand-ins for podman and
+# The quick slots' job script and an image without the fork guard: the real script, with stand-ins for podman and
 # sleep. No image or container is touched. Run: bash ci/runner/job-image_test.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

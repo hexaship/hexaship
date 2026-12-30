@@ -11,6 +11,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 
 mkdir "$tmp/tools" "$tmp/fake" "$tmp/mac" "$tmp/gh" "$tmp/nocurl" "$tmp/stubs"
+# The certificates install.sh looks for, so these runs do not depend on where this computer keeps its own.
+mkdir -p "$tmp/etc/ssl/certs"
+: >"$tmp/etc/ssl/certs/ca-certificates.crt"
 for t in awk bash cat chmod cp curl mkdir mktemp mv rm sha256sum tar gzip sed grep head; do
 	ln -s "$(command -v "$t")" "$tmp/tools/$t"
 done

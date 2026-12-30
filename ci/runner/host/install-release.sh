@@ -4,7 +4,7 @@
 #   sudo ci/runner/host/install-release.sh --undo   remove the user, the units and every file
 # Run with sudo from your own account, from a clean checkout of what is main on GitHub. Your account runs the minter
 # (hexaship-ci-mint), which holds the GitHub login and hands the slot single-use runner configs; the login never reaches
-# the release user. The pull request slots (user ghrunner) and the boxes slot are not touched. See ci/runner/README.md.
+# the release user. The quick slots (user ghrunner) and the boxes slot are not touched. See ci/runner/README.md.
 # The check that only main is installed guards against mistakes (a stale or edited checkout), not against a compromised
 # account: whoever controls your account controls what you run here with sudo.
 set -euo pipefail
@@ -139,7 +139,7 @@ done
 
 step "2/5 limits and firewall"
 install -m 0644 "$SRC/host/$SLICE" "/etc/systemd/system/$SLICE"
-# As for the pull request runner user: no loopback (except DNS), no private or tailnet ranges.
+# As for the quick slots' user: no loopback (except DNS), no private or tailnet ranges.
 cat > "$NFT.new" <<CONF
 table inet hexaship_release
 delete table inet hexaship_release

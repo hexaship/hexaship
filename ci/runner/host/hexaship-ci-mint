@@ -2,7 +2,7 @@
 # Keeps single-use runner configs ready for the job containers, one spool per kind of slot.
 # Runs as the repo owner (holds the GitHub login); the login never reaches the runner user
 # or a container. Each config registers one runner that takes one job and is then gone.
-#   quick: pull requests and main, strict container       labels self-hosted,hexaship-ci,workshop (a label name only)
+#   quick: the box image build (box-image.yml), strict    labels self-hosted,hexaship-ci,workshop (a label name only)
 #   boxes: container security tests, pushes to main only   labels self-hosted,hexaship-ci-boxes
 #   release: the release job, pushed tags only             labels self-hosted,hexaship-ci-release
 # A kind is minted only while its spool folder exists (boxes, release: set up and removed by

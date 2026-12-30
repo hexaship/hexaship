@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # CI: runs install.sh the way a new person's `curl | bash` does, with no prompting, on the code of this checkout, with an
-# empty Home. No sudo, no podman, no GitHub token. It asks for a source build (HEXASHIP_REF), so a published release never
+# empty Home. No sudo, no containers, no GitHub token. It asks for a source build (HEXASHIP_REF), so a published release never
 # stands in for the code being checked; the release download is scripts/test-install-release.sh.
 #
-# Stand-ins: gh only says "signed in, with access", podman only says "rootless", and git is told (GIT_CONFIG_*, which install.sh's own git settings keep)
+# Stand-ins: gh only says "signed in, with access", podman only says "rootless", its helpers newuidmap and passt are only there
+# (and the user id ranges are a file of this run's own), so the computer's setup does not decide the result, and git is told (GIT_CONFIG_*, which install.sh's own git settings keep)
 # to read the repo's GitHub address from a copy of this checkout.
 # NOT covered: apt and sudo, signing in to GitHub, downloading Go, installing Claude Code, the Mac path, and `hexaship setup`
 # past its first refusal (it needs a person for the claude token and the GitHub App). No container is started.
@@ -27,10 +28,14 @@ case "$1 $2" in
 *) exit 1 ;;
 esac
 GH
-# The job's own container may not be able to run containers, so podman only answers that it is rootless.
+# Containers are not tried here, so podman only answers that it is rootless.
 # shellcheck disable=SC2016
 printf '#!/bin/sh\n[ "$1" = info ] && echo true\n' >"$tmp/bin/podman"
-chmod +x "$tmp/bin/gh" "$tmp/bin/podman"
+printf '#!/bin/sh\n' | tee "$tmp/bin/newuidmap" >"$tmp/bin/passt"
+chmod +x "$tmp/bin/gh" "$tmp/bin/podman" "$tmp/bin/newuidmap" "$tmp/bin/passt"
+mkdir -p "$tmp/etc/ssl/certs"
+: >"$tmp/etc/ssl/certs/ca-certificates.crt"
+printf '%s:100000:65536\n' "$(id -un)" | tee "$tmp/etc/subuid" >"$tmp/etc/subgid"
 echo "Skipped: containers. gh and podman are stand-ins here; no container is started."
 
 # A one-commit repo of the files here stands in for GitHub: CI's own checkout is shallow and on no branch.
@@ -45,7 +50,7 @@ cd "$tmp/home"
 clean() {
 	env -i HOME="$tmp/home" PATH="$tmp/bin:$gobin:/usr/local/bin:/usr/bin:/bin" TMPDIR="${TMPDIR:-/tmp}" GOFLAGS=-modcacherw \
 		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$tmp/repo.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/hexaship/hexaship.git \
-		HEXASHIP_NO_PROMPT=1 HEXASHIP_REF=main "$@"
+		HEXASHIP_NO_PROMPT=1 HEXASHIP_REF=main HEXASHIP_ETC="$tmp/etc" "$@"
 }
 hx=$tmp/home/.local/bin/hexaship
 

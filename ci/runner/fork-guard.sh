@@ -1,6 +1,7 @@
 #!/bin/bash
-# Job-started hook of the pull request slots: no code from a fork runs on this machine, and no release job on these slots.
-# ci.yml already sends a fork's pull request to a label no runner carries, but a fork can edit ci.yml in its own pull request.
+# Job-started hook of the quick slots: no code from a fork runs on this machine, and no release job on these slots.
+# No workflow here sends a pull request to them (ci.yml runs on GitHub-hosted runners), but a fork can edit ci.yml in its own
+# pull request.
 # This file is in the job image, out of the fork's reach. These variables are set by GitHub; a workflow's env: does not reach a hook.
 set -euo pipefail
 

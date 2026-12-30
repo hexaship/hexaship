@@ -1,10 +1,16 @@
-# CI on the CI host: one fresh container per job
+# CI: where each job runs
 
-Every CI job runs in its own rootless container that exists for that job only.
+- **Pull requests and pushes to main** (`ci.yml`: `test`, `test-arm64`, `install`, `macos`) run on GitHub-hosted runners, forks included: Ubuntu on x86_64 and arm64, and macOS on Apple silicon. The ruleset on `main` requires `test` and `install`.
+- **Our own runners** take only the box image build (`box-image.yml`, run by hand from main), the container tests (`boxes.yml`, after a merge) and releases (`release.yml`, on a tag).
+
+The box image is not there in `ci.yml`, so the engine's container security tests (box, agent, work, check) skip on pull requests. They run on the boxes slot (below), after each merge to main. Reviewers of a change to those packages still run them on the CI host before the merge. A hosted Mac cannot run podman's virtual machine, so nothing on macOS starts a container.
+
+## The quick slots: one fresh container per job
+
+Every job on our own runners runs in its own rootless container that exists for that job only. The quick slots now serve only `box-image.yml` (the x86_64 build and the pin job).
 
 - **Mint** (`host/hexaship-ci-mint`, runs as the repo owner): keeps single-use runner configs in `/var/lib/hexaship-ci/spool/quick` (two; the boxes and release slots below have their own). The GitHub login stays with the owner; neither the runner user nor any container sees it.
 - **Slots** (`host/hexaship-ci-job`, units `hexaship-ci@quick-1` and `@quick-2`, user `ghrunner`): take one config, start a fresh `hexaship-ci:1` container, pass the config on stdin, run exactly one job, remove the container. Default seccomp and capabilities, nothing from the host mounted; podman inside uses plain `vfs` storage.
-- **The engine's container security tests** (box, agent, work, check) skip in pull request CI because no box image is present. They run on the boxes slot (below), after each merge to main. Reviewers of a change to those packages still run them on the CI host before the merge.
 - **What a job container never sees:** a host folder it can write, a container socket, a login or key, a cache shared with another job. Everything is downloaded fresh or comes from the image.
 - **Limits:** 6 GB and 4,096 processes per container, inside the ghrunner slice caps (9 GB, 10 CPUs) and its firewall (no tailnet, LAN or private ranges).
 
@@ -20,29 +26,22 @@ Labels: `self-hosted`, `hexaship-ci`, `workshop` (a label name only, kept so reg
 
 A fork's code must not run on the CI host.
 
-- **The workflow.** In `ci.yml`, a pull request from a fork asks for the label `hexaship-fork-waits`. No runner has it, so `test` and `install` stay queued and the pull request cannot merge. GitHub's documented limit for a queued self-hosted job is 24 hours, after which it fails; not yet seen here. They are never skipped, because a skipped check counts as passed.
-- **The runner.** A fork can edit `ci.yml` in its own pull request. So the pull request slots also run `fork-guard.sh` before every job. It is inside the job image. It kills the runner if the pull request comes from a fork. A slot starts no container from an image without the guard's label and entry point. The boxes slot has its own, stricter guard.
-- **The limit.** A fork that edits the workflow can also run a job named `test` on a GitHub-hosted runner and make it pass. No file in this repository can stop that. Do not approve a fork's workflow run, and do not merge on its green checks. hexaship is an organisation, so an organisation ruleset with "Require workflows to pass before merging" closes this: it runs the workflow from main, not the pull request's copy. Check that the plan offers it before relying on it.
-
-**To run a fork's change:** read all of it, including workflow files, tests and dependencies. Push the reviewed commit to a branch in this repository, open a pull request from that branch and merge that one.
-
-    git fetch origin pull/<number>/head
-    git push origin <reviewed commit>:refs/heads/fork-<number>
+- **The workflow.** `ci.yml` asks only for GitHub-hosted runners, so a fork's pull request is checked there like any other, with a read-only token and no secrets. `fork-guard_test.sh` fails if a job in it asks for anything else.
+- **Approval.** Keep "require approval for all external contributors" on (Settings, Actions, General). Read a fork's changes to `.github/workflows` before approving its run: the workflow that runs is the pull request's own copy.
+- **The runner.** A fork can edit a workflow to ask for one of our labels. So the quick slots run `fork-guard.sh` before every job. It is inside the job image. It kills the runner if the pull request comes from a fork. A slot starts no container from an image without the guard's label and entry point. The boxes and release slots have their own, stricter guards.
+- **The limit.** A fork that edits `ci.yml` can make a job named `test` or `install` pass without testing anything. No file in this repository can stop that: do not merge a change to the workflows on its green checks. hexaship is an organisation, so an organisation ruleset with "Require workflows to pass before merging" would close this by running the workflow from main. Check that the plan offers it before relying on it.
 
 ## Steps for the maintainer (settings, not code)
 
-After the release slot is merged, set it up once, from a clean checkout of main. Do it before the next tag: a tag pushed earlier queues.
+Set up the release slot once, from a clean checkout of main. Do it before the next tag: a tag pushed earlier queues.
 
     sudo ci/runner/host/install-release.sh
 
-Do these before the repository becomes public.
+And keep these:
 
-1. After this is merged, rebuild the job image so the guard is on the runners. Stage as under "Install, update, revert", then run `sudo bash host/install.sh`. Then restart the two slots, because a waiting container still has the old image: `sudo -u ghrunner XDG_RUNTIME_DIR=/run/user/$(id -u ghrunner) systemctl --user restart hexaship-ci@quick-1 hexaship-ci@quick-2`.
-2. Branch protection on `main`: make `install` a required check, next to `test`.
-3. Do not make `boxes` a required check. It runs only after a merge, so every pull request would wait for it forever.
-4. Turn on "Require branches to be up to date before merging" (strict).
-5. Keep "Do not allow bypassing the above settings" on (`enforce_admins`).
-6. Settings, Actions, General: require approval for all outside collaborators (all external contributors) before fork pull request workflows run.
+1. The ruleset on `main` requires `test` and `install` from GitHub Actions, with the branch up to date, and nobody can bypass it.
+2. Do not make `boxes` a required check. It runs only after a merge, so every pull request would wait for it forever.
+3. Settings, Actions, General: require approval for all external contributors before fork pull request workflows run.
 
 ## The boxes slot: container security tests on main only
 
@@ -61,10 +60,10 @@ Do these before the repository becomes public.
 - A system unit `hexaship-ci-boxes.service` (`User=hxboxes`, `Delegate=yes`, `Nice=10`) in `hxboxes.slice`: CPU weight 20 (others have 100), at most 8 CPUs, 5 GB of memory and 1 GB of swap. No disk IO weight: it does nothing on these disks. The unit, the slice and the launcher (`/usr/local/lib/hexaship-ci-boxes/job`) belong to root.
 - The image store holding the job image, with the guard inside it, is still writable by `hxboxes`: whoever breaks out of a job container to that user can replace the image for later jobs.
 - A `boxes` kind in the minter (`host/hexaship-ci-mint`, on your account): one single-use runner config waiting in `/var/lib/hexaship-ci-boxes/spool/boxes`, labels `self-hosted,hexaship-ci-boxes` and no others. The script installs and restarts the minter. Each runner takes one job and is gone; nothing long-lived is stored on the slot. The GitHub login stays with you.
-- One fresh job container per job, nothing kept between jobs. Unlike the pull request slots it gets CAP_SYS_ADMIN and CAP_DAC_READ_SEARCH inside its own user namespace (not on the host), an unmasked /proc, its own cgroup subtree and /dev/fuse, so that the tests can start boxes inside it. Job steps run as an ordinary user in it. 4.5 GB, no swap; the install checks that the kernel has that limit on the container and stops if not.
-- Firewall rules as for the pull request user: no loopback (except DNS), no private or tailnet addresses.
+- One fresh job container per job, nothing kept between jobs. Unlike the quick slots it gets CAP_SYS_ADMIN and CAP_DAC_READ_SEARCH inside its own user namespace (not on the host), an unmasked /proc, its own cgroup subtree and /dev/fuse, so that the tests can start boxes inside it. Job steps run as an ordinary user in it. 4.5 GB, no swap; the install checks that the kernel has that limit on the container and stops if not.
+- Firewall rules as for the quick slots' user: no loopback (except DNS), no private or tailnet addresses.
 
-**Who can get code onto it.** main has classic branch protection: the required check `test`, enforced for admins, no force-push, no deletion, and **no required reviews**. So anyone with the owner's token whose commit passes `test` reaches this slot, agents included. Nothing makes a person or a second agent look first. `test` comes from the workflow file of the commit being checked, and the same token can change the protection itself.
+**Who can get code onto it.** Whoever can merge into main. Its ruleset asks for a pull request with one approval (of the last push, by someone else) and the checks `test` and `install`, and allows no force-push, deletion or bypass. The checks come from the workflow file of the commit being checked, and an admin's token can change the ruleset itself.
 
 **What keeps everything else off it**
 1. The workflow runs on `push` to `main` only, and the job has an `if:` saying the same.
@@ -95,17 +94,17 @@ Do these before the repository becomes public.
 - A system unit `hexaship-ci-release.service` (`User=hxrelease`, `Delegate=yes`, `Nice=10`) in `hxrelease.slice`: at most 8 CPUs, 5 GB of memory and 1 GB of swap. The unit, the slice and the launcher (`/usr/local/lib/hexaship-ci-release/job`) belong to root.
 - A `release` kind in the minter: one single-use runner config waiting in `/var/lib/hexaship-ci-release/spool/release`, labels `self-hosted,hexaship-ci-release` and no others. The script installs and restarts the minter. Each runner takes one job and is gone. The GitHub login stays with you.
 - One fresh job container per job, nothing kept between jobs, with podman's default seccomp and capabilities, no device and nothing from the host mounted: a release build needs no nested containers. 4.5 GB, no swap; the install checks that the kernel has that limit on the container and stops if not.
-- Firewall rules as for the pull request user: no loopback (except DNS), no private or tailnet addresses.
+- Firewall rules as for the quick slots' user: no loopback (except DNS), no private or tailnet addresses.
 
 **What keeps everything else off it**
 1. The workflow runs on pushed tags `v*` only.
 2. The runner's own pre-job hook (`release/guard.sh`, inside the job image, not writable by jobs) refuses anything but job `release` of `.github/workflows/release.yml`, read from the pushed tag, on a push of a tag `v*` in this repository. A branch that writes its own workflow asking for this label is refused, and the hook kills the runner before any step.
-3. The pull request slots do not carry the label. Their guard (`fork-guard.sh`) also refuses `release.yml`, from the next time their job image is rebuilt (`host/install.sh`).
+3. The quick slots do not carry the label. Their guard (`fork-guard.sh`) also refuses `release.yml`, from the next time their job image is rebuilt (`host/install.sh`).
 
 **What it does not protect against**
 - Whoever can push a tag. The workflow that runs is the tagged commit's own, so its steps (and the "tag is on main" check, a guard against mistakes) can be edited in that commit, and it runs here with `contents: write`. The same goes for the code and Go dependencies that commit builds.
-- `contents: write` outside this slot. A branch can write its own workflow that asks for that permission and the pull request slots' label. This slot keeps the real release away from pull request code; it does not limit who can get such a token. That takes repository settings (who can push, tag rules).
-- An old tag whose `release.yml` still asks for `hexaship-ci` runs on the pull request slots until their image has the new guard.
+- `contents: write` outside this slot. A branch can write its own workflow that asks for that permission and the quick slots' label. This slot keeps the real release away from pull request code; it does not limit who can get such a token. That takes repository settings (who can push, tag rules).
+- An old tag whose `release.yml` still asks for `hexaship-ci` runs on the quick slots until their image has the new guard.
 - The kernel is shared with the host.
 - A branch can still queue jobs for the label. They are refused, but each one uses up the waiting runner, and a real release waits for the next.
 - The image store of `hxrelease` is writable by that user: whoever breaks out of a job container to it can replace the image for later jobs.
