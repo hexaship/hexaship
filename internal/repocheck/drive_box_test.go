@@ -71,3 +71,17 @@ func TestDriveInARealBox(t *testing.T) {
 		t.Fatalf("%v %q", err, log)
 	}
 }
+
+// The drive's boxes are told which repo they are for, so they get the hosts allowed for it. No box is made here.
+func TestDriveGivesTheBoxesTheRepo(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	got := ""
+	c := Checker{Source: driveFiles{core.ProfileFile: `{"test":"true"}`}, Jobs: freeJobs{},
+		Drive: func(_ context.Context, _, _, _ string, p core.Profile) TestRun {
+			got = p.Repo
+			return TestRun{Build: "none", Tests: "passed"}
+		}}
+	if _, err := c.TestDrive(context.Background(), "/repo", "acme/app", "main"); err != nil || got != "acme/app" {
+		t.Fatalf("%q %v", got, err)
+	}
+}

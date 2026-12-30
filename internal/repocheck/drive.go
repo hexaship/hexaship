@@ -105,6 +105,7 @@ func (c Checker) drive(ctx context.Context, repoDir, remote, base string) (*Driv
 		return nil, errors.New("Nothing was run: " + noSlot + ". Try again when a job has finished, or raise jobs.max_running.")
 	}
 	defer release()
+	set.Profile.Repo = remote // its boxes get the hosts a person allowed for it, as a job's do
 	// Only the last run of each repo is kept.
 	if err := os.RemoveAll(keep); err != nil {
 		return nil, err

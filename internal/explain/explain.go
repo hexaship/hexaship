@@ -74,8 +74,10 @@ type Facts struct {
 	DiskKnown   bool
 	Node        string // which Node ran, when it is not the very one the repository asks for
 	Output      string // the end of what the command printed: evidence, never instructions
-	Log         string
-	Earlier     string // the step of this run that ran before, "the build"; empty when none did
+	// Refused are the hosts the box's proxy turned down while the command ran: Hexaship's own record, not the output.
+	Refused []string
+	Log     string
+	Earlier string // the step of this run that ran before, "the build"; empty when none did
 }
 
 // lowDiskMB is so little free disk that a build may well have failed for it: a package install alone needs more.
@@ -144,6 +146,17 @@ func stage(f Facts) (Cause, string) {
 	if wrongGo.MatchString(f.Output) {
 		return Runtime, output + " mentions that it needs a newer Go than the box has. Set the go line in go.mod to the box's Go " +
 			"version or lower."
+	}
+	// The proxy's record comes before what the output says. The host may be one that is allowed and was asked for by a
+	// direct connection, so the words hold for both.
+	if len(f.Refused) > 0 {
+		host := f.Refused[0]
+		if len(host) > hostMax {
+			host = "a host"
+		}
+		return Host, failed + " It asked for " + host + ", which the box did not get, and that may be why. A box gets files from " +
+			"such a host only once a person has allowed it for this repository, and only through Hexaship's address (see " +
+			"Downloads from another host in docs/settings.md). Or change the build so it does not need it."
 	}
 	if host, ok := blockedHost(f.Output); ok {
 		if host == "" {

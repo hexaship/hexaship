@@ -567,6 +567,9 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		if errors.As(err, &exit) {
 			f.Exit = exit.ExitCode()
 		}
+		for _, b := range blocks.List() {
+			f.Refused = append(f.Refused, b.Host)
+		}
 		if oom {
 			r.res.OutOfMemory = boxsize.OutOfMemory(name, r.memory, r.free)
 			f.OutOfMemory = r.res.OutOfMemory

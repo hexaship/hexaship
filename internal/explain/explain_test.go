@@ -182,3 +182,17 @@ func TestLineIsAllOfItOnOneLine(t *testing.T) {
 		t.Fatal(len([]rune(got)))
 	}
 }
+
+// The proxy's own record names the host, whatever the output says; a cause read more exactly still comes first.
+func TestARefusedHostFromTheProxysRecord(t *testing.T) {
+	f := Stage(Facts{Stage: "build", Exit: 1, Output: "Error: something went wrong", Refused: []string{"files.example.com"}})
+	for _, want := range []string{"The build failed (exit 1).", "asked for files.example.com", "Downloads from another host"} {
+		if f.Cause != Host || !strings.Contains(f.Text, want) {
+			t.Errorf("%s, lacks %q: %s", f.Cause, want, f.Text)
+		}
+	}
+	f = Stage(Facts{Stage: "tests", Exit: 1, Output: "go.mod requires go >= 9.9", Refused: []string{"files.example.com"}})
+	if f.Cause != Runtime {
+		t.Errorf("%s: %s", f.Cause, f.Text)
+	}
+}

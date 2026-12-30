@@ -15,6 +15,7 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/box/boxtest"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 // The slow proof reads the sample app's six versions and their checks from where the person keeps them.
@@ -347,5 +348,8 @@ func TestARealBuildNotesABlockedHost(t *testing.T) {
 	code, out, r, _ := inDir(t, t.TempDir(), p, "")
 	if code != 1 || r.Build != "failed" || len(r.BlockedHosts) != 1 || r.BlockedHosts[0].Host != "files.acme.dev" || r.BlockedHosts[0].Step != "build" {
 		t.Fatalf("code %d, %+v\n%s", code, r, out)
+	}
+	if r.Why == nil || r.Why.Cause != explain.Host || !strings.Contains(r.Why.Text, "asked for files.acme.dev") {
+		t.Fatalf("the reason does not come from the proxy's record: %+v", r.Why)
 	}
 }
