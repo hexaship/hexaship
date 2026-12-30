@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -66,6 +67,9 @@ func TestHappyPath(t *testing.T) {
 	}
 	if p := h.Agents.Requests()[0].Prompt; !strings.Contains(p, "do not push") || !strings.Contains(p, "add the thing") {
 		t.Fatalf("builder prompt: %s", p)
+	}
+	if m := h.Agents.Requests()[0].Model; m != "claude-sonnet-5-5" { // the builder role's model, by default the pinned Sonnet
+		t.Fatalf("builder model %q", m)
 	}
 	j, err := h.Eng.Approve(ctx, j.ID, "head1ab", "person", "looks right")
 	if err != nil {
@@ -905,7 +909,8 @@ func TestPlanningWorksOnACleanCopy(t *testing.T) {
 	j = advance(t, h, j.ID)
 	want(t, j, core.NeedsYou, core.NeedApproval)
 	dir := filepath.Join(core.Home(), "work", j.ID+".plan")
-	if len(h.Work.Exports) != 1 || h.Work.Exports[0] != dir || seen != dir {
+	plans := slices.DeleteFunc(slices.Clone(h.Work.Exports), func(d string) bool { return strings.HasSuffix(d, ".rules") }) // the repo's rules are read from main too
+	if len(plans) != 1 || plans[0] != dir || seen != dir {
 		t.Fatalf("exports %v, planner saw %q", h.Work.Exports, seen)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -1168,7 +1173,8 @@ func TestStopAllDropsEveryJobBeforeAnyTicket(t *testing.T) {
 	}
 }
 
-// The tool setup saved builds, and reviews or not as saved; a choice that is not ready, or not valid, falls back to the old rule.
+// The roles chosen (or the older agents choice) build, review and plan; a choice that is not ready falls back to the old rule,
+// and with no valid choice Claude does all three, reviewing on another model.
 func TestStartUsesTheChosenAgents(t *testing.T) {
 	for _, c := range []struct {
 		name            string
@@ -1176,8 +1182,19 @@ func TestStartUsesTheChosenAgents(t *testing.T) {
 		file            string
 		named           string
 		builder, review string
+		planner         string // empty: the builder
 	}{
-		{name: "no choice", have: []string{"claude", "codex"}, builder: "claude", review: "codex"},
+		{name: "no choice", have: []string{"claude", "codex"}, builder: "claude", review: "claude"},
+		{name: "roles", have: []string{"claude", "codex"}, file: `{"roles":{"planner":{"tool":"codex"},"builder":{"tool":"claude","model":"sonnet"},"reviewer":{"tool":"codex"}}}`,
+			builder: "claude", review: "codex", planner: "codex"},
+		{name: "roles, same tool reviews", have: []string{"claude", "codex"}, file: `{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude","model":"opus"}}}`,
+			builder: "claude", review: "claude"},
+		{name: "roles, no reviewer", have: []string{"claude"}, file: `{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"none"}}}`,
+			builder: "claude"},
+		{name: "roles, planner not ready", have: []string{"claude"}, file: `{"roles":{"planner":{"tool":"codex"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude","model":"opus"}}}`,
+			builder: "claude", review: "claude"},
+		{name: "roles win over the older choice", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"},"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"codex"}}}`,
+			builder: "claude", review: "codex"},
 		{name: "no choice, codex only", have: []string{"codex"}, builder: "codex"},
 		{name: "codex alone", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"}}`, builder: "codex"},
 		{name: "claude alone", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"claude","reviewer":"none"}}`, builder: "claude"},
@@ -1186,7 +1203,8 @@ func TestStartUsesTheChosenAgents(t *testing.T) {
 		{name: "chosen tool not ready", have: []string{"claude"}, file: `{"agents":{"builder":"codex","reviewer":"none"}}`, builder: "claude"},
 		{name: "reviewer not ready", have: []string{"claude"}, file: `{"agents":{"builder":"claude","reviewer":"codex"}}`, builder: "claude"},
 		{name: "named for the job wins", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"}}`, named: "claude", builder: "claude", review: "codex"},
-		{name: "invalid", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"gemini","reviewer":"none"}}`, builder: "claude", review: "codex"},
+		{name: "invalid", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"gemini","reviewer":"none"}}`, builder: "claude", review: "claude"},
+		{name: "invalid roles, older choice used", have: []string{"claude", "codex"}, file: `{"agents":{"builder":"codex","reviewer":"none"},"roles":{"builder":{"tool":"gemini"}}}`, builder: "codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := enginetest.New(t)
@@ -1200,8 +1218,11 @@ func TestStartUsesTheChosenAgents(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if j.Builder != c.builder || j.Reviewer != c.review {
-				t.Fatalf("builder %q reviewer %q, want %q and %q", j.Builder, j.Reviewer, c.builder, c.review)
+			if c.planner == "" {
+				c.planner = c.builder
+			}
+			if j.Builder != c.builder || j.Reviewer != c.review || j.Planner != c.planner {
+				t.Fatalf("builder %q reviewer %q planner %q, want %q, %q and %q", j.Builder, j.Reviewer, j.Planner, c.builder, c.review, c.planner)
 			}
 		})
 	}

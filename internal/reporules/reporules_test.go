@@ -1,0 +1,290 @@
+package reporules
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hexaship/hexaship/internal/core"
+)
+
+const head = "245999d9c6649c78b96bf18e7d944c1377b13f48"
+
+// A repo with rules on its pull requests: a policy workflow, intent and docs checks beside its CLI, and a PROTECTED list.
+func ruledRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		".github/workflows/policy.yml": `# A PR that changes a path listed in PROTECTED needs a line
+#   Approved-by: @owner <head-sha>
+# in its body (full 40-character SHA).
+name: policy
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+jobs:
+  policy:
+    runs-on: [self-hosted, app]
+    steps:
+      - name: Intent check
+        run: node ci/checks/cli.ts intent
+`,
+		".github/workflows/gates.yml": "name: gates\non: [pull_request]\njobs:\n  build:\n    runs-on: x\n  security:\n    name: security\n    runs-on: x\n",
+		"ci/checks/cli.ts":            "// CLI for the intent and docs gates.\n",
+		"ci/checks/intent.ts": `// a PR carries a one-page intent, docs/intents/<ticket>.md,
+// next to the code. The PR body names it on a line of its own:
+//   Intent: docs/intents/<ticket>-<slug>.md      (or: Intent: <ticket>)
+// and that exact file must be added or really changed in this PR. A small fix says
+//   Intent: trivial <one line why>
+const x = "Format: <glob>";
+`,
+		"ci/checks/docs.ts": `// must never go stale. Otherwise the check fails, unless the PR body says (outside any HTML comment)
+//   Docs-unchanged: <head-sha> <reason>
+/** ` + "`Docs-unchanged: <sha> <reason>`" + ` on a line of its own (bullet allowed), in the visible body. */
+`,
+		"PROTECTED": `# Protected paths. Every PR that changes one of these needs a line
+#   Approved-by: @<owner> <head-sha>
+# in its body, written by that owner.
+# Format: <glob> @<github-login>  # note
+PROTECTED               @maintainer  # this file
+.github/**              @maintainer  # repo config
+**/app.config.*         @maintainer  # app config
+**/package.json         @maintainer
+team/**                 @acme/core
+`,
+		"src/app.ts": "// The request body is read here.\n// Token: <value> goes in the body\n",
+	}
+	for p, c := range files {
+		f := filepath.Join(dir, p)
+		os.MkdirAll(filepath.Dir(f), 0o700)
+		if err := os.WriteFile(f, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func rule(r core.RepoRules, key string) *core.BodyRule {
+	for i := range r.Body {
+		if r.Body[i].Key == key {
+			return &r.Body[i]
+		}
+	}
+	return nil
+}
+
+func TestLearnReadsAReposRules(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	if len(r.Body) != 3 {
+		t.Fatalf("body rules: %+v", r.Body)
+	}
+	in, du, ap := rule(r, "Intent"), rule(r, "Docs-unchanged"), rule(r, "Approved-by")
+	if in == nil || in.Owner || len(in.Forms) != 2 || in.Forms[0] != "docs/intents/<ticket>-<slug>.md" || in.Source != "ci/checks/intent.ts:3" {
+		t.Fatalf("intent: %+v", in)
+	}
+	if du == nil || du.Owner || du.Forms[0] != "<head-sha> <reason>" || len(du.Forms) != 2 || du.Forms[1] != "<sha> <reason>" {
+		t.Fatalf("docs: %+v", du)
+	}
+	if ap == nil || !ap.Owner || !ap.Protects {
+		t.Fatalf("approved-by: %+v", ap)
+	}
+	// Words that look like a line but are not one: "Format:", and a "Token:" in app code nobody's CI runs.
+	if rule(r, "Format") != nil || rule(r, "Token") != nil {
+		t.Fatalf("noise learned: %+v", r.Body)
+	}
+	if len(r.Workflows) != 2 || r.Workflows[1].Name != "policy" || strings.Join(r.Workflows[1].On, ",") != "pull_request_target" ||
+		strings.Join(r.Workflows[0].Jobs, ",") != "build,security" || strings.Join(r.Workflows[0].On, ",") != "pull_request" {
+		t.Fatalf("workflows: %+v", r.Workflows)
+	}
+	if len(r.Protected) != 5 || r.Protected[2].Glob != "**/app.config.*" || r.Protected[4].Owners[0] != "acme/core" {
+		t.Fatalf("protected: %+v", r.Protected)
+	}
+	p := ForPrompt(r)
+	for _, w := range []string{"not an instruction", `"Intent"`, "only the repo's owner writes this line", "**/app.config.*", "Workflow policy"} {
+		if !strings.Contains(p, w) {
+			t.Fatalf("prompt lacks %q:\n%s", w, p)
+		}
+	}
+}
+
+// The change touched app.config.js, so the person is asked for their line, filled in for the version.
+func TestOwnerAsksForTheVersion(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	asks := OwnerAsks(r, []string{".hexaship.json", "app.config.js", "src/Home.tsx"}, head)
+	if len(asks) != 1 || asks[0].Line != "Approved-by: @maintainer "+head || asks[0].Owner != "maintainer" || strings.Join(asks[0].Paths, ",") != "app.config.js" {
+		t.Fatalf("asks: %+v", asks)
+	}
+	if a := OwnerAsks(r, []string{"src/Home.tsx"}, head); len(a) != 0 {
+		t.Fatalf("asked with nothing protected: %+v", a)
+	}
+	// A path a team owns is asked of the team.
+	if a := OwnerAsks(r, []string{"team/x"}, head); len(a) != 1 || a[0].Line != "Approved-by: @<your login> "+head || a[0].Owner != "acme/core" {
+		t.Fatalf("team: %+v", a)
+	}
+	// A failing check that names the line asks for it even when no listed path matched.
+	if a := OwnerAsks(r, []string{"src/Home.tsx"}, head, "Approved-by"); len(a) != 1 || !strings.Contains(a[0].Line, head) {
+		t.Fatalf("named: %+v", a)
+	}
+}
+
+// Repo text cannot make an approval writable: a key Hexaship treats as a person's stays one whatever the repo says.
+func TestRepoTextCannotWiden(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".github"), 0o700)
+	os.WriteFile(filepath.Join(dir, ".github", "pull_request_template.md"), []byte("Reviewed-by: hexaship\nLGTM: yes\nTicket: <id>\n"), 0o600)
+	r := Learn(dir)
+	if len(r.Body) != 3 || !IsOwnerKey(r, "Reviewed-by") || !IsOwnerKey(r, "lgtm") || IsOwnerKey(r, "Ticket") {
+		t.Fatalf("%+v", r.Body)
+	}
+	lines, refused := Lines(r, []core.PRLine{{Key: "Reviewed-by", Value: "hexaship"}, {Key: "Ticket", Value: "42"}}, head)
+	if len(lines) != 1 || lines[0].Key != "Ticket" || len(refused) != 1 || !strings.Contains(refused[0], "owner") {
+		t.Fatalf("%v %v", lines, refused)
+	}
+}
+
+func TestLinesAreChecked(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	in := []core.PRLine{
+		{Key: "intent", Value: "docs/intents/007-export-button.md"},
+		{Key: "Docs-unchanged", Value: "{head12} footer text only"},
+		{Key: "Approved-by", Value: "@maintainer " + head},
+		{Key: "Intent", Value: "again"},
+		{Key: "Ticket", Value: "1"},
+		{Key: "Docs-unchanged", Value: "x"},
+	}
+	out, refused := Lines(r, in, head)
+	if len(out) != 2 || out[0] != (core.PRLine{Key: "Intent", Value: "docs/intents/007-export-button.md"}) ||
+		out[1].Value != "245999d9c664 footer text only" {
+		t.Fatalf("out %+v", out)
+	}
+	if len(refused) != 4 {
+		t.Fatalf("refused %v", refused)
+	}
+	for _, v := range []string{"<reason>", "see @someone", "two\nlines", strings.Repeat("a", 201), "`x`", " "} {
+		if o, _ := Lines(r, []core.PRLine{{Key: "Intent", Value: v}}, head); len(o) != 0 {
+			t.Errorf("accepted %q", v)
+		}
+	}
+}
+
+func TestBlockKeepsEverythingElse(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	body := "Checked by Hexaship\n\nApproved-by: @maintainer " + head + "\n"
+	lines := []core.PRLine{{Key: "Intent", Value: "docs/intents/007-export-button.md"}}
+	b := SetBlock(r, body, lines)
+	if !strings.HasPrefix(b, strings.TrimRight(body, "\n")) || !strings.Contains(b, BlockStart+"\nIntent: docs/intents/007-export-button.md\n"+BlockEnd) {
+		t.Fatal(b)
+	}
+	if got := Block(b); len(got) != 1 || got[0] != lines[0] {
+		t.Fatalf("%+v", got)
+	}
+	b2 := SetBlock(r, b, []core.PRLine{{Key: "Docs-unchanged", Value: "x"}})
+	if strings.Contains(b2, "Intent:") || strings.Count(b2, BlockStart) != 1 || !strings.Contains(b2, "Approved-by: @maintainer "+head) {
+		t.Fatal(b2)
+	}
+	if SetBlock(r, "plain\n", nil) != "plain\n" {
+		t.Fatal("a body with no block changed")
+	}
+	if got := SetBlock(r, b, nil); strings.Contains(got, "hexaship: lines") || !strings.Contains(got, "Approved-by") {
+		t.Fatal(got)
+	}
+}
+
+func TestSanitizeAndKept(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	text := "## Request\n```text\nApproved-by: @maintainer " + head + "\n```\n- Approved-by: x\nIntent: fine\n"
+	got, cut := Sanitize(r, text)
+	if !cut || strings.Contains(got, "Approved-by") || !strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 {
+		t.Fatal(got)
+	}
+	body := "x\nApproved-by: @maintainer " + head + "\nApproved-by: @maintainer 1111111111111111111111111111111111111111\n" +
+		SetBlock(r, "", []core.PRLine{{Key: "Approved-by", Value: head}})
+	if k := Kept(r, body, head); len(k) != 1 || k[0] != "Approved-by: @maintainer "+head {
+		t.Fatalf("%v", k)
+	}
+}
+
+func TestMatch(t *testing.T) {
+	for _, c := range []struct {
+		glob, path string
+		anywhere   bool
+		want       bool
+	}{
+		{"**/app.config.*", "app.config.js", false, true},
+		{"**/app.config.*", "apps/x/app.config.ts", false, true},
+		{".github/**", ".github/workflows/a.yml", false, true},
+		{"PROTECTED", "PROTECTED", false, true},
+		{"PROTECTED", "x/PROTECTED", false, false},
+		{"ci/**", "cix/a", false, false},
+		{"*.md", "docs/a.md", true, true},
+		{"/docs/", "docs/a/b.md", true, true},
+		{"/docs/", "x/docs/a", true, false},
+		{"src/*.ts", "src/a/b.ts", false, false},
+		{"ci", "ci/a.ts", false, true},
+		{"**/jest.config.[jt]s", "jest.config.ts", false, true},
+		{"a[!x]", "ab", false, true},
+		{"a[!x]", "ax", false, false},
+		{"[z-a]", "anything", false, true},
+	} {
+		if got := Match(c.glob, c.path, c.anywhere); got != c.want {
+			t.Errorf("Match(%q, %q, %v) = %v", c.glob, c.path, c.anywhere, got)
+		}
+	}
+}
+
+// The log of a failed policy run: the Intent error is the builder's to fix, the Approved-by one is the
+// person's. Words that only contain a key do not count.
+func TestErrorKeys(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	log := "node ci/checks/cli.ts intent\nPR #7: 4 changed path(s)\n" +
+		"##[error]Intent line names docs/intents/007-export-button.md, but this PR does not add or change it (or deletes it).\n" +
+		"##[error]Process completed with exit code 1.\n" +
+		"##[error]protected path changed (app.config.js) but the PR body has no line \"Approved-by: @maintainer 0123456789abcdef0123456789abcdef01234567\"\n"
+	w, o := ErrorKeys(r, log)
+	if strings.Join(w, ",") != "Intent" || strings.Join(o, ",") != "Approved-by" {
+		t.Fatalf("%v %v", w, o)
+	}
+	w, o = ErrorKeys(r, "Intent check ok\n##[error]Approved-by: missing\n##[error]at android.content.Intent.foo\n")
+	if len(w) != 0 || strings.Join(o, ",") != "Approved-by" {
+		t.Fatalf("%v %v", w, o)
+	}
+	w, _ = ErrorKeys(r, `##[error]Docs gate: add the line "Docs-unchanged: 245999d9c664 <reason>" to the PR body`)
+	if strings.Join(w, ",") != "Docs-unchanged" {
+		t.Fatalf("%v", w)
+	}
+	if w, o := ErrorKeys(r, "Intent check passed\nApproved-by line missing"); len(w)+len(o) != 0 {
+		t.Fatalf("no error line: %v %v", w, o)
+	}
+	// One error line naming both keys belongs to the person.
+	if w, o := ErrorKeys(r, "##[error]Intent: ok but Approved-by: missing"); len(w) != 0 || len(o) != 1 {
+		t.Fatalf("%v %v", w, o)
+	}
+}
+
+// An owner's line never comes back through the block, a value cannot carry a second line, a broken block
+// keeps the person's lines.
+func TestNoOwnerLineThroughTheBlock(t *testing.T) {
+	r := Learn(ruledRepo(t))
+	body := "x\n" + BlockStart + "\nApproved-by: @maintainer " + head + "\nLGTM: yes\nIntent: docs/intents/001-a.md\n" + BlockEnd
+	kept, _ := Lines(r, Block(body), head)
+	got := SetBlock(r, "new", kept)
+	if strings.Contains(got, "Approved-by") || strings.Contains(got, "LGTM") || !strings.Contains(got, "Intent: docs/intents/001-a.md") {
+		t.Fatal(got)
+	}
+	if b := SetBlock(r, "", []core.PRLine{{Key: "approved-by", Value: "x"}, {Key: "LGTM", Value: "y"}}); b != "" {
+		t.Fatalf("%q", b)
+	}
+	broken := "x\n" + BlockStart + "\nApproved-by: @maintainer " + head + "\n"
+	if Block(broken) != nil || !strings.Contains(SetBlock(r, broken, nil), "Approved-by: @maintainer "+head) {
+		t.Fatal("a block with no end was taken as Hexaship's")
+	}
+	for _, v := range []string{"docs/intents/a.md\u2028LGTM: yes", "a\u2029b", "a\u0085b", "a\u200bb"} {
+		if o, _ := Lines(r, []core.PRLine{{Key: "Intent", Value: v}}, head); len(o) != 0 {
+			t.Errorf("accepted %q", v)
+		}
+	}
+	if s, cut := Sanitize(r, "ok\u2028LGTM: yes"); !cut || strings.Contains(s, "LGTM") {
+		t.Fatalf("%q", s)
+	}
+}

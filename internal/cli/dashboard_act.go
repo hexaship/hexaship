@@ -21,6 +21,7 @@ import (
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/github"
 	"github.com/hexaship/hexaship/internal/mcp"
+	"github.com/hexaship/hexaship/internal/models"
 )
 
 // read takes the one JSON object of a request into v, refusing what it does not know.
@@ -238,20 +239,80 @@ func (d *dash) showSettings(w http.ResponseWriter, r *http.Request) {
 		"approve_for_me": d.forMeShown(r.Context()),
 		"numbers": map[string]int{"jobs.max_running": s.Jobs.MaxRunning, "box.cpus": s.Box.CPUs, "box.memory_mb": s.Box.MemoryMB,
 			"box.timeout_minutes": s.Box.TimeoutMinutes},
-		"models": map[string]string{"claude": s.Models.Claude, "codex": s.Models.Codex}})
+		"models": map[string]string{"claude": s.Models.Claude, "codex": s.Models.Codex},
+		"roles":  rolesShown(s)})
+}
+
+// rolesShown is who plans, builds and reviews, with what a picker offers for each, for the Settings page. The model lists are
+// the kept ones: reading them live is POST /api/models, which the page asks for.
+func rolesShown(s core.Settings) map[string]any {
+	r, saved := s.RolesFrom()
+	claude, codex := models.Cached("claude"), models.Cached("codex")
+	return map[string]any{"saved": saved, "planner": r.Planner, "builder": r.Builder, "reviewer": r.Reviewer,
+		// What each role runs with now: its own soul, else the default. A role's own "soul" is there only when one was chosen,
+		// so a page that posts the roles back unchanged does not fix today's default text into the settings.
+		"souls_now": soulsNow(r),
+		"says":      rolesLine(r),
+		"tools":     map[string][]string{"planner": {"claude", "codex"}, "builder": {"claude", "codex"}, "reviewer": {"claude", "codex", "none"}},
+		"models":    map[string][]core.Choice{"claude": claude.Choices, "codex": codex.Choices},
+		"lists":     map[string]models.List{"claude": claude, "codex": codex},
+		"souls": map[string][]core.Soul{"planner": core.PresetSouls("planner"), "builder": core.PresetSouls("builder"),
+			"reviewer": core.PresetSouls("reviewer")},
+		"soul_limits": map[string]int{"name": core.SoulNameMax, "text": core.SoulTextMax}}
+}
+
+// soulsNow is what each role works by now; no reviewer's when the builder reviews its own work.
+func soulsNow(r core.Roles) map[string]core.Soul {
+	out := map[string]core.Soul{"planner": r.Planner.SoulOf("planner"), "builder": r.Builder.SoulOf("builder")}
+	if r.Reviewer.Tool != "none" {
+		out["reviewer"] = r.Reviewer.SoulOf("reviewer")
+	}
+	return out
+}
+
+// listModels reads the model lists live, or again with {"refresh": true}, for the Settings page's pickers.
+func (d *dash) listModels(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Refresh bool `json:"refresh"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	get := d.app.Models
+	if get == nil {
+		get = func(_ context.Context, tool string, _ bool) models.List { return models.Cached(tool) }
+	}
+	out := map[string]models.List{}
+	for _, tool := range []string{"claude", "codex"} {
+		out[tool] = get(r.Context(), tool, in.Refresh)
+	}
+	reply(w, http.StatusOK, map[string]any{"lists": out})
 }
 
 func (d *dash) saveSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Numbers map[string]int    `json:"numbers"`
 		Models  map[string]string `json:"models"`
+		Roles   *core.Roles       `json:"roles"`
 	}
 	if !read(w, r, &in) {
 		return
 	}
+	if in.Roles != nil {
+		if err := in.Roles.Check(); err != nil {
+			fail(w, http.StatusBadRequest, "Not saved: "+err.Error()+".")
+			return
+		}
+	}
 	if err := core.SaveSettings(in.Numbers, in.Models); err != nil {
 		fail(w, http.StatusBadRequest, "Not saved: "+err.Error()+".")
 		return
+	}
+	if in.Roles != nil {
+		if err := core.SaveRoles(*in.Roles); err != nil {
+			fail(w, http.StatusBadRequest, "Not saved: "+err.Error()+".")
+			return
+		}
 	}
 	reply(w, http.StatusOK, map[string]any{"message": "Saved. Jobs started from now on use it."})
 }

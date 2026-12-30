@@ -128,3 +128,57 @@ func TestAgentChoice(t *testing.T) {
 		}
 	}
 }
+
+// Roles: an older choice of agents and models runs as it did, saved roles win, a bad one is dropped, and saving keeps the older
+// key in step for a Hexaship from before roles.
+func TestRoles(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	if r, saved := ReadSettings().RolesFrom(); saved || !r.Equal(DefaultRoles()) || r.Builder.Model != "claude-sonnet-5-5" || r.Reviewer.Model != "claude-opus-5-5" {
+		t.Fatalf("%+v %v", r, saved)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(Home(), "config.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"agents":{"builder":"codex","reviewer":"claude"},"models":{"claude":"m1","codex":"m2"}}`)
+	r, saved := ReadSettings().RolesFrom()
+	if want := (Roles{Role{Tool: "codex", Model: "m2"}, Role{Tool: "codex", Model: "m2"}, Role{Tool: "claude", Model: "m1"}}); !saved || !r.Equal(want) {
+		t.Fatalf("%+v", r)
+	}
+	write(`{"agents":{"builder":"claude"}}`) // no reviewer named: the engine gives it to the other tool
+	if r, _ := ReadSettings().RolesFrom(); r.Reviewer.Tool != "" || r.Builder.Tool != "claude" {
+		t.Fatalf("%+v", r)
+	}
+	for _, bad := range []string{
+		`{"roles":{"planner":{"tool":"gemini"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"codex","model":"opus"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":""}}}`,
+		`{"roles":{"planner":{"tool":"none"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+		`{"roles":{"planner":{"tool":"claude"},"builder":{"tool":"claude"},"reviewer":{"tool":"none","model":"x"}}}`,
+		`{"roles":{"planner":{"tool":"claude","model":"a b"},"builder":{"tool":"claude"},"reviewer":{"tool":"claude"}}}`,
+	} {
+		write(bad)
+		if r, saved := ReadSettings().RolesFrom(); saved || !r.Equal(DefaultRoles()) || CheckSettings() == nil {
+			t.Fatalf("%s: %+v %v", bad, r, saved)
+		}
+	}
+	write(`{"box":{"cpus":3},"agents":{"builder":"codex","reviewer":"none"}}`)
+	own := Roles{Role{Tool: "claude", Model: "opus"}, Role{Tool: "claude", Model: "sonnet"}, Role{Tool: "claude", Model: "claude-opus-5-6"}}
+	if err := SaveRoles(own); err != nil {
+		t.Fatal(err)
+	}
+	s := ReadSettings()
+	if r, saved := s.RolesFrom(); !saved || !r.Equal(own) || s.Agents != (AgentChoice{"claude", ""}) || s.Box.CPUs != 3 || CheckSettings() != nil {
+		t.Fatalf("%+v %+v", r, s)
+	}
+	if RoleModel("reviewer", "claude") != "claude-opus-5-6" || RoleModel("planner", "claude") != "opus" || RoleModel("reviewer", "codex") != "" {
+		t.Fatal("RoleModel")
+	}
+	if err := SaveRoles(Roles{Role{Tool: "claude", Model: ""}, Role{Tool: "codex", Model: "opus"}, Role{Tool: "none", Model: ""}}); err == nil {
+		t.Fatal("saved Codex on a Claude model")
+	}
+	if !(Role{Tool: "claude", Model: ""}).Same(Role{Tool: "claude", Model: DefaultSonnet}) || (Role{Tool: "claude", Model: "sonnet"}).Same(Role{Tool: "claude", Model: "opus"}) {
+		t.Fatal("Same")
+	}
+}

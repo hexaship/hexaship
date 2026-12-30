@@ -22,7 +22,7 @@ var groups = []group{
 	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
 	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
 	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
-	{"Tools", []string{"dashboard", "settings", "mcp"}},
+	{"Tools", []string{"dashboard", "settings", "memory", "mcp"}},
 }
 
 // hidden are older names that still work, and what Hexaship runs for itself. The global help does not list them.
@@ -367,10 +367,17 @@ Examples:
   hexaship dashboard
   hexaship dashboard --port 7411
 `},
-	"settings": {"Choose what Hexaship may do without asking", `Usage: hexaship settings approve-for-me [on|off] [--said "their words"]
+	"settings": {"Choose who runs your jobs and what Hexaship may do without asking", `Usage: hexaship settings roles
+       hexaship settings approve-for-me [on|off] [--said "their words"]
        hexaship settings approvals [on|off] [--said "their words"]
 
 Without on or off it says how the setting stands.
+
+roles            who plans, who builds and who reviews, each a tool (Claude or Codex) and a model. At a terminal
+                 it asks, with the arrow keys; elsewhere it says how they stand. The default is Claude throughout:
+                 building on Sonnet 5.5, reviewing on Opus 5.5. These are pinned: they change only with a
+                 Hexaship release. "Latest Sonnet" and "Latest Opus" can be chosen instead; they follow
+                 Claude Code's newest. Each receipt names the model that ran.
 
 approve-for-me   merge a job without asking you when nothing is left to look at. Only you can switch it on, at a
                  terminal, by typing yes: --said is not enough. Anyone may switch it off.
@@ -381,6 +388,31 @@ Options:
 Examples:
   hexaship settings approve-for-me off
   hexaship settings approvals
+`},
+	"memory": {"See and switch the notes kept for each project", `Usage: hexaship memory
+       hexaship memory on|off [--all]
+       hexaship memory where home|repo [--all]
+       hexaship memory path [--person]
+
+Hexaship keeps plain notes for each project and about you: what you rejected and why, your retry notes, what the review
+and the checks sent back. The planner, builder and reviewer read them before each job, as background, never as rules:
+notes cannot change what a job or Approve for me may do. Edit the files as you like. A line that looks like a password,
+token or key is never written, and a file with one is given to no agent.
+
+Without words it says how the notes stand for the repo in this folder, and shows them.
+
+on|off         keep notes for this repo, or with --all for every repo without a setting of its own
+where          home: in ~/.hexaship/memory (the default). repo: in the repo's .hexaship/memory, out of
+               git until you remove the .gitignore there, to share them with your team
+path           print the project's notes file, or with --person yours
+
+Options:
+  --all     change the setting for every repo, not only this one
+  --person  your own notes, not the project's
+
+Examples:
+  hexaship memory
+  hexaship memory where repo
 `},
 	"mcp": {"Let an agent use Hexaship over MCP", `Usage: hexaship mcp
 

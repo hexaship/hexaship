@@ -27,8 +27,10 @@ type Settings struct {
 		Claude string `json:"claude"`
 		Codex  string `json:"codex"`
 	} `json:"models"`
-	Agents       AgentChoice  `json:"agents"`
+	Agents       AgentChoice  `json:"agents"` // the choice before roles; read only when there are no roles
+	Roles        *Roles       `json:"roles"`
 	ApproveForMe ApproveForMe `json:"approve_for_me"`
+	Memory       Memory       `json:"memory"`
 }
 
 // AgentChoice is which coding tool runs jobs, chosen in `hexaship setup`. Empty means no choice: the builder is claude when it is
@@ -208,6 +210,25 @@ func readSettings() (Settings, error) {
 			err = bad
 		}
 		s.Agents = AgentChoice{}
+	}
+	if s.Roles != nil {
+		if bad := s.Roles.dropBadSouls(); bad != nil { // a bad soul costs only itself: tools, models and the other souls stay
+			if err == nil {
+				err = bad
+			}
+		}
+		if bad := s.Roles.Check(); bad != nil {
+			if err == nil {
+				err = bad
+			}
+			s.Roles = nil
+		}
+	}
+	if bad := s.Memory.check(); bad != nil {
+		if err == nil {
+			err = bad
+		}
+		s.Memory = Memory{Off: true} // a section that cannot be read keeps nothing rather than guessing
 	}
 	if a := s.ApproveForMe; a.On && !a.Active() && err == nil {
 		err = errors.New("approve_for_me has no words of yours with a date that has come, so it is off; switch it on with `hexaship settings approve-for-me on`")

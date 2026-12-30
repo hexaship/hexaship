@@ -59,6 +59,7 @@ func TestInitAndSetupUseTheSameStyle(t *testing.T) {
 	s.app.In = strings.NewReader("y\n")
 	s.code(0, "setup")
 	want := `✓ Claude sign-in  already saved
+✓ Agents          Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5
 ✓ Repository      acme/app, in ` + s.repo + `
 ✓ GitHub login    already chosen (own)
 

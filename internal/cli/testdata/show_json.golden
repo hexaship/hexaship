@@ -39,6 +39,7 @@
     ],
     "builder": "claude (its own default model)",
     "reviewer": "codex (its own default model)",
+    "builder_profile": "Small diffs",
     "review": "passed",
     "rerun": [
       "hexaship retry j1  (checks it again, in boxes)",

@@ -157,7 +157,7 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 	if err != nil {
 		return s, err
 	}
-	p, err := a.Eng.Planner.Profile(ctx, r.top, r.base, have[0])
+	p, err := a.Eng.Planner.Profile(ctx, r.top, r.base, core.PlannerTool(have))
 	if err != nil {
 		return s, noProposal(err)
 	}

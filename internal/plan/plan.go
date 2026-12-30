@@ -29,6 +29,19 @@ func tool(t string) string {
 	return "claude"
 }
 
+// planner is the tool that plans the job: the one chosen at its start, else, on a job from before roles, its builder.
+func planner(j *core.Job) string {
+	if j.Planner != "" {
+		return tool(j.Planner)
+	}
+	return tool(j.Builder)
+}
+
+// planReq is a request to the planner of the job, on the planner's model.
+func planReq(t string) core.AgentRequest {
+	return core.AgentRequest{Tool: t, Model: core.RoleModel("planner", t)}
+}
+
 // ask runs a read-only call and hands the JSON answer to parse. A rejected answer gets one more try
 // with the reason added to the prompt.
 func (p *Planner) ask(ctx context.Context, req core.AgentRequest, parse func(json.RawMessage) error) error {
@@ -152,6 +165,15 @@ The person's request:
 		}
 		b.WriteString("With these answers the questions list should now be empty unless something genuinely new blocks the work.\n")
 	}
+	if j.Rules != "" {
+		b.WriteString("\n" + j.Rules)
+		b.WriteString(`Plan for these rules: when one asks for a file in the change (an intent page, a changelog entry), make writing it a step. Hexaship writes the description lines itself after the build; never plan to write an owner's line. Meet the request without changing protected paths or the pipeline when you can; when it really needs one, say so in touches and risk, and say which in the summary.
+`)
+	}
+	if j.Memory != "" {
+		b.WriteString("\n" + j.Memory)
+	}
+	b.WriteString(core.SoulPrompt("planner", core.RoleSoul("planner")))
 	return b.String()
 }
 
@@ -172,7 +194,9 @@ func (p *Planner) Plan(ctx context.Context, j *core.Job) (core.Plan, error) {
 		}
 	}
 	var out core.Plan
-	err := p.ask(ctx, core.AgentRequest{Tool: tool(j.Builder), Dir: dir, Prompt: planPrompt(j), Schema: json.RawMessage(planSchema)},
+	req := planReq(planner(j))
+	req.Dir, req.Prompt, req.Schema = dir, planPrompt(j), json.RawMessage(planSchema)
+	err := p.ask(ctx, req,
 		func(raw json.RawMessage) (err error) { out, err = validatePlan(raw); return })
 	return out, err
 }
@@ -224,7 +248,9 @@ func (p *Planner) Profile(ctx context.Context, repoDir, base, t string) (core.Pr
 		return core.Profile{}, fmt.Errorf("could not read the committed files: %w", err)
 	}
 	var out core.Profile
-	err = p.ask(ctx, core.AgentRequest{Tool: tool(t), Dir: dir, Prompt: profilePrompt, Schema: json.RawMessage(profileSchema)},
+	req := planReq(tool(t))
+	req.Dir, req.Prompt, req.Schema = dir, profilePrompt, json.RawMessage(profileSchema)
+	err = p.ask(ctx, req,
 		func(raw json.RawMessage) error {
 			var v struct {
 				Build, Start, Test string
@@ -268,7 +294,8 @@ func (p *Planner) ChecksWithNotes(ctx context.Context, j *core.Job) (json.RawMes
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
-	req := core.AgentRequest{Tool: tool(j.Builder), Dir: dir, Prompt: checksPrompt(j)}
+	req := planReq(planner(j))
+	req.Dir, req.Prompt = dir, checksPrompt(j)
 	var out json.RawMessage
 	err = p.ask(ctx, req, func(raw json.RawMessage) error {
 		v, err := ValidateChecks(raw)

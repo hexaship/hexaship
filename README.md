@@ -40,7 +40,7 @@ Each note on the list page will get a small label next to it, such as "3 minutes
 ## Models
 
 - Builder: claude (claude-sonnet-5-5)
-- Reviewer: codex (its own default model)
+- Reviewer: claude (claude-opus-5-5) (the same tool as the builder, on a different model)
 
 ## Risk
 

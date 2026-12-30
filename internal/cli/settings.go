@@ -19,7 +19,8 @@ func init() {
 }
 
 // What switching it on means, in the words the person reads before their yes.
-const approveForMeMeans = "Approve for me merges a job without asking you when every check passed, the review found nothing, and the change " +
+const approveForMeMeans = "Approve for me merges a job without asking you when every check passed, a reviewer other than the builder (another tool, or the same " +
+	"tool on another model) found nothing, and the change " +
 	"does not touch payments, sign-in, customer data, the pipeline, the database or Hexaship's own files, and no test was deleted or skipped and the test command is as it was. It goes by file names, " +
 	"the plan and the repo's rules file, so it can miss some of these. It gives no review on GitHub: where the repo needs one, the job waits. " +
 	"Everything else still waits for your yes."
@@ -53,7 +54,11 @@ func (a *App) settings(ctx context.Context, jsonOut bool, said string) (int, err
 		a.pos = a.pos[1:]
 		return a.approvals(ctx, jsonOut, said)
 	}
-	const how = "Write: hexaship settings approve-for-me [on|off], or hexaship settings approvals [on|off]."
+	if len(a.pos) > 0 && a.pos[0] == "roles" {
+		a.pos = a.pos[1:]
+		return a.rolesSetting(ctx, jsonOut)
+	}
+	const how = "Write: hexaship settings roles, hexaship settings approve-for-me [on|off], or hexaship settings approvals [on|off]."
 	if len(a.pos) > 2 || len(a.pos) > 0 && a.pos[0] != "approve-for-me" || len(a.pos) == 2 && a.pos[1] != "on" && a.pos[1] != "off" {
 		return 2, usageError(how)
 	}
@@ -113,4 +118,46 @@ func (a *App) recordSetting(ctx context.Context, action, by, why string, at time
 		return errors.New("the decisions cannot be written")
 	}
 	return s.AddRecord(ctx, core.Record{Action: action, By: by, Why: why, At: at})
+}
+
+// soulsLine names the instructions each role works by: "planner Small and plain, builder Small diffs, reviewer Strict about tests".
+func soulsLine(r core.Roles) string {
+	line := "planner " + r.Planner.SoulOf("planner").Name + ", builder " + r.Builder.SoulOf("builder").Name
+	if r.Reviewer.Tool != "none" {
+		line += ", reviewer " + r.Reviewer.SoulOf("reviewer").Name
+	}
+	return line
+}
+
+// rolesSetting shows who plans, builds and reviews, and at a terminal lets the person choose each with the arrow keys.
+func (a *App) rolesSetting(ctx context.Context, jsonOut bool) (int, error) {
+	if len(a.pos) > 0 {
+		return 2, usageError("Write: hexaship settings roles. It asks at a terminal; the dashboard's Settings page changes them too.")
+	}
+	cur, saved := core.ReadSettings().RolesFrom()
+	if jsonOut || !a.atTerminal() {
+		if jsonOut {
+			a.printJSON(map[string]any{"roles": cur, "saved": saved, "says": rolesLine(cur)})
+			return 0, nil
+		}
+		fmt.Fprintln(a.Out, rolesLine(cur)+".")
+		fmt.Fprintln(a.Out, "To change it, run `hexaship settings roles` at a terminal, or use the dashboard's Settings page.")
+		return 0, nil
+	}
+	fmt.Fprintln(a.Out, "Now: "+rolesLine(cur)+".")
+	r, err := a.chooseRoles(ctx, cur)
+	if err != nil {
+		return 1, errors.New("Nothing was changed.")
+	}
+	if r.Equal(cur) && saved {
+		return a.done(jsonOut, "", "Nothing changed: "+rolesLine(r)+".", "hexaship status")
+	}
+	if err := core.SaveRoles(r); err != nil {
+		return 1, fmt.Errorf("Not saved: %v.", err)
+	}
+	msg := "Saved: " + rolesLine(r) + ". Instructions: " + soulsLine(r) + ". Jobs started from now on use it."
+	if !r.Reviewer.Same(r.Builder) && r.Reviewer.Tool != "none" {
+		return a.done(jsonOut, "", msg, "hexaship status")
+	}
+	return a.done(jsonOut, "", msg+" Approve for me never merges a job the builder reviewed itself.", "hexaship status")
 }

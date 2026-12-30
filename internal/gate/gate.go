@@ -261,6 +261,9 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 		if err := s.sentBack(ctx, head, failed); err != nil {
 			return s.res, err
 		}
+		if s.r.Lesson != nil {
+			s.r.Lesson(ctx, withoutLogs(problems))
+		}
 	}
 }
 
@@ -306,7 +309,7 @@ func (s *session) fix(ctx context.Context, problems []core.Finding) (changed boo
 	if err != nil {
 		return false, err
 	}
-	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems)})
+	res, err := s.agent(ctx, core.AgentRequest{Tool: s.builder(), Model: core.RoleModel("builder", s.builder()), Dir: s.r.WorkDir, Resume: s.res.SessionID, Prompt: fixPrompt(s.r.Intent, problems)})
 	if err != nil {
 		return false, err
 	}
@@ -498,9 +501,9 @@ func (s *session) agent(ctx context.Context, req core.AgentRequest) (core.AgentR
 	}
 	// For the receipt: the review is the one read-only run that answers to a schema; the others are the builder's.
 	if named := receipt.Named(req.Tool, res.Model); req.ReadOnly && len(req.Schema) > 0 {
-		s.res.Reviewer = named
+		s.res.Reviewer, s.res.ReviewerProfile = named, core.RoleSoul("reviewer").Name
 	} else {
-		s.res.Builder = named
+		s.res.Builder, s.res.BuilderProfile = named, core.RoleSoul("builder").Name
 	}
 	return res, nil
 }

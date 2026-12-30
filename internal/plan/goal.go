@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/hexaship/hexaship/internal/core"
 )
 
 // Milestone and Ticket are one goal cut into work, before any of it is on GitHub.
@@ -52,7 +50,9 @@ The goal:
 // Goal asks a read-only agent to cut goal into milestones and tickets. dir is a clean export of the base branch.
 func (p *Planner) Goal(ctx context.Context, t, dir, goal string) ([]Milestone, error) {
 	var out []Milestone
-	err := p.ask(ctx, core.AgentRequest{Tool: tool(t), Dir: dir, Prompt: goalPrompt + goal + "\n", Schema: json.RawMessage(goalSchema)},
+	req := planReq(tool(t))
+	req.Dir, req.Prompt, req.Schema = dir, goalPrompt+goal+"\n", json.RawMessage(goalSchema)
+	err := p.ask(ctx, req,
 		func(raw json.RawMessage) (err error) { out, err = validateGoal(raw); return })
 	return out, err
 }

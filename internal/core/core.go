@@ -80,7 +80,8 @@ type Job struct {
 	Request   string // the person's words, unchanged
 	Ticket    int    // GitHub issue number, 0 when none
 	Builder   string // "claude" or "codex"
-	Reviewer  string // the other one when available
+	Reviewer  string // "claude", "codex", or empty: the builder's tool reviews
+	Planner   string // "claude" or "codex"; empty on a job from before roles, which the builder plans
 	Branch    string
 	Base      string
 	WorkDir   string // the separate copy
@@ -102,6 +103,13 @@ type Job struct {
 	// person's note, and the checks as they stand. Empty on a first planning.
 	CheckNote string `json:"-"`
 	OldChecks []byte `json:"-"`
+	// Set only on copies handed to the planner and the builder (never stored): the repo's CI and pull request rules, read
+	// from the main branch, as text marked as the repo's data.
+	Rules string `json:"-"`
+
+	// Memory is the notes kept for this project and its owner, as they go into an agent's prompt, marked as data (package
+	// memory). Read by the host for each step, never stored and never read from the change. Empty when there are none.
+	Memory string `json:"-"`
 }
 
 type Plan struct {
@@ -217,6 +225,7 @@ type Store interface {
 
 type AgentRequest struct {
 	Tool     string // "claude" or "codex"
+	Model    string // the role's model: a name, or for Claude also "sonnet" or "opus" (its newest); empty is the tool's model in settings, else its default
 	Dir      string
 	Prompt   string
 	Schema   json.RawMessage // when set, the answer must match and lands in JSON
@@ -229,7 +238,8 @@ type AgentResult struct {
 	Text      string
 	JSON      json.RawMessage
 	SessionID string
-	// Model is the model the tool was told to use for this run; empty when the tool chose its own.
+	// Model is the model the run used, by name: the one the tool reported, else the one it was told to use; empty when the tool
+	// chose its own and did not say.
 	Model string
 }
 
@@ -267,6 +277,9 @@ type GateRequest struct {
 	// SentBack, when set, is told each time head failed the review or the checks, went back to the builder and was changed,
 	// with what failed in a few fixed words. It is kept for the receipt; an error ends the run.
 	SentBack func(ctx context.Context, head, why string) error
+	// Lesson, when set, is given the findings each time the builder was sent back and changed the work, for the notes kept
+	// for the project (package memory). It cannot stop the run.
+	Lesson func(ctx context.Context, findings []Finding)
 }
 
 type GateResult struct {
@@ -283,6 +296,8 @@ type GateResult struct {
 	// Builder and Reviewer are the tool and model of the last builder and reviewer runs of this gate run, as the receipt says
 	// them; empty when none ran. Review is how the review of Head ended: "passed", "failed", or empty when none ran on it.
 	Builder, Reviewer, Review string
+	// BuilderProfile and ReviewerProfile name the soul (souls.go) each of those runs had; empty when none ran.
+	BuilderProfile, ReviewerProfile string
 }
 
 // TimeoutError is a box that ran out of time: its own, box.timeout_minutes, or with Making the longer one podman has to
@@ -390,6 +405,10 @@ type GitHub interface {
 	// Pictures stores PNG files on Hexaship's own branch in the repo (never a checkout, never another branch),
 	// as <prefix>/NN.png, and returns one link per file in order. asDir is what Login returned.
 	Pictures(ctx context.Context, remote, asDir, prefix string, files []string) ([]string, error)
+	// RequiredChecks is the checks branch requires, and whether its rules and protection could be read.
+	RequiredChecks(ctx context.Context, remote, branch string) ([]string, bool)
+	// FailedCheckText is what the failed check name said on head (its summary, the error part of its log). Untrusted text.
+	FailedCheckText(ctx context.Context, remote, head, name string) (string, error)
 }
 
 // NotARepo is what a command says when it is run outside a repo Hexaship can reach: where to run it, and the checkout setup

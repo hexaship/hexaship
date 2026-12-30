@@ -767,8 +767,10 @@ func (a *App) sayDoctor(ctx context.Context, jsonOut, verbose bool, tools []Tool
 		if s, on := a.forMe(ctx); on {
 			out["approve_for_me"] = s
 		}
-		if s := core.ReadSettings().Agents; s.Builder != "" {
-			out["agents"] = s
+		if s := core.ReadSettings(); s.Agents.Builder != "" || s.Roles != nil {
+			out["agents"] = s.Agents
+			r, _ := s.RolesFrom()
+			out["roles"] = r
 		}
 		if used.which != "" {
 			out["profile"] = used.which
@@ -782,8 +784,8 @@ func (a *App) sayDoctor(ctx context.Context, jsonOut, verbose bool, tools []Tool
 		a.printJSON(out)
 	} else {
 		a.printTools(tools)
-		if s := core.ReadSettings().Agents; s.Builder != "" {
-			a.row(passed, "Agents", agentsLine(s))
+		if r, saved := core.ReadSettings().RolesFrom(); saved {
+			a.row(passed, "Agents", rolesLine(r))
 		}
 		if a.imageNote != "" {
 			a.marked(amber, a.imageNote)
@@ -814,16 +816,35 @@ func (a *App) sayDoctor(ctx context.Context, jsonOut, verbose bool, tools []Tool
 	return 0
 }
 
-// agentsLine says who builds and who reviews, as setup saved it.
-func agentsLine(s core.AgentChoice) string {
-	name := map[string]string{"claude": "Claude", "codex": "Codex"}
-	if s.Reviewer == "claude" || s.Reviewer == "codex" {
-		return name[s.Builder] + " builds, " + name[s.Reviewer] + " reviews"
+// rolesLine says who plans, builds and reviews, and on which models, in one line: "Claude plans and builds on Sonnet 5.5,
+// reviews on Opus 5.5".
+func rolesLine(r core.Roles) string {
+	on := func(x core.Role) string {
+		m := core.ModelLabel(x.Tool, x.Model)
+		if x.Tool == "codex" && x.Model == "" {
+			m = "its own default model"
+		}
+		return " on " + m
 	}
-	if s.Reviewer == "none" {
-		return name[s.Builder] + " builds and reviews its own work"
+	var b strings.Builder
+	if r.Planner.Same(r.Builder) {
+		b.WriteString(core.ToolName(r.Builder.Tool) + " plans and builds" + on(r.Builder))
+	} else {
+		b.WriteString(core.ToolName(r.Planner.Tool) + " plans" + on(r.Planner) + "; " + core.ToolName(r.Builder.Tool) + " builds" + on(r.Builder))
 	}
-	return name[s.Builder] + " builds (the other agent reviews if it is installed)"
+	switch {
+	case r.Reviewer.Tool == "":
+		b.WriteString("; the other agent reviews, if it is installed")
+	case r.Reviewer.Tool == "none":
+		b.WriteString("; the builder reviews its own work, no second agent")
+	case r.Reviewer.Same(r.Builder):
+		b.WriteString(", reviews" + on(r.Reviewer) + " too: the builder checks its own work")
+	case r.Reviewer.Tool == r.Builder.Tool:
+		b.WriteString(", reviews" + on(r.Reviewer))
+	default:
+		b.WriteString("; " + core.ToolName(r.Reviewer.Tool) + " reviews" + on(r.Reviewer))
+	}
+	return b.String()
 }
 
 // What doctor says about the two logins (ARCHITECTURE.md, rule 3).
@@ -1009,7 +1030,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		if err != nil {
 			return 1, err
 		}
-		p, err := a.Eng.Planner.Profile(ctx, a.Cwd, checks.base, have[0]) // the default branch on GitHub; HEAD only outside a GitHub checkout
+		p, err := a.Eng.Planner.Profile(ctx, a.Cwd, checks.base, core.PlannerTool(have)) // the default branch on GitHub; HEAD only outside a GitHub checkout
 		if err != nil {
 			return 1, noProposal(err)
 		}

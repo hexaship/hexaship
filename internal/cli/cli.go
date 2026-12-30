@@ -19,6 +19,7 @@ import (
 	"github.com/hexaship/hexaship/internal/engine"
 	"github.com/hexaship/hexaship/internal/incoming"
 	"github.com/hexaship/hexaship/internal/mcp"
+	"github.com/hexaship/hexaship/internal/models"
 	"github.com/hexaship/hexaship/internal/repocheck"
 	"github.com/hexaship/hexaship/internal/scrub"
 	"github.com/hexaship/hexaship/internal/term"
@@ -56,6 +57,9 @@ type App struct {
 	// The podman machine, on macOS only: MachineStopped is false everywhere else.
 	MachineStopped func(ctx context.Context) bool
 	StartMachine   func(ctx context.Context, out io.Writer) error
+
+	// Models lists what a role picker offers for a tool, read live (package models); nil offers the kept choices only.
+	Models func(ctx context.Context, tool string, refresh bool) models.List
 
 	Spawn        func(id string) error // starts `run-job <id>` in the background
 	Doctor       func() []Tool

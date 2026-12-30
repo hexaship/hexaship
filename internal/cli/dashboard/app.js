@@ -948,10 +948,164 @@ function changes(d) {
 		if (v !== undefined && v.trim() !== d.models[tool]) out.models[tool] = v.trim();
 	}
 	if (drafts["set:login"] && drafts["set:login"] !== d.github.login) out.login = drafts["set:login"];
+	if (d.roles) {
+		const picked = rolesPicked(d);
+		const soulTouched = Object.keys(drafts).some((key) => /^role:\w+:soul/.test(key));
+		if (soulTouched || ["planner", "builder", "reviewer"].some((k) => picked[k].tool !== d.roles[k].tool || picked[k].model !== d.roles[k].model)) out.roles = picked;
+	}
 	return out;
 }
 
-const count = (c) => Object.keys(c.numbers).length + Object.keys(c.models).length + (c.login ? 1 : 0);
+// ---- who does the work: a tool and a model for each role (API: GET/POST /api/settings `roles`)
+
+const roleNames = [["planner", "Plans", "Reads the repo and writes the plan."], ["builder", "Builds", "Writes the change in its box and fixes what the checks find."], ["reviewer", "Reviews", "A second look at the change before you see it."]];
+const OTHER = "__other__";
+
+// rolesPicked is the roles as the page shows them now: the saved ones with what the person changed on top.
+function rolesPicked(d) {
+	const out = {};
+	for (const [k] of roleNames) {
+		const saved = d.roles[k];
+		const tool = drafts["role:" + k + ":tool"] ?? saved.tool;
+		let model = drafts["role:" + k + ":model"] ?? (tool === saved.tool ? saved.model : (d.roles.models[tool] || [{ value: "" }])[0].value);
+		if (model === OTHER) model = (drafts["role:" + k + ":other"] || "").trim();
+		out[k] = tool === "none" ? { tool, model: "" } : { tool, model };
+		const soul = soulPicked(d, k);
+		if (tool !== "none" && soul) out[k].soul = soul;
+	}
+	return out;
+}
+
+// ---- each role's instructions ("soul"): a ready-made one or the person's own; sent only when picked, else the saved one
+
+const OWN = "__own__";
+
+// soulChoice is the name shown in the picker: the draft, else the role's own saved soul, else what it works by now.
+function soulChoice(d, k) {
+	const draft = drafts["role:" + k + ":soul"];
+	if (draft !== undefined) return draft;
+	const now = (d.roles[k] && d.roles[k].soul) || (d.roles.souls_now || {})[k];
+	if (!now) return "";
+	return (d.roles.souls[k] || []).some((p) => p.name === now.name && p.text === now.text) ? now.name : OWN;
+}
+
+function soulPicked(d, k) {
+	const draft = drafts["role:" + k + ":soul"];
+	if (draft === undefined) return d.roles[k] && d.roles[k].soul ? d.roles[k].soul : null; // keep what was saved; the default stays unsent
+	if (draft === OWN) {
+		const saved = (d.roles[k] && d.roles[k].soul) || {};
+		return { name: (drafts["role:" + k + ":soulname"] ?? saved.name ?? "").trim(), text: (drafts["role:" + k + ":soultext"] ?? saved.text ?? "").trim() };
+	}
+	return (d.roles.souls[k] || []).find((p) => p.name === draft) || null;
+}
+
+// ---- model lists: the kept list comes with the settings; the live one is read once when the page opens, or on Refresh
+
+let liveLists = null;
+let listsReading = false;
+
+async function readLists(refresh) {
+	if (listsReading) return;
+	listsReading = true;
+	draw(true);
+	try {
+		liveLists = (await send("/api/models", { refresh })).lists;
+	} catch (e) {
+		liveLists = liveLists || { failed: e.message };
+	}
+	listsReading = false;
+	draw(true);
+}
+
+function listOf(d, tool) {
+	const live = liveLists && liveLists[tool];
+	return live || (d.roles.lists || {})[tool] || { choices: d.roles.models[tool] || [] };
+}
+
+// The model a tool really runs: Claude with none set runs the pinned Sonnet (core.Role.model).
+const runsOn = (r) => (r.tool === "claude" && !r.model ? "claude-sonnet-5-5" : r.model);
+
+function select(key, options, value, label) {
+	const s = el("select", "in");
+	s.dataset.key = key;
+	s.setAttribute("aria-label", label);
+	for (const [v, text] of options) {
+		const o = el("option", "", text);
+		o.value = v;
+		o.selected = v === value;
+		s.append(o);
+	}
+	s.disabled = busy;
+	s.addEventListener("change", () => { drafts[key] = s.value; draw(true); });
+	return s;
+}
+
+const toolLabel = { claude: "Claude Code", codex: "Codex", none: "The builder reviews its own work" };
+
+function rolesCard(d) {
+	const picked = rolesPicked(d);
+	const body = el("div", "pad stack");
+	body.append(el("p", "quote small-quote", d.roles.says));
+	if (!liveLists && !listsReading) setTimeout(() => readLists(false), 0);
+	const lists = ["claude", "codex"].map((t) => [t, listOf(d, t)]);
+	const why = lists.filter(([, l]) => l.why).map(([t, l]) => toolLabel[t] + ": " + l.why);
+	const state = listsReading ? "Reading the model lists…" : lists.every(([, l]) => l.live) ? "Model lists read from your Claude Code and Codex." : "Showing the usual models." + (why.length ? " " + why.join(" ") : "");
+	const refresh = button("Refresh list", "sm", () => readLists(true));
+	if (listsReading) refresh.disabled = true;
+	body.append(el("div", "liststate", el("span", "muted small", state), refresh));
+	for (const [k, name, what] of roleNames) {
+		const p = picked[k];
+		const tool = select("role:" + k + ":tool", d.roles.tools[k].map((t) => [t, toolLabel[t] || t]), p.tool, name + " tool");
+		tool.addEventListener("change", () => { delete drafts["role:" + k + ":model"]; delete drafts["role:" + k + ":other"]; draw(true); });
+		const row = el("div", "role", el("div", "", el("b", "", name), el("p", "", what)), el("div", "pick", tool));
+		if (p.tool !== "none") {
+			const list = listOf(d, p.tool);
+			const choices = (list.choices || []).map((c) => [c.value, c.label]);
+			const known = choices.some(([v]) => v === p.model) && drafts["role:" + k + ":model"] !== OTHER;
+			const model = select("role:" + k + ":model", [...choices, [OTHER, "Another model…"]], known ? p.model : OTHER, name + " model");
+			row.lastChild.append(model);
+			if (!known) {
+				const other = field("input", "role:" + k + ":other", "Model name, for example claude-opus-5-5");
+				if (drafts["role:" + k + ":other"] === undefined) other.value = p.model;
+				other.addEventListener("input", () => draw(true));
+				row.lastChild.append(other);
+			}
+		}
+		if (p.tool !== "none") {
+			const presets = d.roles.souls[k] || [];
+			const chosen = soulChoice(d, k);
+			const pick = select("role:" + k + ":soul", [...presets.map((x) => [x.name, x.name]), [OWN, "Write your own…"]], chosen, name + " instructions");
+			const box = el("div", "soul", el("p", "label", "Works by"), pick);
+			if (chosen === OWN) {
+				const saved = (d.roles[k] && d.roles[k].soul) || {};
+				const lim = d.roles.soul_limits || { name: 40, text: 600 };
+				const nm = field("input", "role:" + k + ":soulname", "A short name, for example Strict about tests");
+				nm.maxLength = lim.name;
+				if (drafts["role:" + k + ":soulname"] === undefined) nm.value = saved.name || "";
+				const tx = field("textarea", "role:" + k + ":soultext", "What this role should always do, in a few plain lines");
+				tx.maxLength = lim.text;
+				if (drafts["role:" + k + ":soultext"] === undefined) tx.value = saved.text || "";
+				const left = el("p", "hint", (lim.text - tx.value.length) + " characters left");
+				tx.addEventListener("input", () => { left.textContent = (lim.text - tx.value.length) + " characters left"; });
+				box.append(nm, tx, left);
+			} else {
+				const preset = presets.find((x) => x.name === chosen);
+				if (preset) box.append(el("p", "hint pre", preset.text));
+			}
+			row.lastChild.append(box);
+		}
+		body.append(row);
+	}
+	if (picked.reviewer.tool !== "none" && picked.reviewer.tool === picked.builder.tool && runsOn(picked.reviewer) === runsOn(picked.builder)) {
+		body.append(el("div", "version", icon("warn"), el("div", "", el("b", "", "The reviewer is the builder checking its own work."), " Same tool, same model: Approve for me then never merges. Pick another model or tool for a real second look.")));
+	} else if (picked.reviewer.tool === "none") {
+		body.append(el("div", "version", icon("warn"), el("div", "", el("b", "", "The builder reviews its own work."), " Same tool and model as the builder, so Approve for me never merges. Pick another tool or model for a real second look.")));
+	}
+	if (!d.roles.saved) body.append(el("p", "hint", "Nobody chose yet, so the defaults are in use."));
+	return card("Who does the work", "roles", body);
+}
+
+const count = (c) => Object.keys(c.numbers).length + Object.keys(c.models).length + (c.login ? 1 : 0) + (c.roles ? 1 : 0);
 
 async function save(d) {
 	const c = changes(d);
@@ -971,15 +1125,28 @@ async function save(d) {
 		scrollTo(0, 0);
 		return;
 	}
+	if (c.roles && ["planner", "builder", "reviewer"].some((k) => c.roles[k].soul && (!c.roles[k].soul.name || !c.roles[k].soul.text))) {
+		say("err", "Not saved: your own instructions need a name and some text.");
+		scrollTo(0, 0);
+		return;
+	}
+	if (c.roles && ["planner", "builder", "reviewer"].some((k) => c.roles[k].tool !== "none" && drafts["role:" + k + ":model"] === OTHER && !c.roles[k].model)) {
+		say("err", "Not saved: type the model's name, or pick one from the list.");
+		scrollTo(0, 0);
+		return;
+	}
 	if (busy) return;
 	busy = true;
 	say("", "Saving...");
 	draw(true);
 	try {
 		let message = "";
-		if (Object.keys(numbers).length || Object.keys(c.models).length) {
-			message = (await send("/api/settings", { numbers, models: c.models })).message;
+		if (Object.keys(numbers).length || Object.keys(c.models).length || c.roles) {
+			const body = { numbers, models: c.models };
+			if (c.roles) body.roles = c.roles;
+			message = (await send("/api/settings", body)).message;
 			for (const key of [...Object.keys(numbers), ...Object.keys(c.models)]) delete drafts["set:" + key];
+			for (const key of Object.keys(drafts)) if (key.startsWith("role:")) delete drafts[key];
 		}
 		if (c.login) {
 			const got = await send("/api/login", { login: c.login, text: drafts["set:words"] });
@@ -1042,7 +1209,8 @@ function settingsView(d) {
 	main.append(approveForMeCard(d.approve_for_me));
 	main.append(card("Jobs", inUse("jobs."), ...d.limits.filter((l) => l.key.startsWith("jobs.")).map(number)));
 	main.append(card("Agent boxes", inUse("box."), ...d.limits.filter((l) => l.key.startsWith("box.")).map(number)));
-	main.append(card("Models", inUse("models."), ...["claude", "codex"].map((tool) => {
+	if (d.roles) main.append(rolesCard(d));
+	if (!d.roles) main.append(card("Models", inUse("models."), ...["claude", "codex"].map((tool) => {
 		const box = field("input", "set:" + tool, "The tool's own");
 		box.setAttribute("aria-label", tool + " model");
 		if (drafts["set:" + tool] === undefined) box.value = d.models[tool];
@@ -1090,6 +1258,7 @@ function settingsView(d) {
 		body.append(el("div", "", el("p", "label", "Changing the login is your call. Say it in your own words."), field("input", "set:words", "For example: use my own login from now on")));
 	}
 	main.append(card("GitHub login", "github.login", body));
+	main.append(memoryCard());
 	main.append(el("div", "save", el("span", "muted small", "Missing or out-of-range values mean the default."), el("span", "right", saveButton)));
 
 	side.append(card("Guarantees", "fixed, not settings", el("ul", "facts", ...guarantees.map(([what, more]) => {
@@ -1102,6 +1271,121 @@ function settingsView(d) {
 	refresh();
 	page.append(cols);
 	return page;
+}
+
+// ---- project memory: notes Hexaship keeps and hands to the agents as data (API: /api/memory, /memory/settings, /memory/text)
+
+const mem = { repos: null, repo: "", data: null, reading: false, error: "" };
+
+async function readMemory(repo) {
+	if (mem.reading) return;
+	mem.reading = true;
+	try {
+		if (mem.repos === null) {
+			const jobs = (await get("/api/jobs")).jobs || [];
+			mem.repos = [...new Set(jobs.map((j) => j.repo).filter(Boolean))].sort();
+			if (!mem.repo) mem.repo = mem.repos[0] || "";
+		}
+		if (repo !== undefined) mem.repo = repo;
+		mem.data = await get("/api/memory" + (mem.repo ? "?repo=" + encodeURIComponent(mem.repo) : ""));
+		mem.error = "";
+	} catch (e) {
+		mem.error = e.message;
+	}
+	mem.reading = false;
+	draw(true);
+}
+
+async function memorySend(path, body, forget) {
+	if (busy) return;
+	busy = true;
+	say("", "Saving...");
+	draw(true);
+	try {
+		say("good", (await send(path, body)).message);
+		for (const k of forget || []) delete drafts[k];
+	} catch (e) {
+		say("err", e.message);
+	}
+	busy = false;
+	mem.data = null;
+	await readMemory();
+}
+
+// seg is a row of buttons where one is on; pressing another sends it at once.
+function seg(options, value, press) {
+	const row = el("div", "seg");
+	for (const [v, label] of options) {
+		const b = button(label, v === value ? "on" : "", () => { if (v !== value) press(v); });
+		b.setAttribute("aria-pressed", String(v === value));
+		row.append(b);
+	}
+	return row;
+}
+
+function notesBox(key, title, what, view, save) {
+	const box = el("div", "notes");
+	box.append(el("div", "", el("b", "", title), el("p", "", what), view.path ? el("p", "range", el("span", "mono", view.path)) : null));
+	if (view.problem) box.append(el("div", "version", icon("warn"), el("div", "", capital(view.problem) + ".")));
+	if (!view.path) return box;
+	const area = field("textarea", key, "");
+	if (drafts[key] === undefined) area.value = view.text || "";
+	area.maxLength = view.cap || 57344;
+	area.classList.add("mono", "tall");
+	const size = el("p", "hint", "");
+	const count = () => {
+		const n = new TextEncoder().encode(area.value).length;
+		size.textContent = (n / 1024).toFixed(1) + " KB of " + Math.round((view.cap || 57344) / 1024) + " KB";
+	};
+	count();
+	const go = button("Save notes", "primary", () => save(area.value));
+	const changed = () => { go.disabled = busy || area.value === (view.text || ""); };
+	area.addEventListener("input", () => { count(); changed(); });
+	changed();
+	box.append(area, el("div", "btns", go, size), el("p", "hint", "Never put a password, token or key here: notes with one are not given to any agent."));
+	return box;
+}
+
+function memoryCard() {
+	if (!mem.data && !mem.reading && !mem.error) setTimeout(() => readMemory(), 0);
+	const body = el("div", "pad stack");
+	body.append(el("p", "muted", "Hexaship keeps plain notes from each job (what you rejected, notes you sent back, what the review found) and hands them to the planner, builder and reviewer as background. Nothing that decides what merges reads them."));
+	if (mem.error) body.append(el("p", "banner err", "Could not read the notes: " + mem.error));
+	const m = mem.data;
+	if (!m) {
+		body.append(el("p", "muted", "Reading…"));
+		return card("Project memory", "memory", body);
+	}
+	const g = m.global || {};
+	body.append(el("div", "field mem", el("div", "", el("b", "", "Every repo"), el("p", "", "Unless a repo has its own setting.")),
+		el("div", "pick", seg([[true, "On"], [false, "Off"]], g.on, (v) => memorySend("/api/memory/settings", { on: v })),
+			seg([["home", "Kept on this computer"], ["repo", "Kept in the repo"]], g.where, (v) => memorySend("/api/memory/settings", { where: v })))));
+	if (mem.repos && mem.repos.length) {
+		const pick = el("select", "in");
+		pick.setAttribute("aria-label", "Repo");
+		for (const r of mem.repos) {
+			const o = el("option", "", r);
+			o.value = r;
+			o.selected = r === mem.repo;
+			pick.append(o);
+		}
+		pick.addEventListener("change", () => { mem.data = null; readMemory(pick.value); });
+		body.append(el("div", "field mem", el("div", "", el("b", "", "This repo"), pick,
+			el("p", "", m.where === "repo" ? "In the repo: .hexaship/memory/notes.md, ignored by git until you delete its .gitignore to share the notes." : "On this computer, in Hexaship's own folder.")),
+			el("div", "pick", seg([[true, "On"], [false, "Off"]], m.on, (v) => memorySend("/api/memory/settings", { repo: mem.repo, on: v })),
+				seg([["home", "Kept on this computer"], ["repo", "Kept in the repo"]], m.where, (v) => memorySend("/api/memory/settings", { repo: mem.repo, where: v })))));
+	} else {
+		body.append(el("p", "hint", "No repo has run a job yet, so there are no project notes to show."));
+	}
+	if (m.project) {
+		body.append(notesBox("mem:project:" + mem.repo, "Notes for " + mem.repo, "Your own lines go under “Your notes”; Hexaship adds dated lines under “Learned”.", m.project,
+			(text) => memorySend("/api/memory/text", { repo: mem.repo, text }, ["mem:project:" + mem.repo])));
+	}
+	if (m.person) {
+		body.append(notesBox("mem:person", "About you", "Kept on this computer only, never in a repo. Your own notes sent back with a retry land here too.", m.person,
+			(text) => memorySend("/api/memory/text", { person: true, text }, ["mem:person"])));
+	}
+	return card("Project memory", m.on ? "on" : "off", body);
 }
 
 // ---- reading and drawing

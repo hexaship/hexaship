@@ -124,3 +124,38 @@ func TestApproveForMeWrittenByHand(t *testing.T) {
 		t.Fatal(r.out.String())
 	}
 }
+
+// `settings roles`: it says how they stand anywhere, and asks only at a terminal; what is chosen is saved, and a reviewer that
+// is the builder is called out, because Approve for me then never merges.
+func TestRolesSetting(t *testing.T) {
+	r := newRig(t)
+	r.code(0, "settings", "roles")
+	if !strings.Contains(r.out.String(), "Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5.") || !strings.Contains(r.out.String(), "at a terminal") {
+		t.Fatal(r.out.String())
+	}
+	r.code(0, "settings", "roles", "--json")
+	if !strings.Contains(r.out.String(), `"reviewer": {`) || !strings.Contains(r.out.String(), `"model": "claude-opus-5-5"`) || !strings.Contains(r.out.String(), `"saved": false`) {
+		t.Fatal(r.out.String())
+	}
+	r.code(2, "settings", "roles", "codex")
+
+	r.tty = true
+	r.app.In = strings.NewReader("codex\n\n\n\n\n\n2\n\n\n") // planner Codex on its default; builder Claude on Sonnet; reviewer Codex
+	r.code(0, "settings", "roles")
+	got, saved := core.ReadSettings().RolesFrom()
+	want := core.Roles{Planner: core.Role{Tool: "codex"}, Builder: core.Role{Tool: "claude", Model: core.DefaultSonnet}, Reviewer: core.Role{Tool: "codex"}}
+	if !saved || !got.Equal(want) || !strings.Contains(r.out.String(), "Saved: Codex plans on its own default model; Claude builds on Sonnet 5.5; Codex reviews") ||
+		strings.Contains(r.out.String(), "never merges") {
+		t.Fatalf("%+v\n%s\n%s", got, r.out, r.errb)
+	}
+	r.app.In = strings.NewReader("claude\n\n\n\n\n\nnone\n")
+	r.code(0, "settings", "roles")
+	if got, _ := core.ReadSettings().RolesFrom(); got.Reviewer.Tool != "none" || !strings.Contains(r.out.String(), "Approve for me never merges a job the builder reviewed itself") {
+		t.Fatalf("%+v\n%s", got, r.out)
+	}
+	r.app.In = strings.NewReader("x\ny\nz\n")
+	r.code(1, "settings", "roles")
+	if got, _ := core.ReadSettings().RolesFrom(); got.Reviewer.Tool != "none" || !strings.Contains(r.out.String()+r.errb.String(), "Nothing was changed.") {
+		t.Fatalf("%+v\n%s", got, r.errb)
+	}
+}

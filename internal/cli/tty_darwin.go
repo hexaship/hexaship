@@ -98,3 +98,33 @@ func readHidden(ctx context.Context, f *os.File) (string, error) {
 	}
 	return "", errTypingStopped
 }
+
+// readKey waits for what one key press sends to a terminal hideInput made quiet (an arrow key is several bytes).
+func readKey(ctx context.Context, f *os.File) ([]byte, error) {
+	fd := int(f.Fd())
+	if fd >= unix.FD_SETSIZE {
+		return nil, errTypingStopped
+	}
+	buf := make([]byte, 16)
+	for ctx.Err() == nil {
+		var set unix.FdSet
+		set.Set(fd)
+		wait := unix.NsecToTimeval((50 * time.Millisecond).Nanoseconds())
+		ready, err := unix.Select(fd+1, &set, nil, nil, &wait)
+		switch {
+		case err == unix.EINTR || err == nil && ready == 0:
+			continue
+		case err != nil:
+			return nil, err
+		}
+		n, err := unix.Read(fd, buf)
+		if err == unix.EINTR || err == unix.EAGAIN {
+			continue
+		}
+		if err != nil || n <= 0 {
+			return nil, errTypingStopped
+		}
+		return buf[:n], nil
+	}
+	return nil, ctx.Err()
+}
