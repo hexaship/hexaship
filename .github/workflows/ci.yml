@@ -44,4 +44,5 @@ jobs:
       - run: bash scripts/test-install-mac.sh   # install.sh on a pretend Mac; no Mac has run it
       - run: bash scripts/test-install-release.sh   # the download and checksum path, on a pretend release
       - run: bash scripts/test-release.sh   # two release builds give the same sums, and no "modified"
+      - run: bash scripts/test-release-gate.sh   # the release gate's own logic; go, podman, ssh and hexaship are stand-ins
       - run: bash scripts/ci-install.sh         # install.sh for real, no prompts, on this checkout

@@ -83,4 +83,6 @@ Settings (how many jobs run at once, box sizes, models): see [docs/settings.md](
 
 **macOS (Apple silicon):** supported. Setup, requirements and known issues: [docs/macos.md](docs/macos.md).
 
+Maintainers: what a release has to pass is in [docs/releasing.md](docs/releasing.md).
+
 License: [Apache-2.0](LICENSE). See [NOTICE](NOTICE).

@@ -18,7 +18,8 @@ import (
 func TestInstallScriptParses(t *testing.T) {
 	for _, s := range []string{"../../install.sh", "../../scripts/install.sh", "../../scripts/install-macos.sh", "../../scripts/ci-install.sh",
 		"../../scripts/ci-shellcheck.sh", "../../scripts/test-install-mac.sh",
-		"../../scripts/release.sh", "../../scripts/test-install-release.sh", "../../scripts/test-release.sh"} {
+		"../../scripts/release.sh", "../../scripts/test-install-release.sh", "../../scripts/test-release.sh",
+		"../../scripts/release-gate.sh", "../../scripts/test-release-gate.sh"} {
 		if out, err := exec.Command("bash", "-n", s).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", s, err, out)
 		}
