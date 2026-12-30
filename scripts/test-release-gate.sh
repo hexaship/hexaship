@@ -10,7 +10,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export FAKE="$tmp"
-unset FAKE_FAIL FAKE_REVIEWER FAKE_MAC_OS
+unset FAKE_FAIL FAKE_REVIEWER FAKE_MAC_OS FAKE_SKIP FAKE_SHOW FAKE_BUILD FAKE_STATUS
+# Settings of the person's that must not reach any test, here or on the Mac.
+export HEXASHIP_SLOW=1 GOFLAGS=-mod=mod GOWORK=/nowhere/go.work
 failed=0
 
 mkdir -p "$tmp/bin" "$tmp/macbin" "$tmp/machome" "$tmp/home"
@@ -25,12 +27,17 @@ stand_in "$tmp/bin/go" 'echo "go $*" >>"$FAKE/log"
 case $1 in
 version) echo "go version go1.0 linux/amd64" ;;
 test)
+	echo "go test in $PWD home=${HEXASHIP_HOME:-}" >>"$FAKE/log"
 	[ "${HEXASHIP_REQUIRE_BOX:-}" = 1 ] || { echo "FAIL  no box required"; exit 1; }
+	[ -z "${HEXASHIP_SLOW:-}" ] && [ "${GOFLAGS:-}" = -mod=readonly ] && [ "${GOWORK:-}" = off ] ||
+		{ echo "FAIL  the settings of the person reached the tests"; exit 1; }
+	printf -- "--- SKIP: TestLiveStop (0.00s)\n--- SKIP: TestSetupTranscript (0.00s)\n"
+	[ -z "${FAKE_SKIP:-}" ] || printf -- "    --- SKIP: %s (0.00s)\n" "$FAKE_SKIP"
 	if [ "${FAKE_FAIL:-}" = "go test" ]; then
 		printf -- "--- FAIL: TestThing (0.00s)\n    the token was ghp_abcdefghij1234567890\nFAIL\tpkg/bad ghp_abcdefghij1234567890\t0.1s\n"
 		exit 1
 	fi
-	printf "ok  \tpkg/good\t0.1s\n" ;;
+	printf "ok  \texample.invalid/good\t0.1s\n" ;;
 build)
 	while [ $# -gt 0 ]; do [ "$1" != -o ] || { cp "$FAKE/hexaship" "$2"; exit 0; }; shift; done ;;
 esac'
@@ -43,26 +50,38 @@ stand_in "$tmp/bin/gh" 'echo "gh $*" >>"$FAKE/log"
 stand_in "$tmp/bin/ssh" 'while [ "$1" = -o ]; do shift 2; done
 shift
 echo "ssh $*" >>"$FAKE/log"
-HOME="$FAKE/machome" exec bash -c "$*"'
+# As a ~/.zshenv on the Mac would.
+HOME="$FAKE/machome" HEXASHIP_SLOW=1 GOFLAGS=-mod=mod GOWORK=/elsewhere exec bash -c "$*"'
 
 stand_in "$tmp/macbin/uname" 'case ${1:-} in -m) echo arm64 ;; *) echo "${FAKE_MAC_OS:-Darwin}" ;; esac'
 stand_in "$tmp/macbin/sw_vers" 'echo 15.0'
 for t in go gofmt podman; do cp "$tmp/bin/$t" "$tmp/macbin/$t"; done
+for t in jq python3 node; do stand_in "$tmp/macbin/$t" 'exit 0'; done
 
 # The candidate program: what `go build` above "builds". The answers have the shape internal/cli/releasegate_test.go checks.
 stand_in "$tmp/hexaship" 'echo "hexaship $* home=$HEXASHIP_HOME" >>"$FAKE/log"
 case $1 in
 build)
 	tool=$4
-	echo "$tool" >"$FAKE/tool"
+	echo "$2" >"$FAKE/request-$tool"
+	[ "${FAKE_BUILD:-}" != slow ] || { : >"$FAKE/building"; sleep 30; }
+	[ "${FAKE_BUILD:-}" != silent ] || exit 124 # cut off before it answered
 	printf "{\"id\":\"j-%s\",\"state\":\"needs_you\"}\n" "$tool"
 	exit 3 ;;
+status)
+	[ "${FAKE_STATUS:-}" != fail ] || exit 1
+	jq -n --arg claude "$(cat "$FAKE/request-claude" 2>/dev/null)" --arg codex "$(cat "$FAKE/request-codex" 2>/dev/null)" \
+		"{jobs: [{id: \"j-claude\", request: \$claude}, {id: \"j-codex\", request: \$codex}]}" ;;
 show)
+	[ "${FAKE_SHOW:-}" != empty ] || exit 0
 	tool=${2#j-}
+	url=https://example.invalid/pull/$tool
+	[ "${FAKE_SHOW:-}" != nopr ] || url=""
+	
 	other=codex
 	[ "$tool" = claude ] || other=claude
-	jq -n --arg id "$2" --arg tool "$tool" --arg reviewer "${FAKE_REVIEWER:-$other (m)}" "{id: \$id, state: \"needs_you\",
-		need: \"approval\", builder: \$tool, pr: 7, pr_url: (\"https://example.invalid/pull/\" + \$tool), head: \"abc\",
+jq -n --arg id "$2" --arg tool "$tool" --arg url "$url" --arg reviewer "${FAKE_REVIEWER:-$other (m)}" "{id: \$id, state: \"needs_you\",
+		need: \"approval\", builder: \$tool, pr: 7, pr_url: \$url, head: \"abc\",
 		open_findings: [], receipt: {head: \"abc\", checks: [{name: \"the build\", status: \"passed\"}], builder: (\$tool + \" (m)\"),
 		reviewer: \$reviewer, review: \"passed\"}}" ;;
 reject) echo "Rejected." ;;
@@ -95,6 +114,7 @@ git -C "$repo" push -q origin main
 # gate <args>: runs the gate. Sets out and code.
 gate() {
 	: >"$tmp/log"
+	rm -f "$tmp"/request-* "$tmp/building"
 	code=0
 	out=$(PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" bash "$repo/scripts/release-gate.sh" "$@" 2>&1) || code=$?
 }
@@ -143,6 +163,14 @@ that "one row for each step" rows PASS 23
 that "both jobs are rejected" rejected_both
 that "no job is approved" not_logged '^hexaship approve'
 that "jobs use the gate's Home" logged "^hexaship build .* --with codex --wait --json home=$tmp/home\$"
+# The first go test of a run is the Linux one.
+first_test() { grep -m 1 '^go test in ' "$tmp/log"; }
+tests_apart() { [[ $(first_test) != "go test in $repo "* && $(first_test) != *"$tmp/machome"* ]]; }
+that "the Linux tests run on a copy of the commit" tests_apart
+own_home() { [[ $(first_test) == *"/src home="*/home && $(first_test) != *"home=$tmp/home" ]]; }
+that "the Linux tests get a Home of the run's own" own_home
+one_tree() { [ "$(git -C "$repo" worktree list | wc -l)" = 1 ]; }
+that "the copy is removed" one_tree
 that "the folder on the Mac is removed" test -z "$(ls "$tmp/machome")"
 that "no tag without --tag" no_tags
 
@@ -164,8 +192,60 @@ that "--tag names the failing step" said "FAIL: linux: release script"
 that "no tag after a red run" no_tags
 
 all --only linux --tag
-is "--tag refuses a partial run" 1
-that "no tag after a partial run" no_tags
+is "--tag with --only is refused at the start" 2
+that "before any step runs" not_logged '^go '
+gate --version 1.2.3 --live owner/repo --home "$tmp/home" --tag
+is "--tag without --mac is refused at the start" 2
+gate --version 1.2.3 --mac mac --tag
+is "--tag without --live is refused at the start" 2
+that "no tag from any of them" no_tags
+
+mkdir -p "$tmp/me/.hexaship"
+ln -s "$tmp/me/.hexaship" "$tmp/link"
+for h in "$tmp/me/.hexaship" "$tmp/link"; do
+	HOME="$tmp/me" gate --version 1.2.3 --live owner/repo --home "$h"
+	is "the person's own Hexaship Home is refused (${h##*/})" 2
+done
+
+FAKE_SKIP=TestBox/walls all
+is "a test that may not skip makes it red" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | FAIL | " \
+	"tests were skipped that may not be: TestBox/walls" "- TestBox/walls (NOT ALLOWED)" "- TestLiveStop"
+FAKE_SKIP=TestExportCaseTwinsWithTheRealProbe all
+is "what may skip only on a Mac fails on Linux" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | PASS |"
+
+for how in empty nopr; do
+	FAKE_SHOW=$how all
+	want="show j-claude did not answer with the job"
+	[ "$how" = empty ] || want="there is no pull request"
+	is "a show answer that is $how is red" 1 "| live: claude job | FAIL | " "$want"
+	that "and both jobs are still rejected ($how)" rejected_both
+done
+
+FAKE_BUILD=silent all
+is "a build that was cut off is red" 1 "| live: claude job | FAIL | " "build ended with exit 124"
+that "and its job is found by its request and rejected" rejected_both
+FAKE_BUILD=silent FAKE_STATUS=fail all
+is "a job that cannot be looked up is said so" 1 "look in owner/repo for an open pull request"
+that "and said again at the end" said "The claude job could not be looked up"
+
+# Stopped from outside in the middle of a live job: TERM to the whole process group, as closing a session does.
+: >"$tmp/log"
+rm -f "$tmp"/request-* "$tmp/building"
+FAKE_BUILD=slow PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" setsid bash "$repo/scripts/release-gate.sh" \
+	--version 1.2.3 --live owner/repo --home "$tmp/home" >"$tmp/stopped.log" 2>&1 &
+pid=$!
+for _ in $(seq 100); do
+	[ ! -e "$tmp/building" ] || break
+	sleep 0.1
+done
+kill -TERM -- "-$pid"
+code=0
+wait "$pid" || code=$?
+out=$(cat "$tmp/stopped.log")
+that "a stopped run does not exit 0" test "$code" = 143
+that "a stopped run rejects the job it started" logged '^hexaship reject j-claude '
+that "a stopped run leaves no report" test -z "$(report)"
+that "a stopped run removes its copy" one_tree
 
 FAKE_MAC_OS=Linux all
 is "a host that is not a Mac fails, and nothing after it runs there" 1 "| mac: reach the Mac | FAIL |" "this is not a Mac" \

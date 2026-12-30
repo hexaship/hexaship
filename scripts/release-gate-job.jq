@@ -9,6 +9,10 @@ def named: (. // "") | sub(" \\(same tool as the builder\\)$"; "");
 | [
     if .state != "needs_you" or .need != "approval"
     then "the job does not wait for approval (state \(.state), need \(.need // "none"))" else empty end,
+    # "moved": the pull request is at another version. "unknown": GitHub could not be read, so nobody knows. Its checks still
+    # running or failed (pending, failed) is not asked about: the gate does not count the live repo's own.
+    if .checks == "moved" or .checks == "unknown"
+    then "the pull request is not confirmed to be at the version that was built and reviewed (checks \(.checks))" else empty end,
     if .builder != $tool then "the job's builder is \(.builder), not \($tool)" else empty end,
     if (.pr // 0) <= 0 or (.pr_url // "") == "" then "there is no pull request" else empty end,
     if (.head // "") == "" or $r.head != .head then "there is no receipt for the job's version" else empty end,

@@ -125,9 +125,7 @@ echo "== pipenv"; mkdir e && cd e && printf '[[source]]\nname="pypi"\nurl="https
 // rustImage is the box image with Debian's cargo, built once: the box image itself has no Rust.
 func rustImage(t *testing.T) string {
 	const tag = "localhost/hexaship-box-test-rust:1"
-	if exec.Command(Podman, "image", "exists", tag).Run() == nil {
-		return tag
-	}
+	// Built every time: podman's cache makes it quick, and a box image built anew gets a new cargo image with it.
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM "+DefaultImage+`
 USER root
@@ -137,7 +135,7 @@ USER node
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, Podman, "build", "-q", "--pull=never", "-t", tag, dir).CombinedOutput(); err != nil {
-		if os.Getenv("HEXASHIP_REQUIRE_BOXES") != "" {
+		if boxRequired() {
 			t.Fatalf("%v: %s", err, out)
 		}
 		t.Skipf("cannot add cargo to the box image: %v", err)

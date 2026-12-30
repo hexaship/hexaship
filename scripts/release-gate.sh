@@ -5,7 +5,7 @@
 #   scripts/release-gate.sh --version X.Y.Z [--mac <ssh host>] [--live <owner/repo> --home <dir>] [--out <dir>] [--tag]
 #                           [--only linux,mac,live]
 #
-# It runs on the commit this checkout is on, from a clean tree only. The report is <out>/gate-<sha>.md and each step's full
+# It runs on the commit this checkout is on, from a clean tree only, and tests a fresh copy of that commit. The report is <out>/gate-<sha>.md and each step's full
 # log is in <out>/gate-<sha>/ (out: dist/gate; a relative folder is taken from the repo root). GREEN, and exit 0, only when
 # every step of all three parts ran and passed. --tag then makes the annotated tag v<version>; it never pushes.
 # Exit 1: not green, or no tag. Exit 2: it did not start. Runs on Linux (bash 4 or newer).
@@ -52,6 +52,8 @@ done
 [[ -z $mac || $mac =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ ]] || die "--mac takes an ssh host, like user@host or a name from your ssh config."
 [[ -z $live || $live =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$ ]] || die "--live takes owner/repo."
 [ -z "$live" ] || [ -n "$home" ] || die "--live needs --home, the gate's own Hexaship Home (docs/releasing.md)."
+[ -z "$tag" ] || { [ -z "$only" ] && [ -n "$mac" ] && [ -n "$live" ]; } ||
+	die "--tag needs the whole gate: give --mac and --live, and leave --only out."
 
 want_linux=1 want_mac='' want_live=''
 [ -z "$mac" ] || want_mac=1
@@ -75,11 +77,21 @@ if [ -n "$only" ]; then
 	done
 fi
 [ -z "$home" ] || [[ $home = /* ]] || home=$PWD/$home
+# The gate's jobs, records and settings stay apart from the person's own.
+[ -z "$home" ] || [ "$(realpath -m "$home")" != "$(realpath -m "$HOME/.hexaship")" ] ||
+	die "--home is your own Hexaship Home: give the gate one of its own (docs/releasing.md)."
 
 cd "$root"
-# Nothing of the person's own Hexaship or Go settings may narrow or widen what is tested.
-unset HEXASHIP_HOME HEXASHIP_LIVE HEXASHIP_LIVE_REPO HEXASHIP_REQUIRE_BOX HEXASHIP_REQUIRE_BOXES HEXASHIP_TEST_GOOS \
-	HEXASHIP_RELEASE_TARGETS TEST_BASH GOFLAGS
+# Put first on the Mac's PATH: a command over ssh does not read the person's shell profile. The variable is for the gate's test.
+# shellcheck disable=SC2016 # the Mac expands $HOME
+mac_path=${HEXASHIP_GATE_MAC_PATH:-'/opt/homebrew/bin:/usr/local/go/bin:$HOME/.local/share/hexaship/go/bin'}
+# Nothing of the person's own Hexaship or Go settings may narrow or widen what is tested. The Mac gets the same lines: its
+# shell may set any of them for a command over ssh. GOFLAGS and GOWORK here win over `go env -w` and a go.work above the tree.
+# shellcheck disable=SC2016 # expanded where it runs
+clean_env='for v in $(compgen -v HEXASHIP_); do unset "$v"; done
+unset HX_PODMAN TEST_BASH
+export GOFLAGS=-mod=readonly GOWORK=off'
+eval "$clean_env"
 
 [ -z "$(git status --porcelain)" ] || die "The tree has changes (git status). The gate runs on a clean checkout only."
 sha=$(git rev-parse HEAD)
@@ -105,7 +117,7 @@ tag_blocker() {
 		echo "HEAD $short is not origin/main"
 		return
 	}
-	awk -v v="$version" '$1 == "##" && $2 == v {found = 1} END {exit !found}' CHANGELOG.md || {
+	git show "$sha:CHANGELOG.md" | awk -v v="$version" '$1 == "##" && $2 == v {found = 1} END {exit !found}' || {
 		echo "CHANGELOG.md has no section \"## $version\""
 		return
 	}
@@ -127,22 +139,21 @@ if [ -n "$tag" ]; then
 fi
 
 rm -rf "${logs:?}"
-rm -f "$report" # a run that stops part way must not leave an older verdict behind
+rm -f "$report" "$report.part" # a run that stops part way must not leave an older verdict behind
 mkdir -p "$logs"
 tmp=$(mktemp -d)
+mkdir "$tmp/home"
+src=$tmp/src # what is tested: the commit itself, not the folder someone may be working in
+git worktree add -q --detach "$src" "$sha" || die "A copy of $short could not be made."
 
 # ---- the Mac, over ssh
 
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=10)
-# Put first on the Mac's PATH: a command over ssh does not read the person's shell profile. The variable is for the gate's test.
-# shellcheck disable=SC2016 # the Mac expands $HOME
-mac_path=${HEXASHIP_GATE_MAC_PATH:-'/opt/homebrew/bin:/usr/local/go/bin:$HOME/.local/share/hexaship/go/bin'}
-
 # mac_run <commands>: runs them with the Mac's bash, which is 3.2. The braces make bash read all of it before it starts, and
 # nothing in it can read the rest as its input.
 mac_run() {
 	# shellcheck disable=SC2016 # the Mac expands $PATH
-	printf 'set -euo pipefail\nexport PATH="%s:$PATH"\n{\n%s\n} </dev/null\n' "$mac_path" "$1" |
+	printf 'set -euo pipefail\n%s\nexport PATH="%s:$PATH"\n{\n%s\n} </dev/null\n' "$clean_env" "$mac_path" "$1" |
 		ssh "${ssh_opts[@]}" "$mac" /bin/bash -s
 }
 
@@ -169,12 +180,45 @@ rm -rf '$d'" >>"$logs/mac-cleanup.log" 2>&1 </dev/null; then
 	fi
 }
 
+# The job this run started, by the marker in its request; nothing when there is none.
+job_of() {
+	HEXASHIP_HOME="$home" "$tmp/hexaship" status --json |
+		jq -r --arg m "$1" '[.jobs[] | select(.request | contains($m))][0].id // empty'
+}
+
+# Rejects any job a live step started and did not finish with, so that no pull request is left open.
+reject_leftovers() {
+	local tool id
+	for tool in claude codex; do
+		[ -s "$tmp/$tool.marker" ] && [ ! -e "$tmp/$tool.done" ] || continue
+		id=$(job_of "$(cat "$tmp/$tool.marker")") || {
+			echo "The $tool job could not be looked up: look in $live for an open pull request." >&2
+			continue
+		}
+		[ -n "$id" ] || continue
+		if HEXASHIP_HOME="$home" "$tmp/hexaship" reject "$id" --why "release gate run" >>"$logs/leftovers.log" 2>&1; then
+			echo "$id" >"$tmp/$tool.id"
+			: >"$tmp/$tool.closed"
+			: >"$tmp/$tool.done"
+			echo "Rejected the $tool job $id, which this run had left." >&2
+		else
+			echo "The $tool job $id could not be rejected: look in $live for its pull request." >&2
+		fi
+	done
+}
+
 cleanup() {
+	trap '' INT TERM HUP # a second Ctrl-C must not stop the tidying
+	reject_leftovers
 	mac_clean
+	git -C "$root" worktree remove --force "$src" 2>/dev/null || true
 	chmod -R u+w "$tmp" 2>/dev/null || true
 	rm -rf "${tmp:?}"
+	git -C "$root" worktree prune
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # ---- steps and their rows
 
@@ -210,7 +254,8 @@ run() {
 	set +e
 	(
 		set -e
-		cd "$root"
+		cd "$src"
+		[ "$part" != linux ] || export HEXASHIP_HOME="$tmp/home"
 		"$@"
 	) >"$logs/$log" 2>&1 </dev/null
 	code=$?
@@ -243,13 +288,36 @@ formatted() {
 
 # ---- linux
 
-image=$(sed -n 's/^const DefaultImage = "\(.*\)"$/\1/p' internal/box/box.go)
+image=$(sed -n 's/^const DefaultImage = "\(.*\)"$/\1/p' "$src/internal/box/box.go")
 
 box_image() {
 	[ -n "$image" ] || fail "internal/box/box.go names no DefaultImage"
 	podman build -q --pull=always -t "$image" build/box
 }
-go_test() { HEXASHIP_REQUIRE_BOX=1 go test -count=1 -p 1 -timeout 60m ./...; }
+
+# The only tests that may skip. Any other SKIP fails the step: a test that did not run has not passed.
+#   TestLive*                           use real AI accounts and GitHub; the live step is the gate's own proof of a job
+#   TestSandboxVersions                 slow, and needs a sample app that is kept outside the repo
+#   TestHelperClaim, TestSpawnedRunJob  not tests of their own: another test starts the test program again to run them
+#   TestSetupTranscript                 writes what setup prints into a folder, only when one is named
+allow_linux='TestLive[^/]*|TestSandboxVersions|TestHelperClaim|TestSpawnedRunJob|TestSetupTranscript'
+# On a Mac also: its disk folds case, and doctor words a missing image in its own way there.
+allow_mac="$allow_linux|TestExportCaseTwinsWithTheRealProbe|TestDoctorNamesTheImageNotPodman"
+
+skipped() { sed -n 's/^ *--- SKIP: \([^ ]*\).*/\1/p' "$1"; }
+unallowed() { skipped "$1" | grep -Evx "($2)(/.*)?" || true; } # unallowed <log> <allowed>
+no_other_skips() {
+	local names
+	names=$(unallowed "$1" "$2" | awk 'NR <= 20' | paste -sd ' ' -)
+	[ -z "$names" ] || fail "tests were skipped that may not be: $names"
+}
+
+go_test() {
+	local code=0
+	HEXASHIP_REQUIRE_BOX=1 go test -v -count=1 -p 1 -timeout 60m ./... 2>&1 | tee "$tmp/linux-test.out" || code=$?
+	no_other_skips "$tmp/linux-test.out" "$allow_linux"
+	return "$code"
+}
 release_build() { bash scripts/release.sh "$version" "$tmp/release"; }
 
 linux_names=("box image" "gofmt" "go vet" "go test, boxes required" "shellcheck" "install on a pretend Mac" "install from a release"
@@ -274,7 +342,7 @@ mac_reach() {
 [ "$os" = Darwin ] || { echo "REASON this is not a Mac: uname says $os"; exit 1; }
 arch=$(uname -m)
 [ "$arch" = arm64 ] || { echo "REASON this Mac is $arch, not arm64"; exit 1; }
-for tool in git go gofmt podman; do
+for tool in git go gofmt podman jq python3 node; do
 	command -v "$tool" >/dev/null || { echo "REASON $tool is not on the PATH of the Mac"; exit 1; }
 done
 echo "FACT macOS $(sw_vers -productVersion), arm64"
@@ -307,7 +375,12 @@ mac_fmt() {
 [ -z "$files" ] || { echo "$files"; echo "REASON gofmt would change files"; exit 1; }'
 }
 mac_vet() { mac_in 'go vet ./...'; }
-mac_test() { mac_in 'HEXASHIP_REQUIRE_BOX=1 go test -count=1 -p 1 -timeout 60m ./...'; }
+mac_test() {
+	local code=0
+	mac_in 'HEXASHIP_REQUIRE_BOX=1 go test -v -count=1 -p 1 -timeout 60m ./...' 2>&1 | tee "$tmp/mac-test.out" || code=$?
+	no_other_skips "$tmp/mac-test.out" "$allow_mac"
+	return "$code"
+}
 mac_install() {
 	mac_in '/bin/bash -n install.sh
 /bin/bash -n scripts/install-macos.sh
@@ -362,31 +435,40 @@ live_job() {
 	cd "$dir"
 	export HEXASHIP_HOME="$home"
 	marker="run $(date -u +%Y-%m-%dT%H:%M:%SZ) $$ $tool"
+	printf '%s\n' "$marker" >"$tmp/$tool.marker" # from here on there may be a job to reject
 	request="Add one line at the end of README.md that says: release gate $marker. Change nothing else."
 	# --foreground: Ctrl-C still reaches the job, which then stops its own boxes.
 	timeout --foreground --kill-after=60 "$job_limit" "$bin" build "$request" --with "$tool" --wait --json >"$build_json" || code=$?
 	id=$(jq -r '.id // empty' "$build_json" 2>/dev/null) || id=''
 	if [ -z "$id" ]; then # cut off before it could answer: the job says in its request which run made it
-		id=$("$bin" status --json | jq -r --arg m "$marker" '[.jobs[] | select(.request | contains($m))][0].id // empty')
+		id=$(job_of "$marker") ||
+			fail "build ended with exit $code and its job could not be looked up: look in $live for an open pull request"
 	fi
 	[ -n "$id" ] || fail "no job was started: build ended with exit $code"
 	echo "$id" >"$tmp/$tool.id"
 
 	problems=''
 	[ "$code" = 3 ] || problems="build ended with exit $code, not 3 (needs the person)"
-	if "$bin" show "$id" --json >"$show_json" && url=$(jq -r '.pr_url // empty' "$show_json"); then
+	# jq passes over an empty answer without a word, so first: exactly one object, and it is about this job.
+	if "$bin" show "$id" --json >"$show_json" &&
+		jq -es --arg id "$id" 'length == 1 and (.[0] | type == "object" and .id == $id)' "$show_json" >/dev/null &&
+		url=$(jq -r '.pr_url // empty' "$show_json"); then
 		echo "$url" >"$tmp/$tool.url"
 		state=$(jq -r '.state // empty' "$show_json")
-		problems+=${problems:+$'\n'}$(jq -r --arg tool "$tool" -f "$root/scripts/release-gate-job.jq" "$show_json") ||
+		problems+=${problems:+$'\n'}$(jq -r --arg tool "$tool" -f "$src/scripts/release-gate-job.jq" "$show_json") ||
 			problems+=$'\n'"the answer of show could not be checked"
 	else
-		problems+=${problems:+$'\n'}"show $id did not answer"
+		problems+=${problems:+$'\n'}"show $id did not answer with the job"
 	fi
 	if [ "$state" = merged ]; then
 		problems+=$'\n'"the job was merged, which the gate never asks for: look at it now"
-	elif [ "$state" != stopped ]; then
+		: >"$tmp/$tool.done"
+	elif [ "$state" = stopped ]; then
+		: >"$tmp/$tool.done"
+	else
 		if "$bin" reject "$id" --why "release gate run"; then
-			echo closed >"$tmp/$tool.closed"
+			: >"$tmp/$tool.closed"
+			: >"$tmp/$tool.done"
 		else
 			problems+=$'\n'"the job could not be rejected: close its pull request by hand"
 		fi
@@ -413,6 +495,7 @@ for i in "${!live_names[@]}"; do
 	run live "${live_names[$i]}" "${step[@]}"
 	if [ "$last" = FAIL ] && [ "$i" -le 1 ]; then live_why="\"${live_names[$i]}\" failed"; fi
 done
+reject_leftovers
 
 # The report is about one commit, so it must still be what is checked out.
 unchanged() {
@@ -448,7 +531,7 @@ table() {
 }
 
 write_report() {
-	local i tool lines pattern facts
+	local i tool lines pattern facts allowed bad names name
 	printf '# Hexaship release gate: %s\n\n' "$verdict"
 	printf -- '- Version: %s\n- Commit: %s\n- Date (UTC): %s\n' "$version" "$sha" "$(date -u '+%Y-%m-%d %H:%M')"
 	printf -- '- Linux: %s; %s; %s\n' "$(uname -srm)" "$(go version 2>/dev/null || echo "go not found")" \
@@ -472,14 +555,29 @@ write_report() {
 	for i in "${!r_step[@]}"; do
 		[ -n "${r_log[$i]}" ] || continue
 		pattern='^[[:space:]]*(FAIL|--- FAIL)'
-		[[ ${r_step[$i]} != *"go test"* ]] || pattern='^[[:space:]]*(ok[[:space:]]|FAIL|--- FAIL)'
+		[[ ${r_step[$i]} != *"go test"* ]] || pattern='^(ok[[:space:]]+[^[:space:]]+/|FAIL([[:space:]]|$)|[[:space:]]*--- FAIL)'
 		lines=$(grep -m 80 -E "$pattern" "$logs/${r_log[$i]}" | cut -c 1-200) || continue
 		# shellcheck disable=SC2016 # literal code fences
 		printf '\n### %s\n\n```\n%s\n```\n' "${r_step[$i]}" "$lines"
 	done
+	printf '\n## Skipped tests\n'
+	for i in "${!r_step[@]}"; do
+		[[ ${r_step[$i]} == *"go test"* && -n ${r_log[$i]} ]] || continue
+		allowed=$allow_linux
+		[[ ${r_step[$i]} != mac:* ]] || allowed=$allow_mac
+		printf '\n### %s\n\n' "${r_step[$i]}"
+		bad=" $(unallowed "$logs/${r_log[$i]}" "$allowed" | paste -sd ' ' -) "
+		names=$(skipped "$logs/${r_log[$i]}")
+		[ -n "$names" ] || echo "None in the log."
+		while IFS= read -r name; do
+			[ -n "$name" ] || continue
+			if [[ $bad == *" $name "* ]]; then echo "- $name (NOT ALLOWED)"; else echo "- $name"; fi
+		done <<<"$names"
+	done
 	printf '\nFull logs are next to this file, in gate-%s/. They are not cleaned of secrets: read before you share one.\n' "$short"
 }
-write_report | redact >"$report"
+write_report | redact >"$report.part"
+mv "$report.part" "$report" # there is a verdict to read only once all of it is written
 
 printf '\n%s: %s\n' "$verdict" "$report"
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/engine/enginetest"
 )
 
 // The release gate reads `show --json` with scripts/release-gate-job.jq. This runs that file on what the command prints, so a
@@ -22,7 +24,7 @@ func TestReleaseGateReadsShow(t *testing.T) {
 		t.Skip("jq is not installed")
 	}
 	// problems runs a job to where it waits for a yes, and returns what the gate would say is missing.
-	problems := func(t *testing.T, reviewer, review, build string) string {
+	problems := func(t *testing.T, reviewer, review, build string, github func(*enginetest.GitHub)) string {
 		r := newRig(t)
 		r.h.Gate.On = func(_ context.Context, req core.GateRequest, _ func(string)) (core.GateResult, error) {
 			b, _ := json.Marshal(check.Result{Head: "head1ab", Build: build, Tests: "passed"})
@@ -38,6 +40,9 @@ func TestReleaseGateReadsShow(t *testing.T) {
 			t.Fatalf("build --wait --json: %v: %s", err, r.out)
 		}
 		r.h.GH.Store, r.h.GH.JobID = r.h.Store, built.ID
+		if github != nil {
+			github(r.h.GH) // what GitHub says after the job stopped to wait
+		}
 		r.code(0, "show", built.ID, "--json")
 		cmd := exec.Command(jq, "-r", "--arg", "tool", "claude", "-f", "../../scripts/release-gate-job.jq")
 		cmd.Stdin = bytes.NewReader(r.out.Bytes())
@@ -57,7 +62,24 @@ func TestReleaseGateReadsShow(t *testing.T) {
 		{"build not run", "codex (its own default model)", "passed", "not_tested", "the build did not pass\na check that is set up did not run"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := problems(t, c.reviewer, c.review, c.build); got != c.want {
+			if got := problems(t, c.reviewer, c.review, c.build, nil); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+	const unconfirmed = "the pull request is not confirmed to be at the version that was built and reviewed"
+	for _, c := range []struct {
+		name   string
+		github func(*enginetest.GitHub)
+		want   string
+	}{
+		{"pull request moved", func(g *enginetest.GitHub) { g.Head = "other2cd" }, unconfirmed + " (checks moved)"},
+		{"GitHub not readable", func(g *enginetest.GitHub) { g.ChecksErr = errors.New("no answer") }, unconfirmed + " (checks unknown)"},
+		{"GitHub checks running", func(g *enginetest.GitHub) { g.NotPassing = true }, ""},
+		{"GitHub checks failed", func(g *enginetest.GitHub) { g.NotPassing, g.Failed = true, true }, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := problems(t, "codex (its own default model)", "passed", "passed", c.github); got != c.want {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
 		})
