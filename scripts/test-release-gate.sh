@@ -9,37 +9,75 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export FAKE="$tmp"
-unset FAKE_FAIL FAKE_REVIEWER FAKE_MAC_OS FAKE_SKIP FAKE_SHOW FAKE_BUILD FAKE_STATUS
+for v in $(compgen -v FAKE_); do unset "$v"; done
+unset CODEX_HOME
 # Settings of the person's that must not reach any test, here or on the Mac.
-export HEXASHIP_SLOW=1 GOFLAGS=-mod=mod GOWORK=/nowhere/go.work
+export HEXASHIP_SLOW=1 HX_BOX_HELPER=/nowhere STORE_HELPER_DB=/nowhere MODE=broken PORT=1
+export GOENV=/nowhere/env GOFLAGS=-mod=mod GOWORK=/nowhere/go.work GOOS=plan9 GOARCH=386
 failed=0
 
 mkdir -p "$tmp/bin" "$tmp/macbin" "$tmp/machome" "$tmp/home"
+echo stand-in >"$tmp/home/claude.token"
 
+# The gate starts its tests from an empty environment, so a stand-in cannot be told anything through it: what a case asks for
+# (the FAKE_ variables) is written to a file that every stand-in reads.
 stand_in() { # stand_in <file> <script>
-	printf '#!/usr/bin/env bash\n%s\n' "$2" >"$1"
+	printf '#!/usr/bin/env bash\nFAKE=%q\n[ ! -f "$FAKE/ctl" ] || . "$FAKE/ctl"\n%s\n' "$tmp" "$2" >"$1"
 	chmod +x "$1"
 }
+controls() {
+	local v
+	: >"$tmp/ctl"
+	for v in $(compgen -v FAKE_); do printf '%s=%q\n' "$v" "${!v}" >>"$tmp/ctl"; done
+}
 
-# FAKE_FAIL names what fails: "go test", or a script of the pretend repo.
+# FAKE_FAIL names what fails: "go test", or a script of the pretend repo. `go test` answers as -json does.
 stand_in "$tmp/bin/go" 'echo "go $*" >>"$FAKE/log"
+of() { printf "{\"Action\":\"%s\",\"Package\":\"example.invalid/%s\",\"Test\":\"%s\"}\n" "$1" "$2" "$3"; }
+say() { printf "{\"Action\":\"output\",\"Package\":\"example.invalid/%s\",\"Output\":\"%s\"}\n" "$1" "$2"; }
 case $1 in
 version) echo "go version go1.0 linux/amd64" ;;
-test)
-	echo "go test in $PWD home=${HEXASHIP_HOME:-}" >>"$FAKE/log"
-	[ "${HEXASHIP_REQUIRE_BOX:-}" = 1 ] || { echo "FAIL  no box required"; exit 1; }
-	[ -z "${HEXASHIP_SLOW:-}" ] && [ "${GOFLAGS:-}" = -mod=readonly ] && [ "${GOWORK:-}" = off ] ||
-		{ echo "FAIL  the settings of the person reached the tests"; exit 1; }
-	printf -- "--- SKIP: TestLiveStop (0.00s)\n--- SKIP: TestSetupTranscript (0.00s)\n"
-	[ -z "${FAKE_SKIP:-}" ] || printf -- "    --- SKIP: %s (0.00s)\n" "$FAKE_SKIP"
-	if [ "${FAKE_FAIL:-}" = "go test" ]; then
-		printf -- "--- FAIL: TestThing (0.00s)\n    the token was ghp_abcdefghij1234567890\nFAIL\tpkg/bad ghp_abcdefghij1234567890\t0.1s\n"
-		exit 1
-	fi
-	printf "ok  \texample.invalid/good\t0.1s\n" ;;
+env) echo "${FAKE_GOHOSTARCH:-arm64}" ;;
+list) printf "example.invalid/good\nexample.invalid/other\n\n" ;;
 build)
 	while [ $# -gt 0 ]; do [ "$1" != -o ] || { cp "$FAKE/hexaship" "$2"; exit 0; }; shift; done ;;
+test)
+	for v in HX_BOX_HELPER STORE_HELPER_DB MODE PORT HEXASHIP_SLOW; do
+		[ -z "${!v:-}" ] || { echo "the setting $v of the person reached the tests"; exit 1; }
+	done
+	os=$(uname -s | tr "[:upper:]" "[:lower:]")
+	[ "${GOENV:-}" = off ] && [ "${GOFLAGS:-}" = -mod=readonly ] && [ "${GOWORK:-}" = off ] && [ "${GOOS:-}" = "$os" ] &&
+		[ -n "${GOARCH:-}" ] && [ "$GOARCH" != 386 ] || { echo "the Go settings of the person reached the tests"; exit 1; }
+	all="$*"
+	if [[ $all == *" -run "* ]]; then
+		echo "live tests: live=${HEXASHIP_LIVE:-} token=${HEXASHIP_CLAUDE_TOKEN_FILE:-} codex=${CODEX_HOME:-} tmp=${TMPDIR:-}" >>"$FAKE/log"
+		names=${all#*"-run ^("}
+		names=${names%%")"*}
+		for n in ${names//|/ }; do
+			[ "$n" != "${FAKE_LIVE_MISSING:-}" ] || continue
+			of run live "$n"
+			if [ "$n" = "${FAKE_LIVE_SKIP:-}" ]; then of skip live "$n"; else of pass live "$n"; fi
+		done
+		exit 0
+	fi
+	echo "go test in $PWD home=${HEXASHIP_HOME:-}" >>"$FAKE/log"
+	[ "${HEXASHIP_REQUIRE_BOX:-}" = 1 ] || { echo "no box required"; exit 1; }
+	echo "a line that is not an event"
+	for p in good other; do
+		[ "$p" = "${FAKE_SILENT:-}" ] || { of run "$p" TestOne; of pass "$p" TestOne; }
+		say "$p" "ok  \texample.invalid/$p\t0.1s\n"
+	done
+	for n in TestLiveStop TestSetupTranscript ${FAKE_SKIP:-}; do
+		of skip good "$n"
+		say good "--- SKIP: $n (0.00s)\n"
+	done
+	if [ "${FAKE_FAIL:-}" = "go test" ]; then
+		of fail good TestThing
+		say good "--- FAIL: TestThing (0.00s)\n"
+		say good "    the token was ghp_abcdefghij1234567890\n"
+		say good "FAIL\tpkg/bad ghp_abcdefghij1234567890\t0.1s\n"
+		exit 1
+	fi ;;
 esac'
 stand_in "$tmp/bin/gofmt" 'exit 0'
 stand_in "$tmp/bin/podman" 'echo "podman $*" >>"$FAKE/log"
@@ -51,9 +89,10 @@ stand_in "$tmp/bin/ssh" 'while [ "$1" = -o ]; do shift 2; done
 shift
 echo "ssh $*" >>"$FAKE/log"
 # As a ~/.zshenv on the Mac would.
-HOME="$FAKE/machome" HEXASHIP_SLOW=1 GOFLAGS=-mod=mod GOWORK=/elsewhere exec bash -c "$*"'
+HOME="$FAKE/machome" HEXASHIP_SLOW=1 HX_BOX_HELPER=/elsewhere GOFLAGS=-mod=mod GOWORK=/elsewhere GOOS=ios exec bash -c "$*"'
 
-stand_in "$tmp/macbin/uname" 'case ${1:-} in -m) echo arm64 ;; *) echo "${FAKE_MAC_OS:-Darwin}" ;; esac'
+stand_in "$tmp/macbin/uname" 'case ${1:-} in -m) echo "${FAKE_MAC_ARCH:-arm64}" ;; *) echo "${FAKE_MAC_OS:-Darwin}" ;; esac'
+stand_in "$tmp/macbin/sysctl" 'echo 1'
 stand_in "$tmp/macbin/sw_vers" 'echo 15.0'
 for t in go gofmt podman; do cp "$tmp/bin/$t" "$tmp/macbin/$t"; done
 for t in jq python3 node; do stand_in "$tmp/macbin/$t" 'exit 0'; done
@@ -99,7 +138,8 @@ git -C "$repo" remote add origin "$tmp/origin.git"
 mkdir -p "$repo/scripts" "$repo/internal/box" "$repo/build/box"
 cp "$root/scripts/release-gate.sh" "$root/scripts/release-gate-job.jq" "$repo/scripts/"
 for s in ci-shellcheck test-install-mac test-install-release test-release test-release-gate release; do
-	printf 'echo "ok    %s"\n[ "${FAKE_FAIL:-}" != %s ] || { echo "FAIL  %s broke"; exit 1; }\n' "$s" "$s" "$s" >"$repo/scripts/$s.sh"
+	stand_in "$repo/scripts/$s.sh" "echo \"ok    $s\"
+[ \"\${FAKE_FAIL:-}\" != $s ] || { echo \"FAIL  $s broke\"; exit 1; }"
 done
 : >"$repo/install.sh"
 : >"$repo/scripts/install-macos.sh"
@@ -115,6 +155,7 @@ git -C "$repo" push -q origin main
 gate() {
 	: >"$tmp/log"
 	rm -f "$tmp"/request-* "$tmp/building"
+	controls
 	code=0
 	out=$(PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" bash "$repo/scripts/release-gate.sh" "$@" 2>&1) || code=$?
 }
@@ -159,7 +200,7 @@ is "everything passing is green" 0 "# Hexaship release gate: GREEN" "- Commit: $
 	"| live: codex job | PASS |" "| end: tree unchanged | PASS |" "- Mac: macOS 15.0, arm64; go version go1.0" \
 	"job j-claude, pull request https://example.invalid/pull/claude, rejected by the gate" \
 	"job j-codex, pull request https://example.invalid/pull/codex, rejected by the gate"
-that "one row for each step" rows PASS 23
+that "one row for each step" rows PASS 24
 that "both jobs are rejected" rejected_both
 that "no job is approved" not_logged '^hexaship approve'
 that "jobs use the gate's Home" logged "^hexaship build .* --with codex --wait --json home=$tmp/home\$"
@@ -173,11 +214,15 @@ one_tree() { [ "$(git -C "$repo" worktree list | wc -l)" = 1 ]; }
 that "the copy is removed" one_tree
 that "the folder on the Mac is removed" test -z "$(ls "$tmp/machome")"
 that "no tag without --tag" no_tags
+that "the live tests get the gate's token where it is, and a temp folder of the run's own" \
+	logged "^live tests: live=1 token=$tmp/home/claude.token codex= tmp=.*/t\$"
+CODEX_HOME="$tmp/codex" all
+that "codex is told where the person keeps it" logged "^live tests: .* codex=$tmp/codex "
 
 all --only linux
 is "a partial run is never green" 1 "# Hexaship release gate: NOT GREEN" "| mac: go test, boxes required | NOT RUN |  | left out by --only |" \
 	"| live: claude job | NOT RUN |"
-that "every step left out has its row" rows "NOT RUN" 12
+that "every step left out has its row" rows "NOT RUN" 13
 gate --version 1.2.3
 is "linux alone, with no Mac and no live repo, is not green" 1 "no --mac given" "no --live given"
 
@@ -206,12 +251,28 @@ for h in "$tmp/me/.hexaship" "$tmp/link"; do
 	HOME="$tmp/me" gate --version 1.2.3 --live owner/repo --home "$h"
 	is "the person's own Hexaship Home is refused (${h##*/})" 2
 done
+HEXASHIP_HOME="$tmp/own" gate --version 1.2.3 --live owner/repo --home "$tmp/own"
+is "the Home that HEXASHIP_HOME names is refused" 2
 
 FAKE_SKIP=TestBox/walls all
 is "a test that may not skip makes it red" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | FAIL | " \
 	"tests were skipped that may not be: TestBox/walls" "- TestBox/walls (NOT ALLOWED)" "- TestLiveStop"
-FAKE_SKIP=TestExportCaseTwinsWithTheRealProbe all
-is "what may skip only on a Mac fails on Linux" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | PASS |"
+for name in TestExportCaseTwinsWithTheRealProbe TestProxyUnderALongTempFolder; do
+	FAKE_SKIP=$name all
+	is "$name may skip on a Mac, not on Linux" 1 "| linux: go test, boxes required | FAIL | " "| mac: go test, boxes required | PASS |"
+done
+FAKE_SILENT=other all
+is "a package whose tests never started is red" 1 "no test ran in: example.invalid/other"
+
+FAKE_LIVE_SKIP=TestLiveClaudeToolList all
+is "a security test that skips is red" 1 "| live: tests with real agents | FAIL | " "did not pass: TestLiveClaudeToolList" \
+	"| live: claude job | PASS |"
+FAKE_LIVE_MISSING=TestLiveCodexHasNoWebOrApps all
+is "a security test that is gone is red" 1 "did not pass: TestLiveCodexHasNoWebOrApps"
+mv "$tmp/home/claude.token" "$tmp/token.kept"
+all
+is "a gate Home with no claude token is red" 1 "the gate's Home has no claude.token"
+mv "$tmp/token.kept" "$tmp/home/claude.token"
 
 for how in empty nopr; do
 	FAKE_SHOW=$how all
@@ -231,7 +292,8 @@ that "and said again at the end" said "The claude job could not be looked up"
 # Stopped from outside in the middle of a live job: TERM to the whole process group, as closing a session does.
 : >"$tmp/log"
 rm -f "$tmp"/request-* "$tmp/building"
-FAKE_BUILD=slow PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" setsid bash "$repo/scripts/release-gate.sh" \
+FAKE_BUILD=slow controls
+PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" setsid bash "$repo/scripts/release-gate.sh" \
 	--version 1.2.3 --live owner/repo --home "$tmp/home" >"$tmp/stopped.log" 2>&1 &
 pid=$!
 for _ in $(seq 100); do
@@ -250,6 +312,10 @@ that "a stopped run removes its copy" one_tree
 FAKE_MAC_OS=Linux all
 is "a host that is not a Mac fails, and nothing after it runs there" 1 "| mac: reach the Mac | FAIL |" "this is not a Mac" \
 	"| mac: go test, boxes required | NOT RUN |" "| live: codex job | PASS |"
+FAKE_MAC_ARCH=x86_64 all
+is "a shell under Rosetta on the Mac fails" 1 "| mac: reach the Mac | FAIL |" "runs under Rosetta"
+FAKE_GOHOSTARCH=amd64 all
+is "an Intel Go on the Mac fails" 1 "| mac: reach the Mac | FAIL |" "Go on the Mac is built for amd64"
 
 FAKE_REVIEWER="claude (m)" all
 is "a job that reviewed its own work is red" 1 "| live: claude job | FAIL | " "the reviewer is the builder" "| live: codex job | PASS |"
