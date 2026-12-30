@@ -195,7 +195,11 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		seen += "\n" + sc.Reason
 	}
 	// The box ran out of something: the builder cannot mend that by changing the code, so say what ran out and stop.
-	if why := boxLimit(seen); why != "" {
+	why := boxLimit(seen)
+	if cr.OutOfMemory != "" { // the check saw the kernel do it: no guessing from the output
+		why = cr.OutOfMemory + " This is a limit of the box the checks run in, so it was not sent back to the builder."
+	}
+	if why != "" {
 		out.fixable = false
 		out.reason = why
 		// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry

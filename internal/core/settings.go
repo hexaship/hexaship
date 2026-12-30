@@ -18,11 +18,14 @@ type Settings struct {
 	Jobs struct {
 		MaxRunning int `json:"max_running"`
 	} `json:"jobs"`
-	Box struct { // the agents' boxes; the check boxes keep their own sizes
+	Box struct { // the agents' boxes; see Check for the check boxes'
 		CPUs           int `json:"cpus"`
 		MemoryMB       int `json:"memory_mb"`
 		TimeoutMinutes int `json:"timeout_minutes"`
 	} `json:"box"`
+	Check struct { // the boxes that build and test a change
+		MemoryMB int `json:"memory_mb"` // 0: worked out from the repository (package boxsize)
+	} `json:"check"`
 	Models struct {
 		Claude string `json:"claude"`
 		Codex  string `json:"codex"`
@@ -157,12 +160,19 @@ var (
 	limitCPUs    = Limit{"box.cpus", 2, 1, 64}
 	limitMemory  = Limit{"box.memory_mb", 4096, 512, 262144}
 	limitTimeout = Limit{"box.timeout_minutes", 15, 1, 240}
+	// Default 0: no number of the person's; 0 may be saved too, to go back to that.
+	limitCheckMemory = Limit{"check.memory_mb", 0, 512, 262144}
 )
 
 // Limits lists every number config.json can hold. Reading and saving both go by it.
-func Limits() []Limit { return []Limit{limitJobs, limitCPUs, limitMemory, limitTimeout} }
+func Limits() []Limit {
+	return []Limit{limitJobs, limitCPUs, limitMemory, limitTimeout, limitCheckMemory}
+}
 
 func (l Limit) check(v int) error {
+	if v == 0 && l.Default == 0 {
+		return nil
+	}
 	if v < l.Low || v > l.High {
 		return fmt.Errorf("%s is %d, it must be from %d to %d", l.Key, v, l.Low, l.High)
 	}
@@ -205,6 +215,7 @@ func readSettings() (Settings, error) {
 	bound(limitCPUs, &s.Box.CPUs)
 	bound(limitMemory, &s.Box.MemoryMB)
 	bound(limitTimeout, &s.Box.TimeoutMinutes)
+	bound(limitCheckMemory, &s.Check.MemoryMB)
 	if bad := s.Agents.Check(); bad != nil {
 		if err == nil {
 			err = bad

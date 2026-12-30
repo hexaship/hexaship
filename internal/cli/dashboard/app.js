@@ -928,8 +928,9 @@ function jobView(d) {
 const settingText = {
 	"jobs.max_running": ["Jobs at once", "How many jobs plan, build or check at the same time. Others wait for a free slot.", ""],
 	"box.cpus": ["CPUs", "For each planner, builder and reviewer box.", ""],
-	"box.memory_mb": ["Memory", "For each agent box. Check boxes keep their own fixed sizes.", "MB"],
+	"box.memory_mb": ["Memory", "For each agent box.", "MB"],
 	"box.timeout_minutes": ["Time limit", "The longest one run in an agent box may take.", "min"],
+	"check.memory_mb": ["Build and test memory", "For the box that builds and tests a change. 0 works it out from each repository; hexaship doctor shows the number.", "MB"],
 };
 
 const guarantees = [
@@ -1128,7 +1129,7 @@ async function save(d) {
 	for (const l of d.limits) {
 		if (!(l.key in c.numbers)) continue;
 		const n = Number(c.numbers[l.key]);
-		if (c.numbers[l.key] === "" || !Number.isInteger(n) || n < l.min || n > l.max) {
+		if (c.numbers[l.key] === "" || !Number.isInteger(n) || (n !== l.default && n < l.min) || n > l.max) {
 			say("err", "Not saved: " + l.key + " must be a whole number from " + l.min + " to " + l.max + ".");
 			scrollTo(0, 0);
 			return;
@@ -1214,16 +1215,17 @@ function settingsView(d) {
 		const [name, what, unit] = settingText[l.key];
 		const box = field("input", "set:" + l.key);
 		box.type = "number";
-		box.min = l.min;
+		box.min = Math.min(l.min, l.default); // a default of 0 means "worked out", and may be typed
 		box.max = l.max;
 		box.setAttribute("aria-label", name);
 		if (drafts["set:" + l.key] === undefined) box.value = d.numbers[l.key];
-		const range = el("p", "range", el("span", "mono", l.key), " \u00b7 " + l.min.toLocaleString("en-GB") + " to " + l.max.toLocaleString("en-GB") + " \u00b7 default " + l.default.toLocaleString("en-GB"));
+		const range = el("p", "range", el("span", "mono", l.key), " \u00b7 " + l.min.toLocaleString("en-GB") + " to " + l.max.toLocaleString("en-GB") + " \u00b7 default " + (l.default ? l.default.toLocaleString("en-GB") : "0, worked out"));
 		return el("div", "field", el("div", "", el("b", "", name), el("p", "", what), range), el("div", "num", box, el("span", "", unit)));
 	};
 	main.append(approveForMeCard(d.approve_for_me));
 	main.append(card("Jobs", inUse("jobs."), ...d.limits.filter((l) => l.key.startsWith("jobs.")).map(number)));
 	main.append(card("Agent boxes", inUse("box."), ...d.limits.filter((l) => l.key.startsWith("box.")).map(number)));
+	main.append(card("Check boxes", inUse("check."), ...d.limits.filter((l) => l.key.startsWith("check.")).map(number)));
 	if (d.roles) main.append(rolesCard(d));
 	if (!d.roles) main.append(card("Models", inUse("models."), ...["claude", "codex"].map((tool) => {
 		const box = field("input", "set:" + tool, "The tool's own");

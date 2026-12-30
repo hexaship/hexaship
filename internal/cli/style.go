@@ -249,6 +249,14 @@ func (a *App) printSettings(u inUse) {
 	if u.note != "" {
 		a.marked(amber, u.note)
 	}
+	a.sayMemory(u.memory)
+}
+
+// sayMemory writes the row for the memory of the build and test box, when it could be worked out.
+func (a *App) sayMemory(line string) {
+	if line != "" {
+		a.row(passed, "Check memory", line)
+	}
 }
 
 // The one line about the claude token that doctor and setup show. --verbose has the whole of it.

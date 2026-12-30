@@ -88,6 +88,8 @@ type Spec struct {
 	// OnTimeout, when set, is called when Command's box is removed because its Timeout ran out. A call is over by the time the
 	// command's Wait returns.
 	OnTimeout func()
+	// Keep leaves Command's box in place after its program ends, so that OOMKilled can ask about it; cleanup removes it.
+	Keep bool
 }
 
 // createLimit is how long making a box may take, apart from the box's own Timeout: the first box of an image waits while
@@ -566,7 +568,7 @@ func prepare(ctx context.Context, image string) error {
 // Command returns a command that runs the box in the foreground: the caller wires stdin, stdout and stderr and starts it.
 // The exit code is the program's own. When ctx ends the container is removed. Call cleanup after Wait.
 func Command(ctx context.Context, s Spec) (*exec.Cmd, func(), error) {
-	p, err := create(ctx, s, true, true)
+	p, err := create(ctx, s, !s.Keep, true)
 	if err != nil {
 		return nil, nil, err
 	}

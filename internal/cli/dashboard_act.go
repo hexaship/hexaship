@@ -238,7 +238,7 @@ func (d *dash) showSettings(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"file": shown, "limits": core.Limits(), "set": set, "problem": problem, "github": gh,
 		"approve_for_me": d.forMeShown(r.Context()),
 		"numbers": map[string]int{"jobs.max_running": s.Jobs.MaxRunning, "box.cpus": s.Box.CPUs, "box.memory_mb": s.Box.MemoryMB,
-			"box.timeout_minutes": s.Box.TimeoutMinutes},
+			"box.timeout_minutes": s.Box.TimeoutMinutes, "check.memory_mb": s.Check.MemoryMB},
 		"models": map[string]string{"claude": s.Models.Claude, "codex": s.Models.Codex},
 		"roles":  d.rolesShown(r.Context(), s)})
 }

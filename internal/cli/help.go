@@ -384,6 +384,7 @@ Examples:
   hexaship dashboard --port 7411
 `},
 	"settings": {"Choose who runs your jobs and what Hexaship may do without asking", `Usage: hexaship settings roles
+       hexaship settings check.memory_mb [<MB>|auto]
        hexaship settings approve-for-me [on|off] [--said "their words"]
        hexaship settings approvals [on|off] [--said "their words"]
 
@@ -394,6 +395,9 @@ roles            who plans, who builds and who reviews, each a tool (Claude or C
                  building on Sonnet 5.5, reviewing on Opus 5.5. These are pinned: they change only with a
                  Hexaship release. "Latest Sonnet" and "Latest Opus" can be chosen instead; they follow
                  Claude Code's newest. Each receipt names the model that ran.
+
+check.memory_mb  the memory of the box that builds and tests a change, in MB. auto (the start) works it out from
+                 each repository; hexaship doctor shows the number.
 
 approve-for-me   merge a job without asking you when nothing is left to look at. Only you can switch it on, at a
                  terminal, by typing yes: --said is not enough. Anyone may switch it off.

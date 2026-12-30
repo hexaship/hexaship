@@ -180,6 +180,22 @@ func TestInitWithABrokenSavedFile(t *testing.T) {
 	s.code(1, "init", "--json")
 }
 
+// init and doctor show the memory of the build and test box and where it comes from, from the main branch.
+func TestDoctorAndInitShowTheMemoryOfTheCheckBox(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.ExportFn = func(dir string) error { return os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x"), 0o600) }
+	for _, cmd := range []string{"init", "doctor"} {
+		if got, _ := s.json(cmd, "--json")["check_memory"].(string); !strings.Contains(got, ": Go, 1 file") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	core.SaveSettings(map[string]int{"check.memory_mb": 12288}, nil)
+	s.run("doctor")
+	if got := s.out.String(); !strings.Contains(strings.Join(strings.Fields(got), " "), "Check memory 12 GB: set by you, check.memory_mb") {
+		t.Error(got)
+	}
+}
+
 // doctor reads main beside its other checks, and a read that hangs is given up on without holding them.
 func TestDoctorReadsMainBesideItsOtherChecks(t *testing.T) {
 	s := newSetupRig(t)

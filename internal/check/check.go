@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/box"
+	"github.com/hexaship/hexaship/internal/boxsize"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/runtimes"
 )
@@ -57,6 +59,8 @@ type Result struct {
 	// TestSeconds is how long the repo's own tests ran.
 	TestSeconds  float64 `json:"test_seconds,omitempty"`
 	BuildSeconds float64 `json:"build_seconds,omitempty"`
+	// OutOfMemory says, when the build or the tests were killed for lack of memory, what to change.
+	OutOfMemory string `json:"out_of_memory,omitempty"`
 }
 
 type step struct {
@@ -66,7 +70,7 @@ type step struct {
 
 // ReadNeeds is what the repository's files ask of the check boxes. files must be a copy of the default branch.
 func ReadNeeds(files fs.FS) core.Needs {
-	return core.Needs{Node: runtimes.ReadNode(files)}
+	return core.Needs{Node: runtimes.ReadNode(files), Memory: boxsize.Propose(files)}
 }
 
 // Prepare writes everything one check run needs into dir and returns the script the gate runs from inside a copy of the change.
@@ -152,6 +156,7 @@ type runner struct {
 	prof                         core.Profile
 	needs                        core.Needs
 	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
+	memory, free                 int    // MB: the limit of the build and test box, and what the computer had free; 0 not known
 	res                          Result
 	w                            io.Writer
 }
@@ -247,6 +252,7 @@ func (r *runner) run(ctx context.Context) int {
 		r.stopAll(err.Error(), cs.Scenarios)
 		return 2
 	}
+	r.sizeBox(ctx)
 	// The copy goes on real disk, not the temp folder: on many Linux systems /tmp is a RAM disk of a few GB, and a big
 	// pnpm monorepo puts its store and node_modules next to the project, so the install fills it (ENOSPC) and, that disk
 	// being memory, then gets killed. Sweep removes a folder whose run was killed hard.
@@ -294,6 +300,17 @@ func (r *runner) run(ctx context.Context) int {
 		r.line("not_tested", "everything", "nothing was tested")
 	}
 	return r.code()
+}
+
+// sizeBox settles the memory of the build and test box, before anything else of this run takes some.
+func (r *runner) sizeBox(ctx context.Context) {
+	set := core.ReadSettings().Check.MemoryMB
+	r.free = box.FreeMemoryMB(ctx)
+	var why string
+	r.memory, why = boxsize.Limit(r.needs.Memory, set, r.free)
+	if r.prof.Build != "" || r.prof.Test != "" {
+		fmt.Fprintf(r.w, "Memory for the build and tests: %d MB (%s)\n", r.memory, why)
+	}
 }
 
 // useNode gets the Node the repository asks for, when the box's own will not do. Nothing runs without it.
@@ -451,8 +468,11 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	t := &tail{}
 	mounts, script := r.withNode(append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
 		strings.ReplaceAll(cmdline, "{out}", outPath))
+	boxName := box.NamePrefix + randHex(6)
+	oom := false
 	cmd, done, err := box.Command(ctx, box.Spec{
-		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: 4096, CPUs: 4,
+		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: r.memory, CPUs: 4,
+		Name: boxName, Keep: true, // asked about below, before done removes it
 		Mounts: mounts,
 		Cmd:    []string{"sh", "-c", script},
 	})
@@ -466,6 +486,12 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		} else {
 			r.res.BuildSeconds = time.Since(start).Seconds()
 		}
+		if err != nil && ctx.Err() == nil {
+			// 137 is SIGKILL: with time left and nobody stopping it, that is the kernel out of memory. A tool may also
+			// report a killed part of its own with another code, so the box is asked as well.
+			var exit *exec.ExitError
+			oom = errors.As(err, &exit) && exit.ExitCode() == 137 || box.OOMKilled(ctx, boxName)
+		}
 	}
 	os.WriteFile(filepath.Join(r.dir, name+".log"), t.b, 0o600)
 	switch {
@@ -475,6 +501,10 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	case ctx.Err() != nil:
 		*into = "not_tested"
 		r.line("not_tested", name, "ran out of time")
+	case oom:
+		*into = "failed"
+		r.res.OutOfMemory = boxsize.OutOfMemory(name, r.memory, r.free)
+		r.line("failed", name, r.res.OutOfMemory)
 	default:
 		*into = "failed"
 		r.line("failed", name, t.reason(name))

@@ -53,7 +53,9 @@ func (a *App) repoChecks(ctx context.Context) (r repoChecks, err error) {
 // there, or why nothing could be told. All empty when there are none.
 type inUse struct {
 	remote, which, note string
-	broken              bool // the file on this computer cannot be used
+	broken              bool   // the file on this computer cannot be used
+	memory              string // the memory of the build and test box, and where the number came from
+	checks              repoChecks
 }
 
 // profileInUse reads the default branch, under its own limit like each of doctor's checks: even if something it started will
@@ -71,9 +73,9 @@ func (a *App) profileInUse(ctx context.Context) inUse {
 			u = inUse{which: "local: " + local.Path, note: local.Error(), broken: true}
 		case err != nil || r.Raw == nil:
 		case r.Local != "":
-			u = inUse{remote: r.remote, which: "local: " + r.Local}
+			u = inUse{remote: r.remote, which: "local: " + r.Local, checks: r}
 		default:
-			u = inUse{remote: r.remote, which: "main"}
+			u = inUse{remote: r.remote, which: "main", checks: r}
 			if r.Ignored != "" {
 				u.note = r.base + " has " + core.ProfileFile + ", so the settings in " + r.Ignored + " are ignored."
 			}

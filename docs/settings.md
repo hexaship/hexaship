@@ -6,6 +6,7 @@
 {
   "jobs": { "max_running": 2 },
   "box": { "cpus": 2, "memory_mb": 4096, "timeout_minutes": 15 },
+  "check": { "memory_mb": 0 },
   "roles": {
     "planner":  { "tool": "claude", "model": "claude-sonnet-5-5" },
     "builder":  { "tool": "claude", "model": "claude-sonnet-5-5" },
@@ -21,6 +22,7 @@
 | `box.cpus` | 2 | 1 to 64 | CPUs of each agent box |
 | `box.memory_mb` | 4096 | 512 to 262144 | Memory of each agent box, in MB |
 | `box.timeout_minutes` | 15 | 1 to 240 | The longest one run in an agent box may take |
+| `check.memory_mb` | 0: worked out from each repo | 0, or 512 to 262144 | [Memory of the box that builds and tests](#memory-for-build-and-tests), in MB; also `hexaship settings check.memory_mb <MB>\|auto` |
 | `roles.planner`, `roles.builder`, `roles.reviewer` | Claude plans and builds on `claude-sonnet-5-5`; Codex reviews if it is there, else Claude on `claude-opus-5-5` | `tool`: `claude` or `codex` (the reviewer also `none`); `model`: a model name, `sonnet` or `opus` for Claude, or empty for the tool's own | [Who runs your jobs](#who-runs-your-jobs); set by `hexaship setup`, `hexaship settings roles` or the dashboard, not by hand |
 | `models.claude`, `models.codex` | the tool's own | a model name | The model each tool is asked for when no role names one (from before roles) |
 | `github.login` | none: Hexaship asks you to choose | `own` or `app` | Which GitHub login Hexaship writes with; set by `hexaship init --github own` or `--github app` ([two logins](../ARCHITECTURE.md#two-github-logins)) |
@@ -48,7 +50,7 @@ Each role also has instructions: a short text sent with every one of its prompts
 
 A setup from before roles (`agents` and `models`) keeps working as it was until you choose again.
 
-The `box` sizes are for the agents' boxes (planner, builder, reviewer). The boxes that build, test and open your app during checks keep their own fixed sizes.
+The `box` sizes are for the agents' boxes (planner, builder, reviewer). The box that builds and tests during checks has [its own memory limit](#memory-for-build-and-tests); the boxes that open your app keep their own fixed sizes.
 
 ## Check settings of a repo
 
@@ -67,6 +69,24 @@ The box image holds Node 22.23.3. A repository can ask for another one. Hexaship
 - When none fits (`26`, `18`, or an exact version such as `22.12.0`), the checks do not run and say so. Change the file to `24`, `22` or `20`, or update Hexaship.
 
 `lts/*` means 24; `lts/jod` and `lts/iron` mean 22 and 20. `node` and `stable` name no version, so the box's own is used. Delete `~/.hexaship/runtimes` to free the space; it is downloaded again when needed.
+
+## Memory for build and tests
+
+The box that builds and tests a change gets a memory limit worked out from your main branch:
+
+| What the repo holds | Limit |
+|---|---|
+| Go | 2 GB |
+| Node | 3 GB |
+| Node monorepo | 4 GB |
+| Node with turbo, nx, Next.js, webpack or vite; Rust; Java | 6 GB |
+| None of these | 4 GB |
+
+The largest that applies counts. A repo with more than 5,000 files gets 1 GB more, and one with more than 20,000 gets 2 GB more. The limit then leaves at least 1 GB of what the computer has free (on a Mac: of the podman machine's memory), and is never under 2 GB.
+
+`hexaship doctor` and `hexaship init` show the number and where it came from, for example `6 GB: pnpm monorepo with turbo, 2,400 files; 14 GB free`. To set your own for every repo, run `hexaship settings check.memory_mb 8192`, or use the dashboard's Settings page; `auto` (or 0) goes back to working it out. Your number is used as it is, whatever is free.
+
+A build or test killed for lack of memory says so, with the command that raises the limit. It is not sent back to the builder.
 
 ## Package installs in a box
 

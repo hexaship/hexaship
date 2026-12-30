@@ -659,7 +659,10 @@ func (a *App) doctor(ctx context.Context, jsonOut, install, verbose bool) (int, 
 	}
 	var used inUse
 	var looking sync.WaitGroup
-	looking.Go(func() { used = a.profileInUse(ctx) }) // beside the other checks, not after them
+	looking.Go(func() { // beside the other checks, not after them
+		used = a.profileInUse(ctx)
+		used.memory = a.checkMemory(ctx, used.checks)
+	})
 	tools, hub := a.look(ctx)
 	looking.Wait()
 	if !install && a.OldImage != nil && slices.ContainsFunc(tools, func(t Tool) bool { return t.Name == containersCheck && t.OK }) {
@@ -701,6 +704,9 @@ func (a *App) sayDoctor(ctx context.Context, jsonOut, verbose bool, tools []Tool
 		}
 		if used.note != "" {
 			out["profile_note"] = used.note
+		}
+		if used.memory != "" {
+			out["check_memory"] = used.memory
 		}
 		if a.imageNote != "" {
 			out["image_note"] = a.imageNote
@@ -969,6 +975,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		}
 		written = true
 	}
+	memory := a.checkMemory(ctx, checks)
 	if jsonOut {
 		out := map[string]any{"tools": nonNil(tools), "github": gh.Message, "github_login": login, "install_url": installURL,
 			"app_imported": imported,
@@ -986,6 +993,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		if local {
 			out["profile_source"] = "local"
 			out["message"] = strings.Join(append([]string{savedLine(checks.base, !written)}, saved.notes...), " ")
+		}
+		if memory != "" {
+			out["check_memory"] = memory
 		}
 		a.printJSON(out)
 		return 0, nil
@@ -1015,6 +1025,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		}
 		a.showSources(learned)
 		a.row(passed, "Check settings", savedLine(checks.base, !written))
+		a.sayMemory(memory)
 		if a.ui == nil || !a.inSetup {
 			a.noteLine("  File: "+path+" (test values only in env, never secrets: it goes into your repo).", "File: "+path+" (test values only in env, never secrets: it goes into your repo).")
 		}
@@ -1037,6 +1048,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		a.showProposal("\n.hexaship.json already exists, left as it is:", proposal)
 	}
 	a.showSources(learned)
+	a.sayMemory(memory)
 	if !a.inSetup {
 		if err := a.offerInitDrive(ctx, tools, checks); err != nil {
 			return 1, err

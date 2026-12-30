@@ -11,6 +11,25 @@ import (
 
 func active() bool { return core.ReadSettings().ApproveForMe.Active() }
 
+func TestCheckMemorySetting(t *testing.T) {
+	r := newRig(t)
+	r.code(0, "settings", "check.memory_mb")
+	if !strings.Contains(r.out.String(), "worked out from each repo") {
+		t.Fatal(r.out.String())
+	}
+	r.code(0, "settings", "check.memory_mb", "8192")
+	if core.ReadSettings().Check.MemoryMB != 8192 {
+		t.Fatal(r.out.String())
+	}
+	r.code(1, "settings", "check.memory_mb", "12")
+	r.code(2, "settings", "check.memory_mb", "lots")
+	r.code(2, "settings", "check.memory_mb", "8192", "more")
+	r.code(0, "settings", "check.memory_mb", "auto")
+	if core.ReadSettings().Check.MemoryMB != 0 {
+		t.Fatal("not taken back")
+	}
+}
+
 func TestApproveForMeSetting(t *testing.T) {
 	r := newRig(t)
 	on := []string{"settings", "approve-for-me", "on"}

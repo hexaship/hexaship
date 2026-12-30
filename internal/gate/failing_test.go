@@ -73,6 +73,18 @@ func TestABoxThatRanOutIsNotAFixForTheBuilder(t *testing.T) {
 			}
 		})
 	}
+	t.Run("memory", func(t *testing.T) {
+		f := newFixture(t, "new line")
+		f.fix = func(dir string) { write(t, dir+"/page.txt", page+"\nmore\n") }
+		write(t, f.checks+"/check.sh", "#!/bin/sh\ndir=$(dirname \"$0\")\n"+
+			`echo '{"failed":1,"build":"failed","out_of_memory":"The build ran out of memory at 4096 MB.","head":"'$HEXASHIP_CHECK_HEAD'"}' > "$dir/result.json"; exit 1`+"\n")
+		os.Chmod(f.checks+"/check.sh", 0o755)
+		res := f.blocked("test")
+		if len(f.fixes()) != 0 || !strings.HasPrefix(res.Reason, "The build ran out of memory at 4096 MB. ") ||
+			slices.ContainsFunc(res.Findings, func(f core.Finding) bool { return f.Step != core.StepBox }) {
+			t.Fatalf("%d fixes: %+v", len(f.fixes()), res)
+		}
+	})
 	t.Run("an ordinary failure still goes back", func(t *testing.T) {
 		f := newFixture(t, "BROKEN")
 		f.fix = func(dir string) { write(t, dir+"/page.txt", strings.Replace(page, "old line", "BROKEN again", 1)) }
