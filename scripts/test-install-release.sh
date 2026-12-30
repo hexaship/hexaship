@@ -2,7 +2,7 @@
 # install.sh's release path on a pretend release served from a folder (file://), or through a stand-in gh that serves the same
 # folder: the download, the SHA256SUMS check and the ways it stops. The computer is pretend too: only plain tools are on the
 # PATH, so there is no Go, and gh is a stand-in or absent; nothing is installed outside a temporary folder. The Mac runs are
-# stand-ins; nothing here runs on a Mac, and the real GitHub is never asked.
+# stand-ins here; CI's macos job also runs this file on a real Mac. The real GitHub is never asked.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

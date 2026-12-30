@@ -26,7 +26,7 @@ cp -R "$rel" "$tmp/releases/download/v$version"
 # Nothing from the job's environment gets in, so no token signs gh in.
 code=0
 out=$(cd "$tmp/home" && env -i HOME="$tmp/home" PATH="$PATH" TMPDIR="$tmp" HEXASHIP_NO_PROMPT=1 \
-	HEXASHIP_RELEASE_URL="file://$tmp/releases" bash <"$src/install.sh" 2>&1) || code=$?
+	HEXASHIP_RELEASE_URL="file://$tmp/releases" /bin/bash <"$src/install.sh" 2>&1) || code=$?
 printf '%s\n' "$out"
 [ "$code" = 10 ] || die "install.sh exited $code, not 10"
 case $out in *"gh auth login"*) ;; *) die "install.sh did not say to sign in" ;; esac
