@@ -1,2 +1,8 @@
+Checking before merging, this can take a minute...
+  Checking the pull request is still the version you looked at, and its checks
+  Posting your approval, where the pull request takes one
+  Reading the pull request again before merging
+  Merging, after one last look at its checks and the main branch
+  Removing the job's working copy
 Merged. Job j1 is done.
 --- stderr ---

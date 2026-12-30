@@ -283,6 +283,9 @@ type GateRequest struct {
 	Lesson func(ctx context.Context, findings []Finding, failed []string)
 	// Rules is what the repo's CI and pull request checks ask, read from its main branch, for the reviewer. Repo text: data.
 	Rules RepoRules
+	// Step, when set, is told in fixed words each piece of work the gate starts: what a job page shows as running. The
+	// gate's progress messages also say how things went, so they do not do for that.
+	Step func(text string)
 }
 
 type GateResult struct {

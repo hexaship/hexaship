@@ -81,6 +81,7 @@ func (s *session) review(ctx context.Context, base, head string) (review, error)
 	if rules != "" {
 		rules += "\n"
 	}
+	s.begin("Reviewing the change")
 	s.say("Reviewing the change")
 	prompt := "You review a change before a person is asked to merge it. You can read the files here but not change them. " +
 		"The folder holds the whole project as it will be; " + name + " shows what the change does to the main branch.\n\n" +

@@ -35,7 +35,7 @@ const (
 
 // Bookkeeping says whether an event only tells the engine where a job stands ("Approve for me", and what it wrote itself). It is never part of a job's story.
 func Bookkeeping(kind string) bool {
-	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == profileEvent || kind == sensitiveEvent || kind == sentBackEvent
+	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == profileEvent || kind == sensitiveEvent || kind == sentBackEvent || kind == stepEvent
 }
 
 // Hidden says whether `show` leaves an event out of a job's history.

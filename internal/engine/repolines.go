@@ -204,6 +204,7 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		say("repo-lines", "Could not read the pull request to write the lines the repo's checks read: "+err.Error())
 		return out
 	}
+	e.step(ctx, j.ID, "Writing the lines the repo's checks read")
 	lines, err := e.askLines(ctx, j, r, head, files, reporules.Block(now.Body), "")
 	if err != nil {
 		say("repo-lines", "The lines the repo's checks read were not written: "+err.Error())
@@ -223,6 +224,7 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 	wrote, wroteAny := time.Now(), len(lines) > 0
 	started := time.Now()
 	deadline := started.Add(e.rulesWait())
+	e.step(ctx, j.ID, "Waiting for the repo's required checks")
 	for {
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			return out

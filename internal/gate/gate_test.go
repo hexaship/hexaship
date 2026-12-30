@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +338,22 @@ func TestProblemsGoBackToTheBuilderAndTheNewVersionIsReviewedAgain(t *testing.T)
 	// For the receipt: the review of the version it ended on passed, and who built and reviewed it.
 	if res.Review != "passed" || res.Reviewer != "codex (its own default model)" || res.Builder != "claude (its own default model)" {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// The steps name only work as it starts, never how it went.
+func TestTheGateNamesEachStepItStarts(t *testing.T) {
+	f := newFixture(t, "wrong line")
+	f.reviews = []string{`{"reviewed":true,"problems":[{"severity":"error","file":"page.txt","text":"It says wrong."}],"questions":[]}`, clean}
+	f.fix = func(dir string) { write(t, dir+"/page.txt", strings.Replace(page, "old line", "right line", 1)) }
+	var steps []string
+	req := f.request()
+	req.Step = func(s string) { steps = append(steps, s) }
+	res, err := f.gate().Run(context.Background(), req, func(string) {})
+	want := []string{"Reviewing the change", "The builder is fixing what was found", "Reviewing the change", "Running the checks",
+		"Saving the changes", "Opening the pull request"}
+	if err != nil || !res.Passed || !slices.Equal(steps, want) {
+		t.Fatalf("%+v %v\nsteps %q", res, err, steps)
 	}
 }
 

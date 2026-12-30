@@ -811,6 +811,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err := e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: checkEvent}); err != nil {
 		return false, err
 	}
+	e.step(ctx, j.ID, "Preparing the checks")
 	// Read here, from outside the change, for every run of the checks: main may have changed since planning.
 	prof, chosen, why, err := e.profile(ctx, j)
 	if err != nil {
@@ -862,6 +863,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	tidy := func(ctx context.Context) error { _, err := e.keepSettings(ctx, j, chosen); return err }
 	res, err := e.Gate.Run(ctx, core.GateRequest{Job: &gj, WorkDir: j.WorkDir, Intent: asked, CheckCmd: script,
 		Settings: local, Tidy: tidy,
+		Step:     func(text string) { e.step(ctx, j.ID, text) },
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
 		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
 		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
@@ -947,6 +949,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err := e.Store.AddEvent(ctx, core.Event{JobID: j.ID, At: e.now(), Kind: headEvent, Text: res.Head}); err != nil {
 		return false, err
 	}
+	e.step(ctx, j.ID, "Reading the pull request")
 	pr, err := e.GitHub.PR(ctx, j.Remote, res.PR)
 	if err != nil {
 		return false, err
@@ -1005,6 +1008,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		e.note(ctx, j.ID, "info", approvalSays(res.Findings, nil, approvalReason))
 	}
 	rr := e.repoRules(ctx, j) // the repo's own CI and pull request rules, from the main branch
+	e.step(ctx, j.ID, "Writing the pull request description")
 	okDesc, extra := e.describe(ctx, j, res, pr, files, gh, settings, rc, rr)
 	res.Findings = append(res.Findings, extra...)
 	if !okDesc {

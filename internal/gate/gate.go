@@ -139,6 +139,13 @@ func (s *session) say(format string, a ...any) {
 	}
 }
 
+// begin names the work the gate starts now (core.GateRequest.Step).
+func (s *session) begin(text string) {
+	if s.r.Step != nil {
+		s.r.Step(text)
+	}
+}
+
 func (s *session) stopped(step, reason string, findings []core.Finding) core.GateResult {
 	s.res.Passed, s.res.Step, s.res.Reason, s.res.Findings = false, step, reason, findings
 	return s.res
@@ -287,6 +294,7 @@ func (s *session) update(ctx context.Context, base string) (string, error) {
 	}
 	if clash != nil {
 		s.say("The change clashes with the main branch in %s; the builder is solving it", strings.Join(clash.Files, ", "))
+		s.begin("The builder is solving a clash with the main branch")
 		if err := s.solve(ctx, clash); err != nil {
 			return "", err
 		}
@@ -306,6 +314,7 @@ func (s *session) update(ctx context.Context, base string) (string, error) {
 
 // fix hands the problems to the builder in the job's working copy and makes a fresh clean copy of the result.
 func (s *session) fix(ctx context.Context, problems []core.Finding) (changed bool, err error) {
+	s.begin("The builder is fixing what was found")
 	before, err := work.Head(ctx, s.r.WorkDir)
 	if err != nil {
 		return false, err
@@ -357,6 +366,7 @@ func (s *session) publish(ctx context.Context, head string, findings []core.Find
 			return s.stopped(core.StepPush, why, findings), nil
 		}
 	}
+	s.begin("Saving the changes")
 	s.say("Saving the changes")
 	if err := work.Push(ctx, s.clean, head, j.Branch, gh); err != nil {
 		if errors.Is(err, work.ErrPushRejected) {
@@ -364,6 +374,7 @@ func (s *session) publish(ctx context.Context, head string, findings []core.Find
 		}
 		return s.res, fmt.Errorf("could not push the change: %w", err)
 	}
+	s.begin("Opening the pull request")
 	s.say("Opening the pull request")
 	body := prtext.Signature + "\n"
 	if s.holdsSettings(ctx, head) {

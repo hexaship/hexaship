@@ -24,16 +24,22 @@ import (
 // dashJob is a job as the page shows it: what status prints, and a few more facts of the same stored job.
 type dashJob struct {
 	JobView
-	Repo     string   `json:"repo"`
-	Ticket   int      `json:"ticket,omitempty"`
-	Reviewer string   `json:"reviewer,omitempty"`
-	Checked  string   `json:"checked_version,omitempty"` // the version that passed and may be approved
-	Created  string   `json:"created"`
-	Updated  string   `json:"updated"`
-	Rejected bool     `json:"rejected"`
-	Yes      *dashYes `json:"yes,omitempty"`      // the person's approval, once merged
-	Asker    string   `json:"asker,omitempty"`    // "planner" or "reviewer" when the job waits for an answer
-	Question string   `json:"question,omitempty"` // what it asks
+	Repo     string    `json:"repo"`
+	Ticket   int       `json:"ticket,omitempty"`
+	Reviewer string    `json:"reviewer,omitempty"`
+	Checked  string    `json:"checked_version,omitempty"` // the version that passed and may be approved
+	Created  string    `json:"created"`
+	Updated  string    `json:"updated"`
+	Rejected bool      `json:"rejected"`
+	Yes      *dashYes  `json:"yes,omitempty"`      // the person's approval, once merged
+	Asker    string    `json:"asker,omitempty"`    // "planner" or "reviewer" when the job waits for an answer
+	Question string    `json:"question,omitempty"` // what it asks
+	Doing    *dashStep `json:"doing,omitempty"`    // the step under way while a worker checks or merges
+}
+
+type dashStep struct {
+	Step  string `json:"step"`
+	Since string `json:"since"`
 }
 
 type dashYes struct {
@@ -53,6 +59,15 @@ func (a *App) dashJob(ctx context.Context, j *core.Job) (dashJob, error) {
 	}
 	if j.Passed != "" && j.Passed == j.Head {
 		d.Checked = j.Passed
+	}
+	if (j.State == core.Checking || j.State == core.Merging) && !d.Interrupted && !d.Queued {
+		evs, err := a.Eng.Store.Events(ctx, j.ID)
+		if err != nil {
+			return d, err
+		}
+		if step, since := engine.Doing(j.State, evs); step != "" {
+			d.Doing = &dashStep{step, stamp(since)}
+		}
 	}
 	ds, err := a.Eng.Store.Decisions(ctx, j.ID)
 	if err != nil {

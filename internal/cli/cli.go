@@ -592,7 +592,7 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 	if said != "" {
 		why = said
 	}
-	nj, err := a.Eng.ApproveVia(ctx, id, commit, via, why)
+	nj, err := a.Eng.ApproveVia(engine.WithSteps(ctx, a.mergeSteps(jsonOut)), id, commit, via, why)
 	if err != nil {
 		if errors.Is(err, engine.ErrRecheck) {
 			if serr := a.start(ctx, id); serr != nil {
@@ -608,6 +608,26 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 		return a.done(jsonOut, id, "Allowed. Job "+id+" is checked once more, then pushed; you will be asked again before it merges.", "hexaship inbox")
 	}
 	return a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+}
+
+// mergeSteps prints each step of a merge as it starts, with the time since the first: plain lines, the same with or without a
+// terminal. With --json they go to stderr, so stdout stays the answer alone.
+func (a *App) mergeSteps(jsonOut bool) func(string) {
+	w := a.Out
+	if jsonOut {
+		w = a.Err
+	}
+	var start time.Time
+	return func(step string) {
+		if start.IsZero() {
+			start = time.Now()
+			fmt.Fprintln(w, "Checking before merging, this can take a minute...")
+		}
+		if d := time.Since(start).Round(time.Second); d >= time.Second {
+			step += " (" + d.String() + ")"
+		}
+		fmt.Fprintln(w, "  "+step)
+	}
 }
 
 // readYes reads the whole line typed at a prompt. Only "yes" or "y" and nothing else is a yes: "yes, but..." is not.
