@@ -82,9 +82,12 @@ func keyHits(r core.RepoRules, line string) []keyHit {
 	}
 	f := fold(line, true)
 	texts := []string{f}
-	// Emphasis inside a word is not seen: "Appr**oved-by**" reads as the key. Both forms are looked at.
-	if j := joinWords(f); j != f {
-		texts = append(texts, j)
+	// Emphasis inside a word is not seen ("Appr**oved-by**"), and a check may drop comments and tags before it reads
+	// ("Appro<!-- -->ved-by", which a code block shows as written). The line is read each of these ways too.
+	for _, t := range []string{joinWords(f), joinWords(hiddenRe.ReplaceAllString(f, ""))} {
+		if !slices.Contains(texts, t) {
+			texts = append(texts, t)
+		}
 	}
 	var out []keyHit
 	for _, f := range texts {
@@ -109,6 +112,30 @@ func keyHits(r core.RepoRules, line string) []keyHit {
 		}
 	}
 	return out
+}
+
+// hiddenRe is a comment or a tag within one line.
+var hiddenRe = regexp.MustCompile(`<!--.*?-->|<[^<>]*>`)
+
+// acrossComment is lines[i] and the line that closes a comment left open on it, as a reader that drops comments joins
+// them, and how many lines that takes. It gives lines[i] alone unless the joined text holds a key neither part did.
+func acrossComment(r core.RepoRules, lines []string, i int) (string, int) {
+	a := strings.LastIndex(lines[i], "<!--")
+	if a < 0 || strings.Contains(lines[i][a:], "-->") {
+		return lines[i], 1
+	}
+	for k := i + 1; k < len(lines); k++ {
+		_, after, closed := strings.Cut(lines[k], "-->")
+		if !closed {
+			continue
+		}
+		joined := lines[i][:a] + after
+		if len(keyHits(r, joined)) > len(keyHits(r, lines[i][:a]))+len(keyHits(r, after)) {
+			return joined, k - i + 1
+		}
+		break
+	}
+	return lines[i], 1
 }
 
 // emphasisRe is markdown emphasis with a word on each side of it.
@@ -165,9 +192,9 @@ func Sanitize(r core.RepoRules, text string) (string, bool) {
 	lines := strings.Split(breaks.Replace(text), "\n")
 	cut := false
 	for i := 0; i < len(lines); i++ {
-		l, n := lines[i], 1
+		l, n := acrossComment(r, lines, i)
 		// A key may end its line and have the colon open the next: the two are read as one, and both go.
-		if i+1 < len(lines) && gapRe.MatchString(fold(lines[i+1], true)) && len(keyHits(r, l+":")) > len(keyHits(r, l)) {
+		if n == 1 && i+1 < len(lines) && gapRe.MatchString(fold(lines[i+1], true)) && len(keyHits(r, l+":")) > len(keyHits(r, l)) {
 			l, n = l+":", 2
 		}
 		says := ""

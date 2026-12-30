@@ -4,7 +4,6 @@ package prtext
 // with two HTML comments, and leaves every other line as it is.
 
 import (
-	"html"
 	"regexp"
 	"slices"
 	"strconv"
@@ -257,10 +256,7 @@ func requestBlock(lines []string, ours []bool, desc string) {
 	}
 	want := strings.Split(desc[from:to+len("</details>")], "\n")
 	for i := 0; i+len(want) <= len(lines); i++ {
-		if slices.EqualFunc(lines[i:i+len(want)], want, func(a, b string) bool {
-			// a description from before angle brackets were escaped holds them as they are
-			return trimLine(html.UnescapeString(a)) == trimLine(html.UnescapeString(b))
-		}) {
+		if slices.EqualFunc(lines[i:i+len(want)], want, func(a, b string) bool { return trimLine(a) == trimLine(b) }) {
 			for k := range want {
 				ours[i+k] = true
 			}

@@ -123,7 +123,8 @@ func TestKeepComparesWholeLines(t *testing.T) {
 	}
 }
 
-// Text from a model or a request cannot open a tag or a comment, so it cannot hide letters inside a key.
+// Text from a model or a request cannot hide letters inside a key: outside code blocks it cannot open a tag or a comment,
+// and inside one the line is cut.
 func TestNoLiveHTMLFromOthers(t *testing.T) {
 	var (
 		comments = regexp.MustCompile(`(?s)<!--.*?-->`)
@@ -138,19 +139,28 @@ func TestNoLiveHTMLFromOthers(t *testing.T) {
 		b, _ := Body(j, r, nil, true, form)
 		b = WithReceipt(b, receipt.Receipt{Head: head, SentBack: []string{form}, ReRun: []string{form, "echo \"" + form + "\"  (" + form + ")"}})
 		got, _ := reporules.Sanitize(core.RepoRules{}, b)
-		for _, live := range []string{"<!--", "<b>", "<span>"} {
-			if strings.Contains(got, live) {
-				t.Errorf("%q: live %s in\n%s", form, live, got)
-			}
-		}
 		// As a reader that drops comments and tags would see it.
 		if read := tags.ReplaceAllString(comments.ReplaceAllString(got, ""), ""); key.MatchString(read) {
 			t.Errorf("%q reads as the key:\n%s", form, read)
 		}
 	}
-	// A redirect is no tag: the command is shown as it is.
-	if b := codeBlock("sort < in > out", 1000); !strings.Contains(b, "sort < in > out") {
-		t.Fatal(b)
+}
+
+// The request is quoted in a code block that nothing in it can close: it is shown as written, angle brackets and all.
+func TestRequestStaysInItsBlock(t *testing.T) {
+	const request = "Add a <Button>.\n```\n<!-- note -->\n````\n</details>\n## Not a heading"
+	j := core.Job{Request: request, Passed: head, Plan: core.Plan{Summary: "Add a <Button>.", Risk: "low"}}
+	b, _ := Body(j, check.Result{Head: head}, nil, true)
+	got, cut := reporules.Sanitize(core.RepoRules{}, b)
+	if cut || got != b {
+		t.Fatalf("cut:\n%s", got)
+	}
+	const fence = "`````" // one longer than the longest run in the request
+	if want := "<details>\n<summary>Request</summary>\n\n" + fence + "text\n" + request + "\n" + fence + "\n\n</details>\n"; !strings.Contains(got, want) {
+		t.Fatalf("got\n%s", got)
+	}
+	if !strings.Contains(got, "Add a &lt;Button&gt;.") { // outside a block it is escaped
+		t.Fatalf("got\n%s", got)
 	}
 }
 
