@@ -30,9 +30,12 @@ func OnMac() bool { return onMac() }
 // SetGOOSForTest makes this package act as on another system, so tests can take the macOS paths on Linux. It returns what
 // puts it back. Nothing but tests calls it.
 func SetGOOSForTest(system string) (restore func()) {
-	old := goos
+	old, listen := goos, macListen
 	goos = system
-	return func() { goos = old }
+	if system == "darwin" && runtime.GOOS == "linux" {
+		macListen = "0.0.0.0:0" // a container here reaches the computer by another address than loopback, see way.go
+	}
+	return func() { goos, macListen = old, listen }
 }
 
 // minMachineCPUs is what the largest check box asks for; podman refuses a box that asks for more CPUs than the machine has.

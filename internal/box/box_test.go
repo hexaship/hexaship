@@ -529,7 +529,7 @@ func TestRelayTakesOnlyRequestsMadeToIt(t *testing.T) {
 	}
 	defer px.Close()
 	for _, line := range []string{"POST /x/y", "POST http://chatgpt.com/x", "CONNECT chatgpt.com:443"} {
-		c, err := net.Dial("unix", filepath.Join(px.dir, "p.sock"))
+		c, err := net.Dial(px.ln.Addr().Network(), px.ln.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}

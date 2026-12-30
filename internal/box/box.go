@@ -1,11 +1,12 @@
 // Package box runs one command in a rootless Podman container, the only place Hexaship lets an agent, a build or a test run.
-// On macOS the containers are in the podman machine VM and the way out goes over `podman exec` (macos.go, bridge.go).
+// On macOS the containers are in the podman machine VM and the way out goes over Podman's own network (macos.go, way.go).
 //
 // Always on: no capabilities, no-new-privileges, read-only root, tmpfs /tmp and HOME, a seccomp profile, memory, cpu and process
 // limits, the person's own user id, no host environment, no host home folders. Only the folders in Spec.Mounts are visible.
 //
-// Network: none by default. NetPackages and NetAgent do not give the container a network card. They give it a unix socket to a
-// small allow-list proxy that runs inside this process (see proxy.go), reached as 127.0.0.1:3128 through socat in the image.
+// Network: none by default. NetPackages and NetAgent lead to a small allow-list proxy that runs inside this process (see
+// proxy.go), reached as 127.0.0.1:3128 through socat in the image: on Linux over a unix socket, with no network card in the
+// container; on macOS over an internal network with no route out (way.go).
 // The proxy tunnels only to the listed host names on port 443, checks the TLS server name, and refuses private addresses, so
 // the container cannot reach localhost services, the LAN or any other site. npm, PyPI and crates.io take uploads, so there is
 // no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). A
@@ -430,8 +431,16 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		}
 		mounts = append(mounts, Mount{Host: h, Path: m.Path, Write: m.Write})
 	}
+	// One limit for making the way out and the box: the sweep's deadlines count on it.
+	mkCtx, mkCancel := context.WithTimeout(ctx, createLimit)
+	defer mkCancel()
+	timedOut := func(err error) error {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return &core.TimeoutError{After: createLimit, Making: true}
+		}
+		return err
+	}
 	cmd := s.Cmd
-	bridgeSock := "" // set when the way out is carried over `podman exec` instead of a mounted socket (macOS)
 	network, userns := "none", userNS
 	switch {
 	case s.NetOf != "":
@@ -458,10 +467,16 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 			env["GOPROXY"] = goEnv
 		}
 		pointAtRegistry(env, s.Net)
-		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/hxproxy/p.sock >/dev/null 2>&1 & exec "$@"`
+		to := "UNIX-CONNECT:/run/hxproxy/p.sock"
 		if onMac() {
-			wrap, bridgeSock = bridgeWait, filepath.Join(px.dir, "p.sock")
+			net, addr, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
+			if err != nil {
+				return fail(timedOut(err))
+			}
+			undo = append(undo, remove) // after the box is gone: undo runs last first
+			network, to = net, "TCP:"+addr+",retry=20,interval=0.1"
 		}
+		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & exec "$@"`
 		cargo, err := assetPath("cargo.toml", cargoConfig)
 		if err != nil {
 			return fail(err)
@@ -529,19 +544,10 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 	}
 	args = append(args, s.Image)
 	args = append(args, cmd...)
-	mkCtx, mkCancel := context.WithTimeout(ctx, createLimit)
-	err = makeBox(mkCtx, name, args)
-	mkCancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			err = &core.TimeoutError{After: createLimit, Making: true}
-		}
-		return fail(err)
+	if err = makeBox(mkCtx, name, args); err != nil {
+		return fail(timedOut(err))
 	}
 	runCtx, cancel := context.WithTimeout(ctx, s.Timeout)
-	if bridgeSock != "" {
-		undo = append(undo, startBridge(runCtx, name, bridgeSock)) // cleanup cancels runCtx before it waits for this
-	}
 	undo = append(undo, func() { removeContainer(name) })
 	return &prepared{name: name, cleanup: cleanup, cancel: cancel, ctx: runCtx}, nil
 }

@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -180,13 +179,11 @@ func Sweep(ctx context.Context) error {
 	}
 	now := time.Now().Unix()
 	for _, c := range cs {
-		d, err := strconv.ParseInt(c.Labels[LabelDeadline], 10, 64)
-		pastDeadline := err == nil && d < now
-		ownerGone := c.Labels[LabelOwner] != "" && !ownerAlive(c.Labels[LabelOwner])
-		if pastDeadline || ownerGone {
+		if stale(c.Labels, now) {
 			podman(ctx, "rm", "-f", "--time", "0", c.ID)
 		}
 	}
+	sweepNetworks(ctx)
 	sweepVolumes(ctx)
 	// Private folders of runs that were killed hard. One of a live process stays: its box may run for hours.
 	for _, prefix := range []string{envPrefix, proxyPrefix, authPrefix} {

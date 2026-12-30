@@ -51,7 +51,7 @@ The commands, the job stages, the gate, approve and merge, the two GitHub logins
 ## What differs inside
 
 - **Containers run in a VM.** `doctor` checks that the machine exists, runs, is rootless and has at least 4 CPUs.
-- **The way out of a container.** On Linux a unix socket to Hexaship's proxy is mounted into the container. A socket made on a Mac cannot be opened from inside the VM, so on macOS a small program in the container (`internal/box/bridge.py`) carries the same connections over `podman exec`. The container still has no network card. The same allow-list and relay answer on the Mac.
+- **The way out of a container.** On Linux a unix socket to Hexaship's proxy is mounted into the container. A socket made on a Mac cannot be opened from inside the VM, so on macOS each container sits alone on a Podman network with no route out, and a second small container beside it forwards one port to the proxy, which listens on the Mac's loopback. The same allow-list and relay answer on the Mac. Other programs on your Mac can connect to that port too; it gives them only package downloads and the listed hosts, and the model relay answers only calls that carry a login stand-in made at random for each run.
 - **Folders.** Containers mount only the job's own folders under `~/.hexaship` and temporary folders. The podman machine shares `/Users`, `/private` and `/var/folders` by default, which covers them. A `HEXASHIP_HOME` or `TMPDIR` outside those three cannot be mounted.
 - **Who a container runs as.** Your Mac user id (usually 501), not the image's user.
 
@@ -67,7 +67,7 @@ Each rule of [ARCHITECTURE.md](../ARCHITECTURE.md#rules-that-never-bend), and wh
 | 3. No container sees Home, `gh`, SSH or git credentials, or gets a login file | **Partly passed on one M3:** the box and check tests named below passed; `TestBuilderCannotReachHexashipsIdentity` (agent) was not shown passing there. The same folders are mounted as on Linux, and on macOS `~/Library` (keychains, browser data) is refused too, whatever the letter case. The VM itself does see all of `/Users`: see below. |
 | 3. Read-only system, no capabilities, seccomp, no new privileges | **Holds inside the VM only:** the same podman options. The VM read the seccomp file from `~/Library/Caches` on the M3; if it cannot, the container does not start. |
 | 3. Memory, CPU and process limits | **Holds inside the VM only**, and all containers together are capped by the VM's size. **Not yet checked on a Mac.** |
-| 3. Short allow-list to package registries; the app under test has no network | **Passed on one M3.** `--network none` as on Linux. The `podman exec` way out passed the box tests on Linux (podman 5.7) and on the M3. |
+| 3. Short allow-list to package registries; the app under test has no network | **Unknown.** `--network none` for the app under test, as on Linux. The internal network and relay passed the box tests on Linux (podman 5.7); see Proving it on a Mac. |
 | 3. Only model calls through the relay; the claude token and codex's login stay on the host, added by the relay | **Holds:** same host code. On the M3, codex kept its login in `~/.codex/auth.json`; if it moves it to the macOS keychain, a codex job stops. |
 | 4. Checks and `.hexaship.json` come from outside the change | **Holds:** same code. A Mac's disk ignores letter case; Hexaship already refuses `.git` in any case and names that differ only in case. |
 | 5. Payments, sign-in, customer data and pipeline changes go to a person | **Holds:** same code. |
@@ -80,7 +80,7 @@ Weaker than Linux, or different, and known before any Mac run:
 - **The VM sees your home folder.** Containers do not, but a break-out from a container lands in the VM, and from there `/Users` is readable. On Linux a break-out lands as your user, with the same files in reach. Sharing only Hexaship's folders with the VM would be tighter; it is not done.
 - **Your podman settings are not pinned out.** On Linux, Hexaship's own `containers.conf` stops your settings adding folders, devices or variables to a container. On macOS the VM's `containers.conf` decides that, and Hexaship cannot set it. Capabilities are still dropped and proxy variables still not passed on. Do not add volumes or variables to the podman machine's settings.
 - **Test results may differ from Linux.** The files of a check run sit on a shared Mac folder: the disk ignores letter case, unix sockets or pipes made inside the repo folder may fail, and many small files are slow.
-- **Package downloads go through `podman exec`**, which may be much slower than on Linux.
+- **Package downloads go through a relay container** and the VM's network, which may be slower than on Linux.
 - **Newer podman.** Homebrew installs podman 6; Hexaship is tested with podman 5.7 on Linux.
 - **Open podman reports** that may touch this: [lost output from `podman exec`](https://github.com/containers/podman/issues/25855) and [containers created at the same moment failing to start](https://github.com/containers/podman/issues/29848).
 - **Apps started from the Dock** may not have `/opt/homebrew/bin` on their `PATH`, so Hexaship started by one would not find podman.
@@ -97,13 +97,13 @@ HEXASHIP_REQUIRE_BOX=1 go test -count=1 -v -p 1 -timeout 30m ./internal/box/ ./i
 
 `HEXASHIP_REQUIRE_BOX=1` matters: without it a test that cannot start a container is skipped and the run looks green. All must pass. The only `SKIP`s expected are the live ones (`TestLive*`, which use your AI accounts), four that do not apply on a Mac (`TestProxyUnderALongTempFolder`, `TestInstallFetchesGo`, `TestExportKeepsCaseTwinsOnACaseSensitiveDisk`, `TestExportCaseTwinsWithTheRealProbe`), and `TestSandboxVersions` (slow: `HEXASHIP_SLOW=1`, plus `HEXASHIP_SANDBOX` and `HEXASHIP_TRIAL_CHECKS` pointing at the sample app's versions and checks).
 
-On Linux, `HEXASHIP_TEST_GOOS=darwin` runs these tests along the macOS paths with the local podman. That checks the logic, including the way out over `podman exec`; it says nothing about the VM.
+On Linux, `HEXASHIP_TEST_GOOS=darwin` runs these tests along the macOS paths with the local podman. That checks the logic, including the internal network and relay; it says nothing about the VM.
 
 | Rule | Tests that prove it |
 |---|---|
 | Sees only its own folders; no Home, logins or keys | `TestSeesOnlyItsFolder`, `TestRefusesDangerousMounts`, `TestMountRulesForJobFoldersAndLogins`, `TestNoKeyReachesABox`, `TestSecretsNeverOnCommandLine`, `TestBuilderCannotReachHexashipsIdentity`, `TestCheckBoxesCannotReachHexashipsIdentity` |
 | Read-only system | `TestReadOnlyRootAndWritableTmp` |
-| Network limits | `TestNoNetworkByDefault`, `TestPackagesNetwork`, `TestTwoBoxesAtOnceAndShareNetwork`, `TestRelayTakesOnlyRequestsMadeToIt`, `TestFetchGoModuleAndNpmPackage`, `TestBoxFetchesARedirectedGoModule`, `TestBridge*`, `TestABoxThatForgesFramesLosesItsBridge` |
+| Network limits | `TestNoNetworkByDefault`, `TestPackagesNetwork`, `TestTwoBoxesAtOnceAndShareNetwork`, `TestRelayTakesOnlyRequestsMadeToIt`, `TestFetchGoModuleAndNpmPackage`, `TestBoxFetchesARedirectedGoModule`, `TestWayCarriesManyLargeTransfers`, `TestWayLeadsOnlyToTheProxy` |
 | Git data stays out of reach | `TestGitCommitWorksButConfigAndHooksAreProtected`, `TestBoxGitAttacksCannotReachTheHost`, `TestNestedGitFoldersAreRefusedAfterTheBox`, `TestPersonsCheckoutIsNeverMounted`, `TestSymlinkedObjectStoreIsRefused` |
 | Stops and cleanup | `TestCancelRemovesContainer`, `TestCancelKillsABoxThatIgnoresSIGTERM`, `TestDetachKeysCannotLetGoOfABox`, `TestBoxesOfADeadOwnerAreRemoved`, `TestCachesBelongToOneJobAlone` |
 

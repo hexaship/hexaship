@@ -40,7 +40,7 @@ var extraHosts []string
 var allowPrivate bool
 
 type proxy struct {
-	dir   string // private folder holding the socket, mounted into the box
+	dir   string // private folder holding the socket, mounted into the box; none on macOS, see way.go
 	ln    net.Listener
 	srv   *http.Server
 	hosts map[string]bool
@@ -57,13 +57,10 @@ type proxy struct {
 // change it.
 var shortTemp = "/tmp"
 
-// proxyBase is the folder to make a proxy folder in. A unix socket's path must be shorter than 108 bytes, on macOS 104,
-// and the folder's name takes part of that.
+// proxyBase is the folder to make a proxy folder in. A unix socket's path must be shorter than 108 bytes, and the folder's
+// name takes part of that.
 func proxyBase() string {
-	room := 108
-	if onMac() {
-		room = 104
-	}
+	const room = 108
 	// The longest name os.MkdirTemp can give ends in ten digits.
 	if len(filepath.Join(os.TempDir(), Owned(proxyPrefix)+"4294967295", "p.sock")) >= room {
 		return shortTemp
@@ -72,13 +69,8 @@ func proxyBase() string {
 }
 
 func startProxy(hosts, fetch []string, relay http.Handler, blocks *Blocks) (*proxy, error) {
-	dir, err := os.MkdirTemp(proxyBase(), Owned(proxyPrefix)+"*")
+	ln, dir, err := listen()
 	if err != nil {
-		return nil, err
-	}
-	ln, err := net.Listen("unix", filepath.Join(dir, "p.sock"))
-	if err != nil {
-		os.RemoveAll(dir)
 		return nil, err
 	}
 	p := &proxy{dir: dir, ln: ln, hosts: map[string]bool{}, relay: relay, fetch: map[string]bool{}, blocks: blocks}
@@ -92,6 +84,27 @@ func startProxy(hosts, fetch []string, relay http.Handler, blocks *Blocks) (*pro
 	go p.srv.Serve(ln)
 	return p, nil
 }
+
+// listen opens what the proxy serves on: a socket in a private folder, or on macOS a port on loopback.
+func listen() (net.Listener, string, error) {
+	if onMac() {
+		ln, err := net.Listen("tcp4", macListen)
+		return ln, "", err
+	}
+	dir, err := os.MkdirTemp(proxyBase(), Owned(proxyPrefix)+"*")
+	if err != nil {
+		return nil, "", err
+	}
+	ln, err := net.Listen("unix", filepath.Join(dir, "p.sock"))
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, "", err
+	}
+	return ln, dir, nil
+}
+
+// port is the loopback port the proxy listens on, on macOS.
+func (p *proxy) port() int { return p.ln.Addr().(*net.TCPAddr).Port }
 
 func (p *proxy) Close() {
 	p.srv.Close()
