@@ -18,17 +18,17 @@ import (
 type Cause string
 
 const (
-	Unknown  Cause = "unknown"
-	Memory   Cause = "memory"
-	Killed   Cause = "killed"
-	Disk     Cause = "disk"
-	Watchers Cause = "watchers"
-	Mounted  Cause = "mounted folder"
-	Runtime  Cause = "runtime version"
-	Host     Cause = "blocked host"
-	Image    Cause = "missing image"
-	Podman   Cause = "podman not ready"
-	NoBox    Cause = "no box"
+	Unknown     Cause = "unknown"
+	OutOfMemory Cause = "memory"
+	Killed      Cause = "killed"
+	Disk        Cause = "disk"
+	Watchers    Cause = "watchers"
+	Mounted     Cause = "mounted folder"
+	Runtime     Cause = "runtime version"
+	Host        Cause = "blocked host"
+	Image       Cause = "missing image"
+	Podman      Cause = "podman not ready"
+	NoBox       Cause = "no box"
 )
 
 // Failure is one failed step in plain words.
@@ -108,7 +108,7 @@ func stage(f Facts) (Cause, string) {
 	failed := what + " failed" + exit + "."
 	switch {
 	case f.OutOfMemory != "":
-		return Memory, f.OutOfMemory
+		return OutOfMemory, f.OutOfMemory
 	case f.diskLow():
 		low := fmt.Sprintf("This computer has only %d MB of disk free where the boxes keep their files, which may be why.", f.FreeDiskMB)
 		if f.Earlier != "" {
@@ -133,7 +133,7 @@ func stage(f Facts) (Cause, string) {
 		return cause, output + " mentions " + clause + " " + next
 	}
 	if heapOut.MatchString(f.Output) {
-		return Memory, output + " mentions that a program in it ran out of memory. Raise the box's limit with " +
+		return OutOfMemory, output + " mentions that a program in it ran out of memory. Raise the box's limit with " +
 			"`hexaship settings check.memory_mb <MB>`, or raise the program's own limit in \"env\" in .hexaship.json on the " +
 			"default branch."
 	}

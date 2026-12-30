@@ -23,8 +23,8 @@ func TestEachCauseSaysWhatHappenedAndWhatToDo(t *testing.T) {
 		has   []string
 	}{
 		"memory, podman's word": {Facts{Stage: "build", Exit: 137, OutOfMemory: "The build ran out of memory at 4096 MB. Raise it.", Log: log},
-			Memory, []string{"The build ran out of memory at 4096 MB. Raise it."}},
-		"memory, in the output": {at("FATAL ERROR: Reached heap limit - JavaScript heap out of memory"), Memory,
+			OutOfMemory, []string{"The build ran out of memory at 4096 MB. Raise it."}},
+		"memory, in the output": {at("FATAL ERROR: Reached heap limit - JavaScript heap out of memory"), OutOfMemory,
 			[]string{"The build's output mentions that a program in it ran out of memory.", "check.memory_mb"}},
 		"killed": {Facts{Stage: "tests", Exit: 137, Log: log}, Killed, []string{"The tests were killed (exit 137).", "check.memory_mb"}},
 		"disk full on this computer": {Facts{Stage: "build", Exit: 1, FreeDiskMB: 12, DiskKnown: true, Log: log}, Disk,
