@@ -133,8 +133,16 @@ main() {
 	}
 	send() {
 		curl -fsSL --retry 3 -o "$work/src.tar.gz" "https://codeload.github.com/hexaship/hexaship/tar.gz/$sha"
-		tar -xzf "$work/src.tar.gz" -C "$src" --strip-components 1
+		# The archive's one top folder is named after the commit: check it, so what is tested is that commit.
+		mkdir "$work/x"
+		tar -xzf "$work/src.tar.gz" -C "$work/x"
 		rm "$work/src.tar.gz"
+		[ -d "$work/x/hexaship-$sha" ] || {
+			echo "The download is not commit $sha" >&3
+			return 1
+		}
+		rmdir "$src"
+		mv "$work/x/hexaship-$sha" "$src"
 		cd "$src"
 		clean go list -m >/dev/null || {
 			echo "Go cannot build this commit: brew upgrade go" >&3
