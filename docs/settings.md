@@ -67,7 +67,7 @@ The box image holds Node 22.23.3. A repository can ask for another one. Hexaship
 - When the box's own Node fits (`22`, `>=18`, `^20.19.0 || >=22.12.0`), nothing changes.
 - An exact version such as `22.12.0` or `20.11.1` that none of these is, is met by a newer one of the same major: the box's own Node when it will do (22.23.3 for `22.12.0`), else the download below (20.20.2 for `20.11.1`). The check's output says which ran: `Node: asked 22.12.0, used 22.23.3: same major (.nvmrc)`.
 - Otherwise the build, test and app boxes, and the builder's box, use the newest of these that fits: 24.24.0, 22.24.0, 20.20.2. Your computer downloads it once from `nodejs.org` into `~/.hexaship/runtimes`, checks it against a sha256 that is part of Hexaship, and the boxes can only read it.
-- When none fits (`26`, `18`, or an exact version newer than all of its major, such as `24.99.0`), the checks do not run and say so. Change the file to `24`, `22` or `20`, or update Hexaship.
+- When none fits (`26`, `18`, or an exact version newer than all of its major, such as `24.99.0`), the checks do not run and say so; this is not sent back to the builder. Change the file to `24`, `22` or `20`, or update Hexaship.
 
 `lts/*` means 24; `lts/jod` and `lts/iron` mean 22 and 20. `node` and `stable` name no version, so the box's own is used. Delete `~/.hexaship/runtimes` to free the space; it is downloaded again when needed.
 
@@ -80,11 +80,11 @@ The box that builds and tests a change gets a memory limit worked out from your 
 | Node with turbo, nx, Next.js, webpack or vite; Rust; Java | 6 GB |
 | Go, other Node projects and monorepos, anything else | 4 GB |
 
-The largest that applies counts. A repo with more than 5,000 files gets 1 GB more, and one with more than 20,000 gets 2 GB more. No repo is given less than 4 GB, unless the computer is short: the limit then leaves at least 1 GB of what is free (on a Mac: of the podman machine's memory), and is never under 2 GB.
+The largest that applies counts. A repo with more than 5,000 files gets 1 GB more, and one with more than 20,000 gets 2 GB more. A limit above 4 GB is brought down to leave 1 GB of what the computer has free (on a Mac: of the podman machine's memory). No repo is given less than 4 GB, however little is free.
 
 `hexaship doctor` and `hexaship init` show the number and where it came from, for example `6 GB: pnpm monorepo with turbo, 2,400 files; 14 GB free`. To set your own for every repo, run `hexaship settings check.memory_mb 8192`, or use the dashboard's Settings page; `auto` (or 0) goes back to working it out. Your number is used as it is, whatever is free.
 
-A build or test killed for lack of memory says so, with the command that raises the limit. It is not sent back to the builder.
+A build or test that podman reports as killed for lack of memory says so, with the command that raises the limit, and is not sent back to the builder. One that ends with exit 137 without that report is an ordinary failure, with a hint about memory.
 
 ## Package installs in a box
 

@@ -69,3 +69,19 @@ func TestBoxesFindADownloadedNodeFirst(t *testing.T) {
 		t.Fatal(mounts, cmd)
 	}
 }
+
+// The result says that no change would mend it, so the builder is not sent after it.
+func TestAResultSaysWhenNothingCouldRun(t *testing.T) {
+	var out bytes.Buffer
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	dir := t.TempDir()
+	needs := core.Needs{Node: core.NodeWant{Version: "26", From: ".nvmrc"}}
+	if _, err := Prepare(dir, core.Profile{Build: "b", Start: "s"}, json.RawMessage(`{"scenarios":[{"name":"opens","steps":[]}]}`), "x", needs); err != nil {
+		t.Fatal(err)
+	}
+	stubReady(t)
+	res, code := RunExport(context.Background(), dir, t.TempDir(), "abc1234", &out)
+	if code != 2 || !strings.HasPrefix(res.Blocked, "This repository asks for Node 26 (.nvmrc)") || res.Failed != 0 || len(res.Scenarios) != 1 {
+		t.Fatalf("%d %+v\n%s", code, res, out.String())
+	}
+}

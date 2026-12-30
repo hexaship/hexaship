@@ -52,11 +52,10 @@ var pins = []pin{
 var (
 	baseURL = "https://nodejs.org/dist"
 	arch    = runtime.GOARCH // the box's processor is this computer's, on a Mac too: the podman machine is the same kind
-)
 
-const (
-	maxDownload = 200 << 20
-	maxUnpacked = 1 << 30
+	// Far more than a Node release is, packed and unpacked.
+	maxDownload int64 = 200 << 20
+	maxUnpacked int64 = 1 << 30
 )
 
 var boxNodeLine = regexp.MustCompile(`(?m)^ARG NODE_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\s*$`)
@@ -295,7 +294,50 @@ func unpack(r io.Reader, dir, top string) error {
 			return err
 		}
 	}
+	// Asked once all are made: where one leads can change with a link made after it (x -> b/.. and then b -> .).
+	for _, l := range links {
+		var at []string
+		if d := path.Dir(l.name); d != "." {
+			at = strings.Split(d, "/")
+		}
+		hops := 0
+		if _, ok := follow(root, at, l.target, &hops); !ok {
+			return errors.New("a link points outside its folder")
+		}
+	}
 	return nil
+}
+
+// follow walks target from the folder at, a real one inside root, through every link on the way, and says where it ends up.
+// ok is false when the walk steps above root, starts again from /, or goes round too long.
+func follow(root *os.Root, at []string, target string, hops *int) (end []string, ok bool) {
+	if path.IsAbs(target) {
+		return nil, false
+	}
+	for _, part := range strings.Split(target, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if len(at) == 0 {
+				return nil, false
+			}
+			at = at[:len(at)-1]
+		default:
+			next := append(at[:len(at):len(at)], part)
+			to, err := root.Readlink(strings.Join(next, "/"))
+			if err != nil { // not a link
+				at = next
+				continue
+			}
+			if *hops++; *hops > 40 {
+				return nil, false
+			}
+			if at, ok = follow(root, at, to, hops); !ok {
+				return nil, false
+			}
+		}
+	}
+	return at, true
 }
 
 // An agent's box learns the version from a note beside the job's work folder, where no box can write: the folder itself is

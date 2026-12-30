@@ -63,9 +63,11 @@ func TestLimit(t *testing.T) {
 		{"free not known", big, 0, 0, 6144, "6 GB: Rust, 1 file"},
 		{"nothing known", core.MemoryWant{}, 0, 0, 4096, "4 GB: the usual"},
 		{"lowered to leave 1 GB", big, 0, 5120, 4096, "4 GB: Rust, 1 file; lowered from 6 GB to fit; 5 GB free"},
-		{"never below 2 GB", big, 0, 2560, 2048, "2 GB: Rust, 1 file; lowered from 6 GB to fit; 2.5 GB free"},
-		{"a small computer", core.MemoryWant{MB: 4096, What: "Go, 1 file"}, 0, 1024, 2048, "2 GB: Go, 1 file; lowered from 4 GB to fit; 1 GB free"},
+		{"never below 4 GB", big, 0, 2560, 4096, "4 GB: Rust, 1 file; lowered from 6 GB to fit; 2.5 GB free"},
+		{"4 GB however little is free", core.MemoryWant{MB: 4096, What: "Go, 1 file"}, 0, 1024, 4096, "4 GB: Go, 1 file; 1 GB free"},
+		{"nothing known, little free", core.MemoryWant{}, 0, 1024, 4096, "4 GB: the usual; 1 GB free"},
 		{"the person's number wins", big, 12288, 5120, 12288, "12 GB: set by you, check.memory_mb; 5 GB free"},
+		{"even a small one", big, 1024, 14336, 1024, "1 GB: set by you, check.memory_mb; 14 GB free"},
 	} {
 		if mb, _ := Limit(c.want, c.override, c.free); mb != c.mb {
 			t.Errorf("%s: %d MB, want %d", c.name, mb, c.mb)

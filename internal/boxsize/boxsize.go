@@ -17,11 +17,10 @@ import (
 const (
 	// Setting is the key in config.json that overrides what is proposed.
 	Setting = "check.memory_mb"
-	// Usual is the limit when nothing in a repository says otherwise, and the least proposed for any tool: only a computer
-	// short of free memory gets less.
+	// Usual is the limit when nothing in a repository says otherwise, and the least proposed for any tool, however little is
+	// free: every repository had that much before.
 	Usual = 4096
-	// least is the lowest a limit is brought down to fit, and spare what is left to the rest of the computer.
-	least = 2048
+	// spare is what a proposal above Usual leaves to the rest of the computer.
 	spare = 1024
 
 	maxPackages = 200
@@ -197,7 +196,7 @@ func Limit(want core.MemoryWant, override, free int) (mb int, why string) {
 		mb, why = Usual, "the usual"
 	}
 	if override == 0 && free > 0 && mb > free-spare {
-		if fits := max(free-spare, least); fits < mb {
+		if fits := max(free-spare, Usual); fits < mb {
 			why += "; lowered from " + gb(mb) + " to fit"
 			mb = fits
 		}

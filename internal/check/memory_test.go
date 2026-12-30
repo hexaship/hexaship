@@ -12,6 +12,19 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 )
 
+// stubReady lets a whole run start without podman: it answers yes to whether boxes can be made.
+func stubReady(t *testing.T) {
+	t.Helper()
+	old := image
+	image = "stub"
+	t.Cleanup(func() { image = old })
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // stub stands in for podman: start ends with code, inspect answers oom. It keeps what create and inspect were asked.
 func stub(t *testing.T, code int, oom string) (asked func() string) {
 	t.Helper()
@@ -53,7 +66,7 @@ func TestAStageKilledForLackOfMemorySaysSo(t *testing.T) {
 		oom  string
 		said bool
 	}{
-		"killed":                   {137, "false", true},
+		"killed":                   {137, "true", true},
 		"a part of it killed":      {1, "true", true},
 		"an ordinary failure":      {1, "false", false},
 		"passed with a child lost": {0, "true", false},
@@ -71,9 +84,19 @@ func TestAStageKilledForLackOfMemorySaysSo(t *testing.T) {
 			}
 			_, after, _ := strings.Cut(made, "--name ")
 			box, _, _ := strings.Cut(after, " ")
-			if c.code == 1 && !strings.Contains(asked(), "inspect --format {{.State.OOMKilled}} "+box) {
+			if c.code != 0 && !strings.Contains(asked(), "inspect --format {{.State.OOMKilled}} "+box) {
 				t.Fatal(asked())
 			}
 		})
+	}
+}
+
+// 137 without podman saying so is something killed for an unknown reason: an ordinary failure, with a hint.
+func TestKilledWithoutOOMIsAnOrdinaryFailure(t *testing.T) {
+	stub(t, 137, "false")
+	r, out := stageOnce(t)
+	if r.res.OutOfMemory != "" || r.res.Build != "failed" || r.res.Failed != 1 ||
+		!strings.Contains(out.String(), "FAIL  build: build failed; killed (exit 137); if this was memory, raise check.memory_mb") {
+		t.Fatalf("%+v\n%s", r.res, out)
 	}
 }

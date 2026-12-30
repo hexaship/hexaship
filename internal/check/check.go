@@ -61,6 +61,9 @@ type Result struct {
 	BuildSeconds float64 `json:"build_seconds,omitempty"`
 	// OutOfMemory says, when the build or the tests were killed for lack of memory, what to change.
 	OutOfMemory string `json:"out_of_memory,omitempty"`
+	// Blocked says why nothing could be run at all, when no change to the code would mend it: the Node the main branch
+	// asks for cannot be had.
+	Blocked string `json:"blocked,omitempty"`
 }
 
 type step struct {
@@ -250,7 +253,8 @@ func (r *runner) run(ctx context.Context) int {
 		r.res.Head = checkHead(r.cwd)
 	}
 	if err := r.useNode(ctx); err != nil {
-		r.stopAll(err.Error(), cs.Scenarios)
+		r.res.Blocked = err.Error()
+		r.stopAll(r.res.Blocked, cs.Scenarios)
 		return 2
 	}
 	r.sizeBox(ctx)
@@ -331,7 +335,7 @@ func (r *runner) useNode(ctx context.Context) error {
 		fmt.Fprintf(r.w, "Downloading Node %s: the repository asks for Node %s (%s).\n", rel.Version, r.needs.Node.Version, r.needs.Node.From)
 	}
 	if r.node, err = rel.Fetch(ctx); err != nil {
-		return fmt.Errorf("could not get Node %s, which %s asks for: %w. Check the internet connection and run it again", rel.Version, r.needs.Node.From, err)
+		return errors.New(fmt.Sprintf("Could not get Node %s, which %s asks for: %v. Check the internet connection and run it again.", rel.Version, r.needs.Node.From, err))
 	}
 	return nil
 }
@@ -477,7 +481,7 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	mounts, script := r.withNode(append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
 		strings.ReplaceAll(cmdline, "{out}", outPath))
 	boxName := box.NamePrefix + randHex(6)
-	oom := false
+	oom, killed := false, false
 	cmd, done, err := box.Command(ctx, box.Spec{
 		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: r.memory, CPUs: 4,
 		Name: boxName, Keep: true, // asked about below, before done removes it
@@ -495,10 +499,11 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 			r.res.BuildSeconds = time.Since(start).Seconds()
 		}
 		if err != nil && ctx.Err() == nil {
-			// 137 is SIGKILL: with time left and nobody stopping it, that is the kernel out of memory. A tool may also
-			// report a killed part of its own with another code, so the box is asked as well.
+			// Only podman knows that the kernel ran out: a tool may report a killed part of its own with any code. 137 alone
+			// says something was killed, not why, so it stays an ordinary failure with a hint.
+			oom = box.OOMKilled(ctx, boxName)
 			var exit *exec.ExitError
-			oom = errors.As(err, &exit) && exit.ExitCode() == 137 || box.OOMKilled(ctx, boxName)
+			killed = !oom && errors.As(err, &exit) && exit.ExitCode() == 137
 		}
 	}
 	log := t.b
@@ -519,7 +524,11 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		r.line("failed", name, r.res.OutOfMemory)
 	default:
 		*into = "failed"
-		r.line("failed", name, t.reason(name))
+		why := t.reason(name)
+		if killed {
+			why += "; killed (exit 137); if this was memory, raise " + boxsize.Setting
+		}
+		r.line("failed", name, why)
 	}
 }
 

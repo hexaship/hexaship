@@ -194,10 +194,14 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	for _, sc := range cr.Scenarios {
 		seen += "\n" + sc.Reason
 	}
-	// The box ran out of something: the builder cannot mend that by changing the code, so say what ran out and stop.
+	// The box ran out of something, or could not be made as the repo asks: the builder cannot mend that by changing the code,
+	// so say what happened and stop.
 	why := boxLimit(seen)
 	if cr.OutOfMemory != "" { // the check saw the kernel do it: no guessing from the output
 		why = cr.OutOfMemory + " This is a limit of the box the checks run in, so it was not sent back to the builder."
+	}
+	if cr.Blocked != "" { // nothing ran, the browser checks included, and the change has no say in it
+		why = cr.Blocked + " This comes from the main branch and this computer, not from the change, so it was not sent back to the builder."
 	}
 	if why != "" {
 		out.fixable = false

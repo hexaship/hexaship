@@ -132,8 +132,9 @@ const StepNotTested = "not tested"
 // StepSettings marks a finding about the pull request's .hexaship.json. It is for the person; the builder is not sent it.
 const StepSettings = "check settings"
 
-// StepBox marks a finding that the check's box ran out of disk space or file watchers. The change cannot mend that, so the
-// builder is never sent it, and a plain retry runs the checks again on the same version.
+// StepBox marks a finding that the check's box ran out of disk space, file watchers or memory, or could not be given the
+// Node the repo asks for. The change cannot mend that, so the builder is never sent it, and a plain retry runs the checks
+// again on the same version.
 const StepBox = "box limit"
 
 // StepPush is where a change that edits the pipeline stops until a person allows the push of that exact version.

@@ -6,7 +6,7 @@
 
 - **Test drive.** Once your check settings are saved, `hexaship setup` and `hexaship init` offer to build, test and start your main branch once in a box, the way a change will be checked. It runs only if you type yes, sends nothing to GitHub, and says what passed, what failed and what was not checked. Run it any time with `hexaship try`.
 - **Commands from your CI.** `hexaship init` takes the install, build and test commands from your repository's GitHub Actions workflows, and says which file each came from. Without CI it reads `package.json`, `turbo.json` and the `Makefile`, and the lockfile says which package manager installs.
-- **Memory that fits the repository.** The box that builds and tests gets a limit worked out from what the repository is built with and how big it is, within what your computer has free. `hexaship doctor` shows the number and why; `hexaship settings check.memory_mb` or the dashboard sets your own. No repository gets less than the old fixed 4 GB unless the computer is short of free memory.
+- **Memory that fits the repository.** The box that builds and tests gets a limit worked out from what the repository is built with and how big it is, within what your computer has free. `hexaship doctor` shows the number and why; `hexaship settings check.memory_mb` or the dashboard sets your own. No repository gets less than the old fixed 4 GB.
 
 ### Fixed
 

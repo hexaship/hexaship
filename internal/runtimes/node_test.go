@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hexaship/hexaship/internal/core"
@@ -159,6 +160,20 @@ func TestFetchRefusesAndKeepsNothing(t *testing.T) {
 		"an absolute link": {[]tar.Header{{Name: top + "x", Typeflag: tar.TypeSymlink, Linkname: "/etc"}}, "", "outside"},
 		"a file outside":   {[]tar.Header{{Name: top + "../x", Typeflag: tar.TypeReg}}, "", "bad name"},
 		"another folder":   {[]tar.Header{{Name: "other/x", Typeflag: tar.TypeReg}}, "", "outside"},
+		"a hard link":      {[]tar.Header{good, {Name: top + "bin/x", Typeflag: tar.TypeLink, Linkname: top + "bin/node"}}, "", "not a file"},
+		// Each target looks harmless on its own; through the link to "." it leads out.
+		"a link through a link": {[]tar.Header{
+			{Name: top + "b", Typeflag: tar.TypeSymlink, Linkname: "."},
+			{Name: top + "x", Typeflag: tar.TypeSymlink, Linkname: "b/.."}}, "", "outside"},
+		"a link through a later link": {[]tar.Header{
+			{Name: top + "x", Typeflag: tar.TypeSymlink, Linkname: "b/../evil"},
+			{Name: top + "b", Typeflag: tar.TypeSymlink, Linkname: "."}}, "", "outside"},
+		"a link inside a linked folder": {[]tar.Header{
+			{Name: top + "a", Typeflag: tar.TypeSymlink, Linkname: "."},
+			{Name: top + "a/x", Typeflag: tar.TypeSymlink, Linkname: "../evil"}}, "", "could not be unpacked"},
+		"links in a circle": {[]tar.Header{
+			{Name: top + "a", Typeflag: tar.TypeSymlink, Linkname: "b"},
+			{Name: top + "b", Typeflag: tar.TypeSymlink, Linkname: "a"}}, "", "outside"},
 	} {
 		serve(t, release(t, c.entries...), c.sum)
 		r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
@@ -171,6 +186,87 @@ func TestFetchRefusesAndKeepsNothing(t *testing.T) {
 		if left, _ := os.ReadDir(filepath.Join(core.Home(), "runtimes")); r.Have() || len(left) != 0 {
 			t.Errorf("%s: left %v behind", name, left)
 		}
+	}
+}
+
+// Links that stay inside are kept, those that pass through another link included.
+func TestFetchKeepsLinksThatStayInside(t *testing.T) {
+	serve(t, release(t,
+		tar.Header{Name: top + "lib/bin/cli.js", Typeflag: tar.TypeReg, Mode: 0o755},
+		tar.Header{Name: top + "bin/npm", Typeflag: tar.TypeSymlink, Linkname: "../lib/bin/cli.js"},
+		tar.Header{Name: top + "current", Typeflag: tar.TypeSymlink, Linkname: "lib"},
+		tar.Header{Name: top + "bin/other", Typeflag: tar.TypeSymlink, Linkname: "../current/bin/cli.js"},
+	), "")
+	r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := r.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"bin/npm", "bin/other"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestFetchHasASizeLimit(t *testing.T) {
+	body := release(t, tar.Header{Name: top + "bin/node", Typeflag: tar.TypeReg, Mode: 0o755})
+	defer func(d, u int64) { maxDownload, maxUnpacked = d, u }(maxDownload, maxUnpacked)
+	for name, c := range map[string]struct {
+		download, unpacked int64
+		says               string
+	}{
+		"packed":   {int64(len(body)) - 1, 1 << 30, "not the pinned release"},
+		"unpacked": {1 << 20, 3, "far bigger than Node"},
+	} {
+		serve(t, body, "")
+		maxDownload, maxUnpacked = c.download, c.unpacked
+		r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Fetch(context.Background()); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if left, _ := os.ReadDir(filepath.Join(core.Home(), "runtimes")); r.Have() || len(left) != 0 {
+			t.Errorf("%s: left %v behind", name, left)
+		}
+	}
+}
+
+// Two checks that want the same Node at once both get it, and one folder is left.
+func TestTwoFetchesAtOnce(t *testing.T) {
+	body := release(t, tar.Header{Name: top + "bin/node", Typeflag: tar.TypeReg, Mode: 0o755})
+	serve(t, body, "")
+	// Neither download is answered until both have asked, so both find nothing there and both unpack.
+	var both sync.WaitGroup
+	both.Add(2)
+	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		both.Done()
+		both.Wait()
+		w.Write(body)
+	}))
+	defer held.Close()
+	baseURL = held.URL // put back by serve's cleanup
+	r, _, err := Choose(core.NodeWant{Version: "99", From: ".nvmrc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done sync.WaitGroup
+	for range 2 {
+		done.Go(func() {
+			if dir, err := r.Fetch(context.Background()); err != nil || dir != r.Dir() {
+				t.Error(dir, err)
+			}
+		})
+	}
+	done.Wait()
+	left, _ := os.ReadDir(filepath.Join(core.Home(), "runtimes"))
+	if _, err := os.Stat(filepath.Join(r.Dir(), "bin", "node")); err != nil || len(left) != 1 {
+		t.Fatal(err, left)
 	}
 }
 
