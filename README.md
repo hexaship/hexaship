@@ -4,6 +4,8 @@
 
 Open-source CLI and MCP server for your coding agents (Claude Code, Codex): plan, build in a locked container, review, and open pull requests with proof of what was checked.
 
+[![Watch the Hexaship film (49 seconds)](docs/media/launch-film-poster.png)](VIDEO_URL)
+
 Ask your agent to build a feature or fix a bug. Hexaship checks it and opens a pull request showing what passed, what failed, and what wasn't checked.
 
 It waits for your yes, unless you tell it not to ([Approve for me](docs/settings.md#approve-for-me)).
