@@ -51,7 +51,7 @@ The commands, the job stages, the gate, approve and merge, the two GitHub logins
 ## What differs inside
 
 - **Containers run in a VM.** `doctor` checks that the machine exists, runs, is rootless and has at least 4 CPUs.
-- **The way out of a container.** On Linux a unix socket to Hexaship's proxy is mounted into the container. A socket made on a Mac cannot be opened from inside the VM, so on macOS each container sits alone on a Podman network with no route out, and a second small container beside it forwards one port to the proxy, which listens on the Mac's loopback. The same allow-list and relay answer on the Mac. Other programs on your Mac can connect to that port too; it gives them only package downloads and the listed hosts, and the model relay answers only calls that carry a login stand-in made at random for each run.
+- **The way out of a container.** On Linux a unix socket to Hexaship's proxy is mounted into the container. A socket made on a Mac cannot be opened from inside the VM, so on macOS each container sits alone on a Podman network with no route out, and a second small container beside it forwards one port to the proxy, which listens on the Mac's loopback. The same allow-list and relay answer on the Mac. Other programs on your Mac, and any container in the podman machine, can connect to that port too; it gives them only package downloads and the listed hosts, and the model relay answers only calls that carry a login stand-in made at random for each run.
 - **Folders.** Containers mount only the job's own folders under `~/.hexaship` and temporary folders. The podman machine shares `/Users`, `/private` and `/var/folders` by default, which covers them. A `HEXASHIP_HOME` or `TMPDIR` outside those three cannot be mounted.
 - **Who a container runs as.** Your Mac user id (usually 501), not the image's user.
 
@@ -82,7 +82,7 @@ Weaker than Linux, or different, and known before any Mac run:
 - **Test results may differ from Linux.** The files of a check run sit on a shared Mac folder: the disk ignores letter case, unix sockets or pipes made inside the repo folder may fail, and many small files are slow.
 - **Package downloads go through a relay container** and the VM's network, which may be slower than on Linux.
 - **Newer podman.** Homebrew installs podman 6; Hexaship is tested with podman 5.7 on Linux.
-- **Open podman reports** that may touch this: [lost output from `podman exec`](https://github.com/containers/podman/issues/25855) and [containers created at the same moment failing to start](https://github.com/containers/podman/issues/29848).
+- **Open podman reports** that may touch this: [containers created at the same moment failing to start](https://github.com/containers/podman/issues/29848).
 - **Apps started from the Dock** may not have `/opt/homebrew/bin` on their `PATH`, so Hexaship started by one would not find podman.
 
 ## Proving it on a Mac
