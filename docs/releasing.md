@@ -33,11 +33,43 @@ A test that skips fails its step, apart from the few `scripts/release-gate.sh` n
 
 Tests and builds run from an empty environment with only `PATH`, `HOME` and the few names a login needs, with Go's own settings (`go env -w`, `go.work`) not read. A setting you rely on for them, such as a proxy, is not passed on.
 
-A step that was not asked for (no `--mac`, no `--live`, or left out by `--only linux,mac,live`) is NOT RUN, and the report is NOT GREEN.
+A step that was not asked for (no `--mac` or `--mac-result`, no `--live`, or left out by `--only linux,mac,live`) is NOT RUN, and the report is NOT GREEN. The one exception is `--skip-mac` (below).
+
+## The Mac by hand
+
+When ssh cannot reach a Mac, a person runs its part on one. The commit must be on GitHub. The Mac needs Apple silicon, git 2.41 or newer, Go, podman, `jq`, `python3`, `node`, and `podman machine init` done. In a native (not Rosetta) terminal there, set a short name for the address, then two commands (`<commit>` is the full 40 characters):
+
+```sh
+b=https://raw.githubusercontent.com/hexaship/hexaship/main
+curl -fsSLO $b/scripts/release-gate-mac.sh
+bash release-gate-mac.sh <commit>
+```
+
+[`release-gate-mac.sh`](../scripts/release-gate-mac.sh) downloads the source of that commit into a new folder under the home folder, removed at the end, and does there what the gate does over ssh, with the same environment and the same list of tests that may skip. It starts the podman machine if it is stopped and leaves it running, along with the box image it built. It writes `~/hexaship-mac-<first 12 of the commit>.txt` and says PASS or FAIL. That file goes back to whoever runs the gate, attached or pasted. On FAIL the full log is also kept next to it: it is not cleaned of secrets.
+
+The file holds the commit, the date, the macOS, Go and podman versions, each step's exit code and time, and each test's name with pass, fail or skip. No test output is in it.
+
+Then, on the Linux computer, give `--mac-result` in place of `--mac`:
+
+```sh
+scripts/release-gate.sh --version X.Y.Z --mac-result hexaship-mac-<commit>.txt --live owner/repo --home ~/.hexaship-gate
+```
+
+The gate refuses a file for another commit, one that is cut off, or one with a line it does not know. It judges the steps and the tests itself, by the rules it uses over ssh, and lists the Mac's packages itself. It cannot tell whether the file was edited: it is as good as the person who sends it.
+
+## Releasing without the Mac
+
+This is a person's decision, for a release that cannot wait for a Mac. Say why, in one line:
+
+```sh
+scripts/release-gate.sh --version X.Y.Z --skip-mac "<reason>" --live owner/repo --home ~/.hexaship-gate
+```
+
+The Mac rows are then NOT RUN with `decision: <reason>`. When everything else passes, the verdict is `GREEN WITHOUT MAC (decision: <reason>)` and `--tag` is allowed; the report and the tag message both say so. Nothing then shows that this commit works on a Mac, so say so in the release notes. `--skip-mac` is not accepted with `--mac` or `--mac-result`, and it excuses nothing but the Mac.
 
 ## Tag and publish
 
-Add `--tag` to the same command (all of `--mac` and `--live`, and no `--only`), on a commit that is `origin/main`. It runs the whole gate, and only after GREEN makes the annotated tag `vX.Y.Z` with the result table in it. It pushes nothing; it prints the line to run:
+Add `--tag` to the same command (with `--live`, one of `--mac`, `--mac-result` or `--skip-mac`, and no `--only`), on a commit that is `origin/main`. It runs the whole gate, and only after GREEN (or GREEN WITHOUT MAC) makes the annotated tag `vX.Y.Z` with the result table in it. It pushes nothing; it prints the line to run:
 
 ```sh
 git push origin vX.Y.Z

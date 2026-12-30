@@ -3,12 +3,14 @@
 # Codex job, and one report.
 # docs/releasing.md says how to set it up and what green means.
 #
-#   scripts/release-gate.sh --version X.Y.Z [--mac <ssh host>] [--live <owner/repo> --home <dir>] [--out <dir>] [--tag]
-#                           [--only linux,mac,live]
+#   scripts/release-gate.sh --version X.Y.Z [--mac <ssh host> | --mac-result <file> | --skip-mac "<reason>"]
+#                           [--live <owner/repo> --home <dir>] [--out <dir>] [--tag] [--only linux,mac,live]
 #
 # It runs on the commit this checkout is on, from a clean tree only, and tests a fresh copy of that commit. The report is <out>/gate-<sha>.md and each step's full
 # log is in <out>/gate-<sha>/ (out: dist/gate; a relative folder is taken from the repo root). GREEN, and exit 0, only when
 # every step of all three parts ran and passed. --tag then makes the annotated tag v<version>; it never pushes.
+# A Mac that ssh cannot reach: a person runs scripts/release-gate-mac.sh on it and --mac-result takes the file it writes.
+# --skip-mac leaves the Mac out on a person's decision: the verdict is then "GREEN WITHOUT MAC (decision: <reason>)".
 # Exit 1: not green, or no tag. Exit 2: it did not start. Runs on Linux (bash 4 or newer).
 set -euo pipefail
 
@@ -22,16 +24,18 @@ main() {
 		printf '%s\n' "$*" >&2
 		exit 2
 	}
-	usage="Use: scripts/release-gate.sh --version X.Y.Z [--mac <ssh host>] [--live <owner/repo> --home <dir>] [--out <dir>] [--tag] [--only linux,mac,live]"
+	usage="Use: scripts/release-gate.sh --version X.Y.Z [--mac <ssh host> | --mac-result <file> | --skip-mac <reason>] [--live <owner/repo> --home <dir>] [--out <dir>] [--tag] [--only linux,mac,live]"
 
-	version='' mac='' live='' home='' out='' tag='' only=''
+	version='' mac='' mac_result='' skip_mac='' live='' home='' out='' tag='' only=''
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--version | --mac | --live | --home | --out | --only)
+		--version | --mac | --mac-result | --skip-mac | --live | --home | --out | --only)
 			[ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value. $usage"
 			case $1 in
 			--version) version=${2#v} ;;
 			--mac) mac=$2 ;;
+			--mac-result) mac_result=$2 ;;
+			--skip-mac) skip_mac=$2 ;;
 			--live) live=$2 ;;
 			--home) home=$2 ;;
 			--out) out=$2 ;;
@@ -56,11 +60,18 @@ main() {
 	[[ -z $mac || $mac =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ ]] || die "--mac takes an ssh host, like user@host or a name from your ssh config."
 	[[ -z $live || $live =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$ ]] || die "--live takes owner/repo."
 	[ -z "$live" ] || [ -n "$home" ] || die "--live needs --home, the gate's own Hexaship Home (docs/releasing.md)."
-	[ -z "$tag" ] || { [ -z "$only" ] && [ -n "$mac" ] && [ -n "$live" ]; } ||
-		die "--tag needs the whole gate: give --mac and --live, and leave --only out."
+	[ -z "$mac" ] || [ -z "$mac_result" ] || die "Give --mac or --mac-result, not both."
+	[ -z "$skip_mac" ] || [ -z "$mac$mac_result" ] || die "--skip-mac leaves the Mac out: do not give it with --mac or --mac-result."
+	# It goes into one line of the report and of the tag.
+	[[ -z $skip_mac || ($skip_mac =~ [^[:space:]] && $skip_mac != -* && $skip_mac != *[[:cntrl:]]*) ]] ||
+		die "--skip-mac takes the reason, on one line, like --skip-mac \"the Mac cannot be reached\"."
+	[ -z "$tag" ] || { [ -z "$only" ] && [ -n "$mac$mac_result$skip_mac" ] && [ -n "$live" ]; } ||
+		die "--tag needs the whole gate: give --mac (or --mac-result, or --skip-mac) and --live, and leave --only out."
+	[ -z "$mac_result" ] || [[ $mac_result = /* ]] || mac_result=$PWD/$mac_result
+	[ -z "$mac_result" ] || { [ -f "$mac_result" ] && [ -r "$mac_result" ]; } || die "--mac-result: $mac_result is not a file that can be read."
 
 	want_linux=1 want_mac='' want_live=''
-	[ -z "$mac" ] || want_mac=1
+	[ -z "$mac$mac_result" ] || want_mac=1
 	[ -z "$live" ] || want_live=1
 	if [ -n "$only" ]; then
 		want_linux='' want_mac='' want_live=''
@@ -69,7 +80,7 @@ main() {
 			case $part in
 			linux) want_linux=1 ;;
 			mac)
-				[ -n "$mac" ] || die "--only mac needs --mac <ssh host>."
+				[ -n "$mac$mac_result" ] || die "--only mac needs --mac <ssh host> or --mac-result <file>."
 				want_mac=1
 				;;
 			live)
@@ -117,6 +128,26 @@ main() {
 	[ -z "$(git status --porcelain)" ] || die "The tree has changes (git status). The gate runs on a clean checkout only."
 	sha=$(git rev-parse HEAD)
 	short=${sha:0:12}
+
+	# The file a person brought back from the Mac is read and checked whole before anything runs. It may have been through an
+	# email: line ends and blank lines do not matter, anything else that is not a line of the format is refused.
+	mac_lines=''
+	if [ -n "$mac_result" ]; then
+		mac_lines=$(tr -d '\r' <"$mac_result" | sed -e 's/[[:space:]]*$//' -e '/^$/d')
+		[ "$(awk 'NR == 1' <<<"$mac_lines")" = "hexaship-mac-result 1" ] ||
+			die "--mac-result: unknown format. The first line must be \"hexaship-mac-result 1\" (scripts/release-gate-mac.sh)."
+		[ "$(grep -c '^sha ' <<<"$mac_lines" || true)" = 1 ] || die "--mac-result: the file does not name one commit."
+		grep -qxF "sha $sha" <<<"$mac_lines" || die "--mac-result: the file is for another commit, not $sha."
+		[ "$(awk 'END {print}' <<<"$mac_lines")" = "END $sha" ] ||
+			die "--mac-result: the file has no line \"END <commit>\" at its end: it is cut off."
+		bad=$(grep -vE -e '^hexaship-mac-result 1$' -e '^(sha|END) [0-9a-f]{40}$' \
+			-e '^(date|os|arch|translated|gohostarch|sw_vers|go|podman) .+$' \
+			-e '^STEP (reach|send|machine|image|gofmt|vet|test|install) [0-9]{1,3} [0-9]{1,7}$' \
+			-e '^TEST (pass|fail|skip) [^ ]+ [^ ]+$' -e '^NORAN [^ ]+$' <<<"$mac_lines" | awk 'NR == 1' | cut -c 1-80) || true
+		[ -z "$bad" ] || die "--mac-result: unknown format, at the line: $bad"
+		bad=$(awk '$1 == "STEP" {print $2} $1 != "STEP" && $1 != "TEST" && $1 != "NORAN" {print $1}' <<<"$mac_lines" | sort | uniq -d | paste -sd ' ' -)
+		[ -z "$bad" ] || die "--mac-result: unknown format, these are there twice: $bad"
+	fi
 
 	out=${out:-dist/gate}
 	[[ $out = /* ]] || out=$root/$out
@@ -238,6 +269,10 @@ main() {
 	trap 'exit 130' INT
 	trap 'exit 143' TERM HUP
 	mkdir "$tmp/home"
+	if [ -n "$mac_result" ]; then
+		printf '%s\n' "$mac_lines" >"$tmp/mac-result"
+		cp "$tmp/mac-result" "$logs/mac-result.txt" # what the report was made from
+	fi
 	git worktree add -q --detach "$src" "$sha" || die "A copy of $short could not be made."
 
 	# ---- steps and their rows
@@ -437,8 +472,12 @@ main() {
 		local code=0
 		mac_in "clean go list -f '$has_tests' ./..." | sed '/^$/d' >"$tmp/mac-packages"
 		mac_in 'clean HEXASHIP_REQUIRE_BOX=1 go test -json -count=1 -p 1 -timeout 60m ./...' | tee "$tmp/mac.json" | as_text || code=$?
+		mac_judge "$code"
+	}
+	# mac_judge <go test's exit code>: the Mac's tests, over ssh or from a result file, from $tmp/mac.json and $tmp/mac-packages.
+	mac_judge() {
 		check_tests mac "$allow_mac"
-		return "$code"
+		return "$1"
 	}
 	mac_install() {
 		mac_in '/bin/bash -n install.sh
@@ -446,16 +485,64 @@ main() {
 	clean TEST_BASH=/bin/bash /bin/bash scripts/test-install-mac.sh'
 	}
 
+	# The same steps from the file of scripts/release-gate-mac.sh, checked above. result_value <name>: a header line's value.
+	result_value() { sed -n "s/^$1 //p" "$tmp/mac-result" | awk 'NR == 1'; }
+	result_field() { awk -v k="$1" -v n="$2" '$1 == "STEP" && $2 == k {print $n}' "$tmp/mac-result"; } # <step> <3: exit, 4: seconds>
+	result_step() {
+		local code
+		code=$(result_field "$1" 3)
+		case $1 in
+		reach)
+			[ "$(result_value os)" = Darwin ] || fail "this is not a Mac: uname said $(result_value os)"
+			[ "$(result_value translated)" = 0 ] || fail "the run on the Mac was under Rosetta: it must run as arm64"
+			[ "$(result_value arch)" = arm64 ] || fail "this Mac is $(result_value arch), not arm64"
+			[ "$(result_value gohostarch)" = arm64 ] || fail "Go on the Mac is built for $(result_value gohostarch), not arm64"
+			echo "FACT run by hand $(result_value date)"
+			echo "FACT $(result_value sw_vers), arm64"
+			echo "FACT $(result_value go)"
+			echo "FACT $(result_value podman)"
+			;;
+		test)
+			# As events of go test -json, so that they are judged and listed as the ssh run's are.
+			sed -n 's/^TEST //p' "$tmp/mac-result" | jq -Rc 'split(" ") as [$a, $p, $t]
+				| {Action: "run", Package: $p, Test: $t}, {Action: $a, Package: $p, Test: $t}' >"$tmp/mac.json"
+			awk '$1 == "TEST" && $2 == "fail" {print "--- FAIL: " $4 " (" $3 ")"}' "$tmp/mac-result"
+			# This computer lists the Mac's packages itself, so that a file cannot leave one out.
+			clean GOOS=darwin GOARCH=arm64 go list -f "$has_tests" ./... |
+				sed -e '/^$/d' -e 's#^github.com/hexaship/hexaship/##' >"$tmp/mac-packages"
+			local none
+			none=$(sed -n 's/^NORAN //p' "$tmp/mac-result" | some)
+			[ -z "$none" ] || fail "no test ran in: $none"
+			[ "$code" = 0 ] || echo "REASON go test on the Mac ended with exit $code"
+			mac_judge "$code" # on its own: after "||" its first failure would not stop the step
+			return
+			;;
+		esac
+		[ "$code" = 0 ] || fail "exit $code on the Mac, see what its screen and log said"
+	}
+
 	mac_names=("reach the Mac" "send the tree" "podman machine" "box image" "gofmt" "go vet" "go test, boxes required"
 		"install script, the Mac's bash")
 	mac_steps=(mac_reach mac_ship mac_machine mac_image mac_fmt mac_vet mac_test mac_install)
+	mac_keys=(reach send machine image gofmt vet test install) # their names in a result file
 
 	mac_why=''
-	[ -n "$mac" ] || mac_why="no --mac given"
+	[ -n "$mac$mac_result" ] || mac_why="no --mac given"
 	[ -n "$want_mac" ] || mac_why=${mac_why:-left out by --only}
+	[ -z "$skip_mac" ] || mac_why="decision: $skip_mac"
 	for i in "${!mac_names[@]}"; do
 		if [ -n "$mac_why" ]; then
 			skip mac "${mac_names[$i]}" "$mac_why"
+			continue
+		fi
+		if [ -n "$mac_result" ]; then
+			secs=$(result_field "${mac_keys[$i]}" 4)
+			if [ -z "$secs" ]; then
+				skip mac "${mac_names[$i]}" "not in the result file"
+				continue
+			fi
+			run mac "${mac_names[$i]}" result_step "${mac_keys[$i]}"
+			r_time[${#r_time[@]} - 1]=$(took "$((10#$secs))") # the Mac's time, not the reading of it
 			continue
 		fi
 		run mac "${mac_names[$i]}" "${mac_steps[$i]}"
@@ -587,8 +674,16 @@ main() {
 
 	# ---- report
 
-	verdict=GREEN
-	for result in "${r_result[@]}"; do [ "$result" = PASS ] || verdict="NOT GREEN"; done
+	green=1
+	for i in "${!r_step[@]}"; do
+		[ "${r_result[$i]}" != PASS ] || continue
+		# Only the Mac's rows, and only on a person's stated decision, may be left unrun.
+		[ -n "$skip_mac" ] && [ "${r_result[$i]}" = "NOT RUN" ] && [[ ${r_step[$i]} == "mac: "* ]] && continue
+		green=''
+	done
+	verdict="NOT GREEN"
+	[ -z "$green" ] || verdict=GREEN
+	[ -z "$green" ] || [ -z "$skip_mac" ] || verdict="GREEN WITHOUT MAC (decision: $skip_mac)"
 
 	# The shapes of the common tokens and keys (as internal/scrub knows them), cut from everything that goes into the report.
 	redact() {
@@ -615,6 +710,7 @@ main() {
 		printf -- '- Linux: %s; %s; %s\n' "$(uname -srm)" "$(clean go version 2>/dev/null || echo "go not found")" \
 			"$(podman --version 2>/dev/null || echo "podman not found")"
 		facts=$(sed -n 's/^FACT //p' "$logs"/*-mac-reach-the-Mac.log 2>/dev/null | paste -sd ';' - | sed 's/;/; /g') || facts=''
+		[ -z "$skip_mac" ] || facts="NOT TESTED on a Mac (decision: $skip_mac)"
 		printf -- '- Mac: %s\n' "${facts:-no facts, see the mac rows}"
 		printf -- '- Live repo: %s\n\n' "$([ -n "$want_live" ] && echo "$live" || echo "not run")"
 		table
@@ -659,7 +755,7 @@ main() {
 
 	printf '\n%s: %s\n' "$verdict" "$report"
 
-	if [ "$verdict" != GREEN ]; then
+	if [ -z "$green" ]; then
 		if [ -n "$tag" ]; then
 			echo "No tag: the gate is not green. These steps did not pass:" >&2
 			for i in "${!r_step[@]}"; do
@@ -676,7 +772,7 @@ main() {
 			exit 1
 		}
 		{
-			printf 'Hexaship %s\n\nRelease gate GREEN on %s\n\n' "$version" "$sha"
+			printf 'Hexaship %s\n\nRelease gate %s on %s\n\n' "$version" "$verdict" "$sha" | redact
 			table | redact
 		} >"$tmp/tag-message"
 		git tag -a --cleanup=verbatim -F "$tmp/tag-message" "v$version" "$sha"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# scripts/release-gate.sh's own logic, offline and in seconds: a pretend repo whose other scripts are stand-ins, and stand-ins
-# for go, gofmt, podman, gh, ssh and the hexaship program. No tests are run, no box is made and nothing leaves this computer.
-# Needs git, jq and GNU sed (Linux).
+# scripts/release-gate.sh's own logic and that of scripts/release-gate-mac.sh, offline and in seconds: a pretend repo whose other
+# scripts are stand-ins, and stand-ins for go, gofmt, podman, gh, ssh, curl and the hexaship program. No tests are run, no box is
+# made and nothing leaves this computer.
+# Needs git, jq and GNU sed (Linux). TEST_BASH=/path/to/bash runs release-gate-mac.sh with that bash (macOS has 3.2).
 # shellcheck disable=SC2016,SC2329 # the stand-ins expand their own variables; checks are called through "that"
 set -euo pipefail
 
@@ -81,7 +82,9 @@ test)
 esac'
 stand_in "$tmp/bin/gofmt" 'exit 0'
 stand_in "$tmp/bin/podman" 'echo "podman $*" >>"$FAKE/log"
-[ "$1" != --version ] || echo "podman version 0.0"'
+[ "$1" != --version ] || echo "podman version 0.0"
+[ "$1" != info ] || [ -z "${FAKE_PODMAN_DOWN:-}" ] || [ -e "$FAKE/machine-up" ] || exit 1
+[ "$1 $2" != "machine start" ] || : >"$FAKE/machine-up"'
 stand_in "$tmp/bin/gh" 'echo "gh $*" >>"$FAKE/log"
 [ "$1 $2" = "repo clone" ] && git init -q "$4"'
 # ssh runs the command here, as the pretend Mac: its own HOME and, first on the PATH, its own tools.
@@ -92,10 +95,17 @@ echo "ssh $*" >>"$FAKE/log"
 HOME="$FAKE/machome" HEXASHIP_SLOW=1 HX_BOX_HELPER=/elsewhere GOFLAGS=-mod=mod GOWORK=/elsewhere GOOS=ios exec bash -c "$*"'
 
 stand_in "$tmp/macbin/uname" 'case ${1:-} in -m) echo "${FAKE_MAC_ARCH:-arm64}" ;; *) echo "${FAKE_MAC_OS:-Darwin}" ;; esac'
-stand_in "$tmp/macbin/sysctl" 'echo 1'
+stand_in "$tmp/macbin/sysctl" 'case ${2:-} in sysctl.proc_translated) echo "${FAKE_TRANSLATED:-0}" ;; *) echo 1 ;; esac'
 stand_in "$tmp/macbin/sw_vers" 'echo 15.0'
+# What the Mac script downloads: the source of the commit, as GitHub packs it.
+stand_in "$tmp/macbin/curl" 'echo "curl $*" >>"$FAKE/log"
+url=${!#}
+out=""
+while [ $# -gt 0 ]; do [ "$1" != -o ] || out=$2; shift; done
+[[ $url == https://codeload.github.com/hexaship/hexaship/tar.gz/* ]] && cp "$FAKE/src.tar.gz" "$out"'
 for t in go gofmt podman; do cp "$tmp/bin/$t" "$tmp/macbin/$t"; done
-for t in jq python3 node; do stand_in "$tmp/macbin/$t" 'exit 0'; done
+for t in python3 node; do stand_in "$tmp/macbin/$t" 'exit 0'; done
+stand_in "$tmp/macbin/jq" "exec $(printf %q "$(command -v jq)") \"\$@\""
 
 # The candidate program: what `go build` above "builds". The answers have the shape internal/cli/releasegate_test.go checks.
 stand_in "$tmp/hexaship" 'echo "hexaship $* home=$HEXASHIP_HOME" >>"$FAKE/log"
@@ -136,7 +146,7 @@ git -C "$repo" config commit.gpgsign false
 git -C "$repo" config tag.gpgsign false
 git -C "$repo" remote add origin "$tmp/origin.git"
 mkdir -p "$repo/scripts" "$repo/internal/box" "$repo/build/box"
-cp "$root/scripts/release-gate.sh" "$root/scripts/release-gate-job.jq" "$repo/scripts/"
+cp "$root/scripts/release-gate.sh" "$root/scripts/release-gate-mac.sh" "$root/scripts/release-gate-job.jq" "$repo/scripts/"
 for s in ci-shellcheck test-install-mac test-install-release test-release test-release-gate release; do
 	stand_in "$repo/scripts/$s.sh" "echo \"ok    $s\"
 [ \"\${FAKE_FAIL:-}\" != $s ] || { echo \"FAIL  $s broke\"; exit 1; }"
@@ -345,4 +355,150 @@ that "the tag is annotated and holds the verdict table" annotated
 that "the tag is not pushed" test -z "$(git -C "$tmp/origin.git" tag)"
 all --tag
 is "--tag refuses a version that is tagged already" 2
+git -C "$repo" tag -d v1.2.3 >/dev/null
+rm -rf "${repo:?}/dist" # the reports of earlier commits: report() reads every one
+
+# ---- the Mac run by hand: scripts/release-gate-mac.sh writes the file, --mac-result reads it
+
+# The two scripts must judge alike: the lines they share are the same, letter for letter.
+shared() { # shared <file>
+	sed -n -E "/^[[:space:]]*(mac_path|live_tests|allow_linux|allow_mac|has_tests)=/p; /^[[:space:]]*clean_env='/,/^[[:space:]]*}'\$/p" \
+		"$1" | sed 's/^[[:space:]]*//'
+}
+same_lines() {
+	[ "$(shared "$root/scripts/release-gate.sh" | grep -cE '^(mac_path|live_tests|allow_linux|allow_mac|has_tests|clean_env)=')" = 6 ] &&
+		[ "$(shared "$root/scripts/release-gate.sh")" = "$(shared "$root/scripts/release-gate-mac.sh")" ]
+}
+that "the Mac script's allow lists, PATH and clean environment are the gate's" same_lines
+
+sha=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" archive --format=tar.gz --prefix="hexaship-$sha/" -o "$tmp/src.tar.gz" "$sha"
+mkdir "$tmp/byhand"
+file=$tmp/byhand/hexaship-mac-${sha:0:12}.txt
+# mac_script: runs it as a person on the pretend Mac would. Sets out and code.
+mac_script() {
+	: >"$tmp/log"
+	rm -f "$tmp/machine-up"
+	controls
+	code=0
+	out=$(HOME="$tmp/byhand" PATH="$tmp/bin:$PATH" HEXASHIP_GATE_MAC_PATH="$tmp/macbin" "${TEST_BASH:-bash}" "$root/scripts/release-gate-mac.sh" "${1:-$sha}" 2>&1) ||
+		code=$?
+}
+# with <file>: the whole gate, the Mac from that file.
+with() {
+	local f=$1
+	shift
+	gate --version 1.2.3 --mac-result "$f" --live owner/repo --home "$tmp/home" "$@"
+}
+short_lines() { [ -z "$(awk 'length > 69' <<<"$out")" ]; }
+only_the_file() { [ "$(ls -A "$tmp/byhand")" = "${file##*/}" ]; }
+
+mac_script
+that "the Mac script passes" test "$code" = 0
+that "and says so, and to send the file back" said $'PASS\nSend this file back.'
+that "its screen lines are short" short_lines
+that "it leaves the result file and nothing else" only_the_file
+that "it builds the image and requires the boxes" logged '^podman build -q --pull=always -t localhost/pretend-box:1 build/box$'
+in_file() { grep -qx -- "$1" "$file"; }
+that "the file names the commit at both ends" in_file "END $sha"
+that "the file holds the tests" in_file "TEST pass example.invalid/good TestOne"
+that "the file holds no test output" test -z "$(grep -E 'SKIP|a line that is not' "$file")"
+cp "$file" "$tmp/good.txt"
+
+with "$tmp/good.txt"
+is "a good result file is green" 0 "# Hexaship release gate: GREEN" "| mac: reach the Mac | PASS |" \
+	"| mac: go test, boxes required | PASS |" "| mac: install script, the Mac's bash | PASS |" "- Mac: run by hand " \
+	"15.0, arm64; go version go1.0" "### mac"
+that "one row for each step from a file too" rows PASS 24
+that "nothing goes over ssh then" not_logged '^ssh '
+sed 's/$/\r/' "$tmp/good.txt" >"$tmp/mail.txt"
+printf '\r\n' >>"$tmp/mail.txt"
+with "$tmp/mail.txt"
+is "a file that went through an email still reads" 0 "# Hexaship release gate: GREEN"
+
+# refused <what> <text of the refusal> <sed expression that spoils the good file>
+refused() {
+	sed -E "$3" "$tmp/good.txt" >"$tmp/spoilt.txt"
+	with "$tmp/spoilt.txt"
+	is "$1 is refused" 2
+	that "and says why ($1)" said "$2"
+	that "before anything runs ($1)" not_logged '^go '
+}
+refused "a file for another commit" "for another commit" "s/$sha/$(printf '%040d' 0)/"
+refused "a file with no END line" "it is cut off" '/^END /d'
+refused "a file of another format" "unknown format" 's/^hexaship-mac-result 1$/hexaship-mac-result 2/'
+refused "a line broken in two" "unknown format, at the line" 's/^(TEST pass) /\1\n/'
+refused "a step that is there twice" "there twice: test" 's/^(STEP test .*)$/\1\n\1/'
+
+# spoilt <what> <sed expression> [text the report must hold]...: the gate must not be green.
+spoilt() {
+	local what=$1
+	sed -E "$2" "$tmp/good.txt" >"$tmp/spoilt.txt"
+	shift 2
+	with "$tmp/spoilt.txt"
+	is "$what" 1 "# Hexaship release gate: NOT GREEN" "$@"
+}
+spoilt "a failed test in the file is red" 's/^TEST pass (.*good) TestOne$/TEST fail \1 TestOne/' \
+	"| mac: go test, boxes required | FAIL | " "failed: TestOne" "--- FAIL: TestOne"
+spoilt "a skip that is not allowed is red" 's/^(END .*)$/TEST skip example.invalid\/good TestBox\/walls\n\1/' \
+	"tests were skipped that may not be: TestBox/walls" "- TestBox/walls (NOT ALLOWED)"
+spoilt "a NORAN line is red" 's/^(END .*)$/NORAN example.invalid\/other\n\1/' "no test ran in: example.invalid/other"
+spoilt "a package left out of the file is red" '/^TEST [a-z]+ example.invalid\/other /d' "no test ran in: example.invalid/other"
+spoilt "a failed step is red" 's/^STEP vet 0 /STEP vet 1 /' "| mac: go vet | FAIL | " "exit 1 on the Mac"
+spoilt "go test ending badly is red" 's/^STEP test 0 /STEP test 1 /' "| mac: go test, boxes required | FAIL | " "ended with exit 1"
+spoilt "a step that is not in the file is red" '/^STEP install /d' "| mac: install script, the Mac's bash | NOT RUN |  | not in the result file |"
+spoilt "an x86_64 Mac is red" 's/^arch .*/arch x86_64/' "| mac: reach the Mac | FAIL | " "not arm64"
+spoilt "a run under Rosetta is red" 's/^translated 0$/translated 1/' "| mac: reach the Mac | FAIL | " "Rosetta"
+spoilt "an Intel Go is red" 's/^gohostarch .*/gohostarch amd64/' "Go on the Mac is built for amd64"
+sed -E 's/^(END .*)$/TEST skip example.invalid\/good TestInstallFetchesGo\n\1/' "$tmp/good.txt" >"$tmp/skips.txt"
+with "$tmp/skips.txt"
+is "a skip that a Mac is allowed passes" 0 "# Hexaship release gate: GREEN" "- TestInstallFetchesGo"
+
+FAKE_FAIL="go test" mac_script
+that "a failing test fails the Mac script" test "$code" = 1
+that "and names it" said "failed: TestThing"
+that "and the file holds it, without its output" in_file "TEST fail example.invalid/good TestThing"
+that "no test output or token in the file" test -z "$(grep -E 'ghp_|the token was' "$file")"
+with "$file"
+is "that file makes the gate red" 1 "| mac: go test, boxes required | FAIL | " "failed: TestThing"
+FAKE_SILENT=other mac_script
+that "a package with no test run fails the Mac script" said "no test ran in: example.invalid/other"
+that "and the file says NORAN" in_file "NORAN example.invalid/other"
+FAKE_SKIP=TestBox/walls mac_script
+that "a skip that is not allowed fails the Mac script" said "skipped, not allowed: TestBox/walls"
+FAKE_SKIP=TestInstallFetchesGo mac_script
+that "an allowed Mac skip passes the Mac script" test "$code" = 0
+FAKE_FAIL=test-install-mac mac_script
+that "a failing install script fails the Mac script" said "failed step: install"
+FAKE_PODMAN_DOWN=1 mac_script
+that "a stopped podman machine is started, and said" said "starting the podman machine"
+FAKE_TRANSLATED=1 mac_script
+that "the Mac script refuses Rosetta" said "runs under Rosetta"
+FAKE_MAC_OS=Linux mac_script
+that "and a computer that is not a Mac" said "This is not a Mac."
+mac_script main
+that "and anything but a full commit" test "$code" = 2
+that "no temporary folder is left on the Mac" test -z "$(find "$tmp/byhand" -maxdepth 1 -name 'hxgate.*')"
+
+# ---- the Mac left out by a person
+
+gate --version 1.2.3 --mac mac --skip-mac "no way in" --live owner/repo --home "$tmp/home"
+is "--skip-mac with --mac is refused" 2
+gate --version 1.2.3 --mac-result "$tmp/good.txt" --skip-mac "no way in"
+is "--skip-mac with --mac-result is refused" 2
+gate --version 1.2.3 --skip-mac "  "
+is "--skip-mac with no reason is refused" 2
+gate --version 1.2.3 --skip-mac --tag
+is "--skip-mac that swallows an option is refused" 2
+FAKE_FAIL="go test" gate --version 1.2.3 --skip-mac "no way in" --live owner/repo --home "$tmp/home" --tag
+is "--skip-mac does not excuse a failing step" 1 "# Hexaship release gate: NOT GREEN"
+that "and makes no tag" no_tags
+gate --version 1.2.3 --skip-mac "no way in"
+is "--skip-mac does not excuse the live part" 1 "# Hexaship release gate: NOT GREEN"
+gate --version 1.2.3 --skip-mac "no way in" --live owner/repo --home "$tmp/home" --tag
+is "--skip-mac is green without the Mac, and says whose call" 0 "# Hexaship release gate: GREEN WITHOUT MAC (decision: no way in)" \
+	"| mac: reach the Mac | NOT RUN |  | decision: no way in |" "| mac: go test, boxes required | NOT RUN |  | decision: no way in |" \
+	"- Mac: NOT TESTED on a Mac (decision: no way in)"
+that "eight Mac rows are not run" rows "NOT RUN" 8
+that "the tag states the decision" grep -q "Release gate GREEN WITHOUT MAC (decision: no way in) on" <<<"$(git -C "$repo" cat-file -p v1.2.3)"
 exit "$failed"
