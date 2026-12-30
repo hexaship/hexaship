@@ -115,7 +115,7 @@ func (a *App) printDrive(d *repocheck.Drive) {
 		switch {
 		case s.Status == repocheck.DriveFailed:
 			m, failures = failed, true
-		case s.Status == repocheck.DrivePassed && s.Why == "":
+		case s.Status == repocheck.DrivePassed:
 			m = passed
 		}
 		if s.Why != "" {

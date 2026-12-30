@@ -160,14 +160,13 @@ func (d *Drive) judge(p core.Profile, run TestRun, keep string) {
 	}
 	build := stage(StepBuild, p.Build, run.Build, "no build command is set")
 	tests := stage(StepTests, p.Test, run.Tests, "no test command is set")
-	if tests.Status == DrivePassed {
-		switch testsSeen(run.Log) {
-		case seenZero: // a command that ran no test proves nothing
-			tests = Step{Name: StepTests, Status: DriveNotChecked, Why: "the test command found 0 tests", Output: filepath.Join(keep, "tests.log")}
-		case seenNothing:
-			tests.Why = "the command succeeded, but what it printed does not show that any test ran"
-			tests.Output = filepath.Join(keep, "tests.log")
+	if seen := testsSeen(run.Log); tests.Status == DrivePassed && seen != seenSome {
+		// A command that succeeds proves nothing unless a test is seen to have run: `true` succeeds too.
+		why := "the command succeeded, but what it printed does not show that any test ran"
+		if seen == seenZero {
+			why = "the test command found 0 tests"
 		}
+		tests = Step{Name: StepTests, Status: DriveNotChecked, Why: why, Output: filepath.Join(keep, "tests.log")}
 	}
 	start := Step{Name: StepStart, Status: DriveNotChecked}
 	switch {

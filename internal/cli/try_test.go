@@ -122,11 +122,16 @@ func TestTryNotChecked(t *testing.T) {
 	}
 }
 
-// Tests that pass without saying how many ran are passed, with that said beside it.
+// A command that succeeds without showing that any test ran is not a pass: `true` succeeds too.
 func TestTryPassedWithoutACount(t *testing.T) {
-	r, _, _ := tryRig(t, `{"test":"./t"}`, repocheck.TestRun{Build: "none", Tests: "passed", Log: "done\n"})
-	r.code(0, "try")
-	wants(t, r.out.String(), "! Tests           passed: the command succeeded, but what it printed does not show that any test ran")
+	r, _, _ := tryRig(t, `{"test":"true"}`, repocheck.TestRun{Build: "none", Tests: "passed"})
+	r.code(1, "try")
+	out := r.out.String()
+	wants(t, out, "! Tests           not checked: the command succeeded, but what it printed does not show that any test ran",
+		"The end of what it printed: "+filepath.Join(core.Home(), "try", "acme", "app", "tests.log"), "not everything was checked")
+	if strings.Contains(out, "Everything that is set up passed") {
+		t.Fatal(out)
+	}
 }
 
 // The tests the repo says a box cannot run are listed as not checked.

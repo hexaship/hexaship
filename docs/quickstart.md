@@ -108,7 +108,7 @@ hexaship try
 
 It takes your main branch as GitHub has it, with the settings jobs will use, and builds it, runs the tests and starts the app in locked boxes: the way a change is checked. It takes a few minutes, longer the first time. Nothing is sent to GitHub and your checkout is not touched. `setup` and `init` offer the same once the settings are saved; only your typed `yes` runs it, and nobody is asked when there is no person at a terminal.
 
-You should see one line each for `Build`, `Tests` and `App start` (passed, failed or not checked), then what was not looked at. A missing command is `not checked`, never `passed`. Only the start of the app is tried, not its pages: each job writes checks for its own change.
+You should see one line each for `Build`, `Tests` and `App start` (passed, failed or not checked), then what was not looked at. A missing command is `not checked`, never `passed`, and so is a test command whose output does not show that any test ran. Only the start of the app is tried, not its pages: each job writes checks for its own change.
 
 If something failed: it failed on your main branch, before any change. The line under it says where the end of what it printed is kept (`~/.hexaship/try/<owner>/<repo>`, until the next run). Fix the branch or the settings, then run `hexaship try` again.
 

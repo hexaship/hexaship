@@ -174,7 +174,9 @@ GitHub, and your checkout is not touched. It takes a few minutes, longer the fir
 ` + "`hexaship setup` and `hexaship init`" + ` offer this once your check settings are saved; only your typed yes runs it.
 The end of what a failed step printed is kept in ~/.hexaship/try/<owner>/<repo> until the next run.
 
-It exits 0 when the tests passed and everything else that is set up did too, 1 otherwise.
+Running it is your yes: it asks nothing, because it writes nothing to GitHub. Only the offer waits for a typed yes.
+It exits 0 when the tests passed and everything else that is set up did too, 1 otherwise. A test command whose output
+does not show that any test ran is not checked, not passed.
 
 Example:
   hexaship try
