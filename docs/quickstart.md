@@ -189,6 +189,21 @@ The receipt says what passed, what failed, what only a person can judge, and wha
 
 If the version has an open pull request into the main branch, the receipt is also posted there as one comment, rewritten on the next check, as the login you chose with `hexaship init --github own|app`. `--no-post` only prints it, `--json` prints it as JSON. Nothing is approved or merged, and forks are not checked.
 
+### Check everything merged since a date
+
+```sh
+hexaship check --since 2026-12-01
+hexaship check --since 2026-12-01T09:00:00+08:00
+```
+
+This checks your main branch as it is now against how it was just before that date, as one change: one clean copy in locked boxes, one review of the whole difference. You get one receipt: the pull requests covered, each with the risks in its own files, what passed, what failed, the risk of the combined change, and what was not checked. A date starts at midnight on your computer.
+
+- The check settings and rules are the ones the main branch had before the date, never those of the changes being checked.
+- A pull request that was reverted, or merged into another branch that never reached main, is listed under not checked with the reason. One that is on main but could not be placed makes the check fail.
+- Commits pushed straight to main since the date are part of the difference and are checked too.
+- It is only printed (`--json` for JSON). Nothing is approved, merged, pushed or posted.
+- With nothing merged since the date it says so and exits 0. More than 100 merged pull requests are refused. A difference too big to review in full does not pass: choose a later date.
+
 ## 7. When something fails
 
 A build or test that fails says why in a sentence or two, with what to do, on the check's `FAIL` line, in `hexaship show <id>` and on the dashboard. When the cause is memory, disk, a host the box cannot reach, another Node or Go version, the box image or podman, it says so. Where the only sign is something the build printed, it says "the output mentions" it, so you can tell it from what Hexaship saw itself. A cause it does not know is not guessed at: you get the exit code. A failure with under 1 GB of disk free, or a box that could not be made when nothing else failed, is left to you and is not sent back to the builder. The end of the command's output is kept in `~/.hexaship/checks/<id>/build.log` or `tests.log`.

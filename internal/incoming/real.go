@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
@@ -28,18 +29,8 @@ func (Git) dir(remote string) string {
 
 func (g Git) Change(ctx context.Context, repoDir, remote, base, head string) (Change, error) {
 	var c Change
-	url, err := work.OriginURL(ctx, repoDir)
+	dir, err := g.fetch(ctx, repoDir, remote, base, head)
 	if err != nil {
-		return c, err
-	}
-	if r, ok := github.ParseRemote(url); !ok || !strings.EqualFold(r, remote) {
-		return c, errors.New("this folder's origin is not " + remote)
-	}
-	dir := g.dir(remote)
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return c, err
-	}
-	if err := work.FetchCommits(ctx, dir, url, base, head); err != nil {
 		return c, err
 	}
 	if c.UpToDate, err = work.IsAncestor(ctx, dir, base, head); err != nil {
@@ -78,6 +69,66 @@ func (g Git) Change(ctx context.Context, repoDir, remote, base, head string) (Ch
 	}
 	return c, nil
 }
+
+// fetch brings the commits into the bare repository of remote, from the checkout's origin, and returns its folder.
+func (g Git) fetch(ctx context.Context, repoDir, remote string, shas ...string) (string, error) {
+	url, err := work.OriginURL(ctx, repoDir)
+	if err != nil {
+		return "", err
+	}
+	if r, ok := github.ParseRemote(url); !ok || !strings.EqualFold(r, remote) {
+		return "", errors.New("this folder's origin is not " + remote)
+	}
+	dir := g.dir(remote)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", err
+	}
+	return dir, work.FetchCommits(ctx, dir, url, shas...)
+}
+
+// Since reads what reached the branch tip is on since a time, and the rules and settings it had before.
+func (g Git) Since(ctx context.Context, repoDir, remote, tip string, since time.Time) (Span, error) {
+	dir, err := g.fetch(ctx, repoDir, remote, tip)
+	if err != nil {
+		return Span{}, err
+	}
+	return readSpan(ctx, dir, tip, since)
+}
+
+func readSpan(ctx context.Context, dir, tip string, since time.Time) (s Span, err error) {
+	if s.Base, s.Commits, err = work.History(ctx, dir, tip, since); err != nil || s.Base == "" {
+		return s, err
+	}
+	read := func(commit, name string) ([]byte, error) {
+		b, err := work.ReadAt(ctx, dir, commit, name)
+		if errors.Is(err, core.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s on the main branch: %w", name, err)
+		}
+		return append([]byte{}, b...), nil
+	}
+	if s.Rules, err = read(s.Base, risk.RulesFile); err != nil {
+		return s, err
+	}
+	before, err := read(s.Base, ".hexaship.json")
+	if err != nil {
+		return s, err
+	}
+	after, err := read(tip, ".hexaship.json")
+	if err != nil {
+		return s, err
+	}
+	s.ProfileChanged = !bytes.Equal(before, after) || (before == nil) != (after == nil)
+	s.NoProfileBefore = before == nil && after != nil
+	return s, nil
+}
+
+var (
+	_ History      = Git{}
+	_ MergedLister = (*github.Client)(nil)
+)
 
 // TestDelta reads the tests from the version's own fetched commits. Like Change it measures from where the version started,
 // and reads the test command's Makefiles from there.

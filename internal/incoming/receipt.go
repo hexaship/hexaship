@@ -28,6 +28,18 @@ type Receipt struct {
 	Review     string   `json:"review,omitempty"`
 	Notes      []string `json:"notes,omitempty"`
 	Seconds    int      `json:"seconds"`
+	// Since and PullRequests are set only for `check --since`: one receipt for everything merged from that date.
+	Since        string    `json:"since,omitempty"`
+	PullRequests []Covered `json:"pull_requests,omitempty"`
+}
+
+// Covered is one pull request whose changes are in a `check --since` receipt.
+type Covered struct {
+	Number int      `json:"number"`
+	Title  string   `json:"title"`
+	URL    string   `json:"url,omitempty"`
+	Into   string   `json:"merged_into,omitempty"` // set when it was not merged straight into the main branch
+	Risk   []string `json:"risk,omitempty"`        // what in its own files only a person may decide on
 }
 
 const notTested = "NOT TESTED  "
@@ -140,7 +152,25 @@ func (r Receipt) Sections() []Section {
 	if r.Review != "" {
 		review = []string{r.Review}
 	}
-	for _, s := range []Section{{"Checks", r.Checks}, {"Why it did not pass", r.Problems}, {"Test delta", r.TestDelta}, {"For a person to judge", r.Person},
+	person, risks, covered := "For a person to judge", r.Person, []string{}
+	if r.Since != "" {
+		person = "Risk, for a person to judge"
+		// Said only when a check ran: without one the change may never have been read.
+		if len(risks) == 0 && len(r.Checks) > 0 {
+			risks = []string{"Hexaship found nothing in the combined change that only a person may decide on."}
+		}
+		for _, p := range r.PullRequests {
+			line := fmt.Sprintf("#%d %s", p.Number, p.Title)
+			if p.Into != "" {
+				line += " (merged into " + p.Into + ", then reached " + r.Base + ")"
+			}
+			if len(p.Risk) > 0 {
+				line += ". Risk: " + strings.Join(p.Risk, "; ")
+			}
+			covered = append(covered, line)
+		}
+	}
+	for _, s := range []Section{{"Pull requests covered", covered}, {"Checks", r.Checks}, {"Why it did not pass", r.Problems}, {"Test delta", r.TestDelta}, {person, risks},
 		{"Review", review}, {"Not checked", r.NotChecked}, {"Note", r.Notes}} {
 		if len(s.Lines) > 0 {
 			out = append(out, s)
@@ -156,6 +186,13 @@ type Section struct {
 
 // Heading is the receipt's first line.
 func (r Receipt) Heading() string {
+	if r.Since != "" {
+		n := "1 pull request"
+		if len(r.PullRequests) != 1 {
+			n = fmt.Sprintf("%d pull requests", len(r.PullRequests))
+		}
+		return fmt.Sprintf("%s %s since %s, %s, at %s against %s: %s", r.Repo, r.Base, r.Since, n, short(r.Head), short(r.BaseSHA), r.Result)
+	}
 	name := r.Branch
 	if r.PR > 0 {
 		name = fmt.Sprintf("#%d", r.PR)

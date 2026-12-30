@@ -46,6 +46,9 @@ type Tester interface {
 
 const maxFiles = 300
 
+// tooBig is the problem line for a change that no reviewer can read whole.
+const tooBig = "it is too big to review in full"
+
 // CheckVersion numbers the rules a verdict is made by. Raise it when they change: every older verdict is then tested again
 // and no longer counts toward approving.
 const CheckVersion = 2
@@ -156,7 +159,7 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		fail(behindMain)
 	}
 	if !ch.Whole || len(ch.Files) > maxFiles {
-		fail("it is too big to review in full")
+		fail(tooBig)
 		return v
 	}
 	rev, err := w.review(ctx, remote, p, ch, filepath.Join(dir, "review"))

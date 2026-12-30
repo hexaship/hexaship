@@ -83,6 +83,7 @@ var helps = map[string]commandHelp{
 	"check": {"Verify your branch or a pull request", `Usage: hexaship check [--no-post]
        hexaship check <pr-number> [--no-post]
        hexaship check --branch <name> [--no-post]
+       hexaship check --since <date>
 
 Tests and reviews one version and prints a receipt: what passed, what failed, and what nobody checked. With no
 argument it checks the branch you are on, as GitHub has it, so push first. The build and tests run in locked boxes with
@@ -93,15 +94,22 @@ the next check rewrites. It is written as the GitHub login you chose (` + "`hexa
 Inside a Hexaship agent, or when the check could not finish, nothing is posted. Only branches of this repo are
 checked, not forks.
 
+With --since it checks everything merged into the main branch from that date on: the main branch as it is now, against
+how it was before that date, as one change, with the check settings it had then. One receipt names the pull requests
+covered, what passed, what failed, what was not checked and the risk. It is only printed: nothing is merged, pushed or
+posted to GitHub. A pull request that should be in it and could not be checked makes it fail. More than 100 merged pull
+requests are refused: choose a later date. A large range may be too big to review, and then it does not pass.
+
 Options:
   --branch <name>  check this branch on GitHub instead of the one you are on
+  --since <date>   check everything merged since a date (2026-12-01) or a time (2026-12-01T09:00:00+08:00)
   --no-post        only print the receipt
 
 It exits 0 when what was checked passed, 1 when it did not or could not be checked.
 
 Examples:
-  hexaship check
   hexaship check 12 --no-post
+  hexaship check --since 2026-12-01
 `},
 	"setup": {"Set up this computer and your repo", `Usage: hexaship setup [--build-image]
 

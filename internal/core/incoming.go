@@ -45,6 +45,17 @@ type IncomingPR struct {
 	CI string `json:"ci,omitempty"`
 }
 
+// MergedPull is a pull request GitHub says was merged, into any branch.
+type MergedPull struct {
+	Number   int
+	Title    string
+	Body     string
+	Base     string // the branch it was merged into
+	Commit   string // the commit its merge made there; empty when GitHub names none
+	URL      string
+	MergedAt time.Time
+}
+
 const (
 	CIPassed  = "passed"
 	CIFailed  = "failed"
