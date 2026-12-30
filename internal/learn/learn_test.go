@@ -409,3 +409,26 @@ func TestAFilterAfterDashesStays(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestNoTest(t *testing.T) {
+	for line, none := range map[string]bool{
+		"":                                    true,
+		"npm ci && npm run build":             true,
+		"(cd web && pnpm install)":            true,
+		"pnpm turbo run build test":           false,
+		"npm ci && ./run-tests.sh":            false,
+		"go build ./... && go test ./...":     false,
+		"./gradlew build":                     false,
+		"mvn package":                         false,
+		"pnpm build && node --test test/*.js": false,
+	} {
+		if NoTest(line) != none {
+			t.Errorf("%q: %v", line, !none)
+		}
+	}
+	// A line made only of what the repo's files say is not the agent's.
+	l := Read(monorepo(steps("pnpm install", "pnpm turbo run build"), ""), "main")
+	if got := l.Sources(core.Profile{Test: "pnpm install && pnpm turbo run build"}); got[Test] == FromAgent {
+		t.Error(got)
+	}
+}

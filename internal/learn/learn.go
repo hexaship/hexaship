@@ -537,6 +537,36 @@ func (l Learned) byHand(c call) bool {
 	return !same(l.repo.root.script(c.verb)) && !slices.ContainsFunc(list, func(x Command) bool { return x.CI && x.Dir == "" && same(x.Text) })
 }
 
+// NoTest says nothing in the line is a test: it is empty, or all it does is install and build. A command that is not
+// understood may be one, and so may a Maven or Gradle build, which runs the tests.
+func NoTest(line string) bool {
+	parts, _ := split(line, "")
+	for _, p := range parts {
+		found := understand(p)
+		if len(found) == 0 || slices.ContainsFunc(found, func(c call) bool {
+			return c.verb == Test || strings.HasPrefix(c.tool, "mvn") || strings.HasPrefix(c.tool, "gradle")
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// OnlyLearned says every command in the line is one read from the repo's files, so none of it is the agent's own.
+func (l Learned) OnlyLearned(line string) bool {
+	all := slices.Concat(l.Install, l.Build, l.Test)
+	parts, _ := split(line, "")
+	for _, p := range parts {
+		if !slices.ContainsFunc(all, func(c Command) bool {
+			want, _ := split(c.Text, "")
+			return len(want) == 1 && p.dir == c.Dir && p.text == want[0].text
+		}) {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
 // FromAgent is the source of a command that no file of the repo gave.
 const FromAgent = "the agent, from the repo's files"
 
@@ -549,7 +579,7 @@ func (l Learned) Sources(p core.Profile) map[string]string {
 	out := map[string]string{}
 	build, note := p.Build, ""
 	if BuildsWithTests(p) {
-		build, note = p.Test, " (run before the tests: the app starts from its source)"
+		build, note = p.Test, " (the app starts from its source: the build runs as part of the tests line, so a build failure shows as a test failure)"
 	}
 	for _, s := range []struct {
 		verb string
@@ -568,7 +598,7 @@ func (l Learned) Sources(p core.Profile) map[string]string {
 			if s.verb == Build {
 				out[s.verb] += note
 			}
-		case s.verb != Install && s.line[0] != "" && (s.verb != Build || p.Build != ""):
+		case s.verb != Install && s.line[0] != "" && (s.verb != Build || p.Build != "") && !l.OnlyLearned(s.line[0]):
 			out[s.verb] = FromAgent
 		}
 	}

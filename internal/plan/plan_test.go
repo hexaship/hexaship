@@ -550,13 +550,13 @@ func TestProfileBuildsBeforeTheTestsForAnAppThatRunsFromSource(t *testing.T) {
 		if err != nil || p.Build != "" || p.Test != want || len(f.reqs) != len(replies) {
 			t.Fatalf("%+v %v", p, err)
 		}
-		if got := p.Sources["build"]; got != ci+" (run before the tests: the app starts from its source)" {
+		if got := p.Sources["build"]; got != ci+" (the app starts from its source: the build runs as part of the tests line, so a build failure shows as a test failure)" {
 			t.Fatal(got)
 		}
 		if p.Sources["test"] != ci || p.Sources["install"] != ci {
 			t.Fatal(p.Sources)
 		}
-		if len(replies) > 1 && !strings.Contains(f.reqs[1].Prompt, "put it in test, before the tests, leaving build empty") {
+		if len(replies) > 1 && !strings.Contains(f.reqs[1].Prompt, "put it, as written, in test before the tests, leaving build empty") {
 			t.Error(f.reqs[1].Prompt)
 		}
 	}
@@ -571,6 +571,29 @@ func TestProfileSaysAnAgentsFilterWasTakenOut(t *testing.T) {
 	f := &fake{replies: []core.AgentResult{answer("pnpm turbo run build --affected", "pnpm test")}}
 	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
 	if err != nil || p.Build != "pnpm turbo run build" || !strings.Contains(p.Sources["build"], "affected-only filter taken out") || strings.Contains(p.Sources["test"], "affected") {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// With no tests anywhere, a build is not made into a test line: the check would say tests passed when none ran.
+func TestProfileMakesNoTestsOutOfABuild(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	list[".github/workflows/ci.yml"] = "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: pnpm install --frozen-lockfile\n      - run: pnpm turbo run build\n"
+	commitFiles(t, clone, list)
+	for _, test := range []string{"", "pnpm install --frozen-lockfile && pnpm turbo run build"} {
+		b, _ := json.Marshal(map[string]any{"build": "", "start": "node apps/api/server.js", "test": test, "env": []any{}})
+		f := &fake{replies: []core.AgentResult{{JSON: b}}}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil || p.Build != "" || p.Test != "" || len(f.reqs) != 1 || len(p.Sources) != 0 {
+			t.Errorf("%q: %+v %v", test, p, err)
+		}
+	}
+	// A test of the agent's own is one: the build goes in front, and CI's is never called the agent's.
+	b := json.RawMessage(`{"build":"","start":"node apps/api/server.js","test":"node check.js","env":[]}`)
+	f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Test != "pnpm install --frozen-lockfile && pnpm turbo run build && node check.js" || !strings.HasPrefix(p.Sources["build"], ".github/workflows/ci.yml (") {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

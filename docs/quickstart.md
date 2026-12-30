@@ -94,7 +94,7 @@ The settings are proposed from your main branch, and `init` says where each comm
 - Where CI does not say, `package.json` scripts, `turbo.json` and the `Makefile` do. The lockfile says whether npm, pnpm, yarn or bun installs.
 - In a monorepo (pnpm, npm or yarn workspaces, `go.work`, a Cargo workspace) every package is built and tested. A filter to one app is dropped unless your CI reaches the other packages another way. The packages are listed with the proposal.
 - A command CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repo, because a box has the files and no git history. The source line says so.
-- If your app has a start command and the agent's build leaves out CI's, CI's is put before it, and both are named as the source.
+- If your app has a start command and the agent's build leaves out CI's, CI's is put before it, and both are named as the source. For an app that starts from its source (no build command), CI's build goes in front of the tests instead: the build runs as part of the tests line, so a build failure shows as a test failure. With no tests it is left out, so that a build is never reported as tests that passed.
 
 This is read line by line, not run, so check it before you use it. A command that only GitHub can fill in (`${{ ... }}`) is not taken. A `.hexaship.json` you have in the folder and have not committed is used only if you say yes when `init` shows it to you at a terminal.
 
