@@ -22,12 +22,16 @@ func needPodman(t testing.TB) {
 	t.Helper()
 	// As boxtest.Need, which this package cannot import.
 	if err := Ready(context.Background()); err != nil {
-		if os.Getenv("HEXASHIP_REQUIRE_BOX") != "" || os.Getenv("HEXASHIP_REQUIRE_BOXES") != "" {
+		if boxRequired() {
 			t.Fatal(err)
 			return
 		}
 		t.Skip(err)
 	}
+}
+
+func boxRequired() bool {
+	return os.Getenv("HEXASHIP_REQUIRE_BOX") != "" || os.Getenv("HEXASHIP_REQUIRE_BOXES") != ""
 }
 
 // run runs a shell script in a box and returns its output and exit code.
