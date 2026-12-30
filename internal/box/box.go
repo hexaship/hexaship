@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 // DefaultImage is built from build/box/Containerfile.
@@ -545,8 +546,22 @@ func makeBox(ctx context.Context, name string, args []string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return fmt.Errorf("box: podman create: %s", out)
+	return &NotMade{Step: "create", Said: out}
 }
+
+// NotMade is podman failing to make or start a box: nothing ran in it. Said is what podman said, nothing a box printed.
+type NotMade struct{ Step, Said string }
+
+// Error is plain words and what to do for the causes known, and podman's own line; else all of what podman said.
+func (e *NotMade) Error() string {
+	if _, text, ok := explain.PodmanSaid(e.Said); ok {
+		return text + " podman said: " + explain.Quote(e.Said)
+	}
+	return "box: podman " + e.Step + ": " + e.Said
+}
+
+// PodmanOutput is what podman said, for package explain.
+func (e *NotMade) PodmanOutput() string { return e.Said }
 
 // Prepare does ahead of the first job the one slow thing podman does the first time it makes a box from the image: it
 // re-owns the whole image for the person's user (minutes on a small machine) and keeps that copy with the image for every
@@ -602,7 +617,7 @@ func Start(ctx context.Context, s Spec) (*Box, error) {
 	}
 	if out, err := podman(p.ctx, "start", p.name); err != nil {
 		p.cleanup()
-		return nil, fmt.Errorf("box: podman start: %s", out)
+		return nil, &NotMade{Step: "start", Said: out}
 	}
 	return &Box{Name: p.name, cleanup: p.cleanup}, nil
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -169,9 +169,13 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		}
 	}
 	out.reason = fmt.Sprintf("The final version did not pass our checks (%d failed, %d not tested).", cr.Failed, cr.NotTested)
-	if len(out.findings) > 0 {
+	switch {
+	case cr.Why != nil: // Hexaship's own words for it; what the command printed stays in the findings and the log
+		out.reason += " " + cr.Why.String()
+	case len(out.findings) > 0:
 		out.reason += " " + sentence(out.findings[0].Text)
-	} else {
+	}
+	if len(out.findings) == 0 {
 		out.findings = []core.Finding{{ID: "c1", Step: "test", Severity: "error", Text: out.reason}}
 	}
 	// With nothing built, started or tested it is the machine or the setup, which the builder cannot mend.
@@ -196,14 +200,20 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	}
 	// The box ran out of something, or could not be made as the repo asks: the builder cannot mend that by changing the code,
 	// so say what happened and stop.
-	why := boxLimit(seen)
+	why := explain.BoxLimit(seen)
 	if cr.OutOfMemory != "" { // the check saw the kernel do it: no guessing from the output
 		why = cr.OutOfMemory + " This is a limit of the box the checks run in, so it was not sent back to the builder."
 	}
 	if cr.Blocked != "" { // nothing ran, the browser checks included, and the change has no say in it
 		why = cr.Blocked + " This comes from the main branch and this computer, not from the change, so it was not sent back to the builder."
 	}
+	if cr.Why != nil && cr.Why.Box { // the box was never made: podman's words about that are not a limit met inside it
+		why = cr.Why.Text + " This is about the box on this computer, not the change, so it was not sent back to the builder."
+	}
 	if why != "" {
+		if cr.Why != nil && cr.Why.Log != "" {
+			why += " " + cr.Why.Where()
+		}
 		out.fixable = false
 		out.reason = why
 		// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry
@@ -217,64 +227,4 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		out.logs = nil
 	}
 	return out, nil
-}
-
-var (
-	// Error-shaped only: a passing test named after ENOSPC, a file called ENOSPC.ts or a missing watched path is not the box.
-	watchersOut = regexp.MustCompile(`(?i)file watchers reached|(?:OS file|inotify) watch limit reached|inotify_add_watch[^\n]*(?:ENOSPC|no space left)|(?:ENOSPC|no space left)[^\n]*inotify_add_watch`)
-	diskOut     = regexp.MustCompile(`(?i:no space left on device)|code: ?['"]ENOSPC['"]|errno:? ?-28\b|os error 28\b`)
-	// A write refused on a folder the box mounts, the folder itself (rmdir or rename of /out, say): no change to the code mends
-	// that. A read-only write anywhere else (the root, a file under /work while the app runs) the builder can move to /tmp,
-	// the home folder or $OUT, so it still goes back to the builder. Node, coreutils, Go, Python and Rust spell the error
-	// differently; the mount point must be the whole path, quoted or ending the line, on the same line as the error.
-	readOnlyOut = regexp.MustCompile(`(?i)(?:EROFS: read-only file system|code: ?['"]EROFS['"]|[:\]] read-only file system|read-only file system \(os error 30\))`)
-	mountRoot   = regexp.MustCompile(`(?:^|[\s'"(:=])(/work|/cache|/out)(?:['"),:]|\s|$)`)
-	// the folders of a box, the only paths named back to the person: never text the build printed
-	boxFolder = regexp.MustCompile(`(?:^|[\s'"(:=])(/home/hexaship|/tmp|/cache|/work|/out)(?:/|\b)`)
-)
-
-// boxLimit says in plain words what the check's box ran out of, or returns "" when the output shows no such thing. It is only
-// asked about a check that already failed. What is named comes from this list, not from the build's own words.
-func boxLimit(out string) string {
-	const note = " This is a limit of the box the checks run in, not a mistake in the change, so it was not sent back to the builder."
-	if watchersOut.MatchString(out) {
-		return "The checks stopped because the box ran out of file watchers: a tool in the build tried to watch more files than this " +
-			"computer allows (fs.inotify.max_user_watches; a retry hits the same limit until it is raised)." + note
-	}
-	for _, loc := range readOnlyOut.FindAllStringIndex(out, -1) {
-		if m := mountRoot.FindStringSubmatch(lineAt(out, loc[0])); m != nil {
-			what := map[string]string{"/work": "project folder", "/cache": "package cache", "/out": "build output folder"}[m[1]]
-			return "The checks stopped because the build tried to remove or replace the " + what + " (" + m[1] + ") itself. The box " +
-				"mounts that folder, so it can be written into but not removed or replaced. This is a limit of the box the checks run " +
-				"in, not a mistake in the change, so it was not sent back to the builder."
-		}
-	}
-	loc := diskOut.FindStringIndex(out)
-	if loc == nil {
-		return ""
-	}
-	line := lineAt(out, loc[0])
-	where := "its temporary folders (the home folder and /tmp hold 512 MB each, and are emptied after every run)"
-	if m := boxFolder.FindStringSubmatch(line); m != nil {
-		switch m[1] {
-		case "/home/hexaship":
-			where = "its home folder (512 MB, emptied after every run)"
-		case "/tmp":
-			where = "its /tmp folder (512 MB, emptied after every run)"
-		case "/cache":
-			where = "its package cache"
-		default:
-			where = "the project folder of the check on this machine"
-		}
-	}
-	return "The checks stopped because the box ran out of disk space in " + where + "." + note
-}
-
-// lineAt is the whole line of out that holds byte i.
-func lineAt(out string, i int) string {
-	line := out[strings.LastIndex(out[:i], "\n")+1:]
-	if j := strings.Index(line, "\n"); j >= 0 {
-		line = line[:j]
-	}
-	return line
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/boxsize"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
@@ -64,6 +65,9 @@ type Result struct {
 	// Blocked says why nothing could be run at all, when no change to the code would mend it: the Node the main branch
 	// asks for cannot be had.
 	Blocked string `json:"blocked,omitempty"`
+	// Why says in plain words what stopped the build or the tests, or kept boxes from running, and what to do (package
+	// explain).
+	Why *explain.Failure `json:"why,omitempty"`
 }
 
 type step struct {
@@ -132,11 +136,11 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// reason turns command output into one short plain line.
-func (t *tail) reason(what string) string {
+// last is the end of what a command printed, as one short line with nothing in it that could steer a terminal.
+func (t *tail) last() string {
 	var keep []string
 	for _, l := range strings.Split(string(t.b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
+		if l = strings.TrimSpace(explain.Clean(l)); l != "" {
 			keep = append(keep, l)
 		}
 	}
@@ -145,12 +149,17 @@ func (t *tail) reason(what string) string {
 	}
 	s := strings.Join(keep, " | ")
 	if len(s) > 240 {
-		s = s[len(s)-240:]
+		s = strings.ToValidUTF8(s[len(s)-240:], "")
 	}
-	if s == "" {
-		return what + " failed"
+	return s
+}
+
+// reason turns command output into one short plain line.
+func (t *tail) reason(what string) string {
+	if s := t.last(); s != "" {
+		return what + " failed: " + s
 	}
-	return what + " failed: " + s
+	return what + " failed"
 }
 
 type runner struct {
@@ -239,6 +248,8 @@ func (r *runner) run(ctx context.Context) int {
 		return 2
 	}
 	if err := ready(ctx); err != nil {
+		why := explain.NotReady(err)
+		r.res.Why = &why
 		r.line("not_tested", "everything", err.Error())
 		return 2
 	}
@@ -282,7 +293,7 @@ func (r *runner) run(ctx context.Context) int {
 	}
 	if p.Build != "" {
 		r.stage(ctx, "build", &r.res.Build, p.Build)
-		if r.res.Build == "failed" {
+		if r.res.Build == "failed" || r.res.Why != nil && r.res.Why.Box {
 			for _, s := range cs.Scenarios {
 				r.line("not_tested", s.Name, "the app did not build")
 				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: "the app did not build"})
@@ -377,6 +388,9 @@ const (
 
 // image is the box image; empty means box.DefaultImage. Only tests change it.
 var image string
+
+// freeDisk asks how full this computer is, after a failure. Only tests change it.
+var freeDisk = box.FreeDiskMB
 
 func ready(ctx context.Context) error {
 	if image == "" {
@@ -481,13 +495,14 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	mounts, script := r.withNode(append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
 		strings.ReplaceAll(cmdline, "{out}", outPath))
 	boxName := box.NamePrefix + randHex(6)
-	oom, killed := false, false
+	oom := false
 	cmd, done, err := box.Command(ctx, box.Spec{
 		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: r.memory, CPUs: 4,
 		Name: boxName, Keep: true, // asked about below, before done removes it
 		Mounts: mounts,
 		Cmd:    []string{"sh", "-c", script},
 	})
+	notMade := err
 	if err == nil {
 		defer done()
 		cmd.Stdout, cmd.Stderr = t, t
@@ -502,15 +517,14 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 			// Only podman knows that the kernel ran out: a tool may report a killed part of its own with any code. 137 alone
 			// says something was killed, not why, so it stays an ordinary failure with a hint.
 			oom = box.OOMKilled(ctx, boxName)
-			var exit *exec.ExitError
-			killed = !oom && errors.As(err, &exit) && exit.ExitCode() == 137
 		}
 	}
+	logFile := filepath.Join(r.dir, name+".log")
 	log := t.b
 	if r.nodeNote != "" { // at the top, so it is never taken for the command's last words
 		log = append([]byte(r.nodeNote+"\n"), log...)
 	}
-	os.WriteFile(filepath.Join(r.dir, name+".log"), log, 0o600)
+	os.WriteFile(logFile, log, 0o600)
 	switch {
 	case err == nil:
 		*into = "passed"
@@ -518,17 +532,31 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	case ctx.Err() != nil:
 		*into = "not_tested"
 		r.line("not_tested", name, "ran out of time")
-	case oom:
-		*into = "failed"
-		r.res.OutOfMemory = boxsize.OutOfMemory(name, r.memory, r.free)
-		r.line("failed", name, r.res.OutOfMemory)
+	case notMade != nil: // nothing ran, so there is no output and nothing for the change to mend
+		*into = "not_tested"
+		why := explain.NotMade(name, notMade)
+		r.res.Why = &why
+		r.line("not_tested", name, why.String())
 	default:
 		*into = "failed"
-		why := t.reason(name)
-		if killed {
-			why += "; killed (exit 137); if this was memory, raise " + boxsize.Setting
+		f := explain.Facts{Stage: name, Node: r.nodeNote, Output: string(t.b), Log: logFile}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			f.Exit = exit.ExitCode()
 		}
-		r.line("failed", name, why)
+		if oom {
+			r.res.OutOfMemory = boxsize.OutOfMemory(name, r.memory, r.free)
+			f.OutOfMemory = r.res.OutOfMemory
+		} else {
+			f.FreeDiskMB, f.DiskKnown = freeDisk(ctx, r.src)
+		}
+		why := explain.Stage(f)
+		r.res.Why = &why
+		said := why.String()
+		if last := t.last(); last != "" && !oom { // the command's own words come last, and are named as such
+			said += " The output ended: " + last
+		}
+		r.line("failed", name, said)
 	}
 }
 
@@ -654,6 +682,10 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 		Cmd:    []string{"sh", "-c", start},
 	})
 	if err != nil {
+		var nm *box.NotMade
+		if errors.As(err, &nm) {
+			return "not_tested", "the app could not be started in a box: " + explain.Quote(nm.Error()), ""
+		}
 		return "not_tested", "the app stopped right after starting", ""
 	}
 	defer app.Stop()

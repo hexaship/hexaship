@@ -76,6 +76,15 @@ func inBox(ctx context.Context, self, dir, src, sha string, p core.Profile) Test
 			break
 		}
 	}
+	if why := res.Why; why != nil {
+		if where := why.Where(); where != "" { // the repo check removes the folder, and the drive names the log itself
+			run.Reason = strings.ReplaceAll(run.Reason, " "+where, "")
+		}
+		// The box was never made: that is not the tests running out of time. An app's box comes after the tests ran.
+		if why.Box && why.Stage != "app" {
+			run.Tests = "none"
+		}
+	}
 	return run
 }
 

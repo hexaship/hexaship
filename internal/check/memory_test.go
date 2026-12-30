@@ -96,7 +96,7 @@ func TestKilledWithoutOOMIsAnOrdinaryFailure(t *testing.T) {
 	stub(t, 137, "false")
 	r, out := stageOnce(t)
 	if r.res.OutOfMemory != "" || r.res.Build != "failed" || r.res.Failed != 1 ||
-		!strings.Contains(out.String(), "FAIL  build: build failed; killed (exit 137); if this was memory, raise check.memory_mb") {
+		!strings.Contains(out.String(), "FAIL  build: The build was killed (exit 137). If this was memory, raise it with `hexaship settings check.memory_mb <MB>`.") {
 		t.Fatalf("%+v\n%s", r.res, out)
 	}
 }
