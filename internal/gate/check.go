@@ -276,7 +276,7 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		if cr.Why != nil && cr.Why.Log != "" {
 			why += " " + cr.Why.Where()
 		}
-		out.stopForBox(why)
+		out.stopForBox(strings.Join(append([]string{why}, s.hostNotes(cr.BlockedHosts)...), " "))
 	} else {
 		s.blockedHosts(&out, cr.BlockedHosts)
 	}
@@ -298,6 +298,34 @@ func (c *checked) stopForBox(why string) {
 	c.logs = nil
 }
 
+// offerHosts reads what was decided about hosts for the job's repo, and offers on the job's page each host in list that is
+// not allowed.
+func (s *session) offerHosts(list []check.Blocked) (core.Hosts, error) {
+	known, err := core.ReadHosts(s.r.Job.Remote)
+	for _, b := range list {
+		if !slices.Contains(known.Allowed, b.Host) {
+			s.res.AskedHosts = append(s.res.AskedHosts, b.Host)
+		}
+	}
+	return known, err
+}
+
+// hostNotes is the word on each refused host when the job stops for the box. That stop wins, but it may repeat, so the person
+// hears of the host now. None is recorded as asked: the question still comes on a later run.
+func (s *session) hostNotes(list []check.Blocked) (notes []string) {
+	if len(list) == 0 {
+		return nil
+	}
+	known, err := s.offerHosts(list)
+	if err != nil {
+		notes = append(notes, sentence(err.Error()))
+	}
+	for _, b := range list {
+		notes = append(notes, check.Note(s.r.Job.Remote, b, slices.Contains(known.Allowed, b.Host)))
+	}
+	return notes
+}
+
 // blockedHosts handles hosts a failed build or test asked for and was not given. Only a person can allow one, so the first
 // time a host comes up for a repo the job stops and asks. After that it is only mentioned, and the failure goes to the
 // builder as any other: a tool that reaches for a host it can do without must not stop every job.
@@ -306,7 +334,7 @@ func (s *session) blockedHosts(out *checked, list []check.Blocked) {
 		return
 	}
 	repo := s.r.Job.Remote
-	known, err := core.ReadHosts(repo)
+	known, err := s.offerHosts(list)
 	if err != nil {
 		out.reason += " " + sentence(err.Error())
 	}
@@ -314,9 +342,6 @@ func (s *session) blockedHosts(out *checked, list []check.Blocked) {
 	var notes []string
 	for _, b := range list {
 		allowed := slices.Contains(known.Allowed, b.Host)
-		if !allowed {
-			s.res.AskedHosts = append(s.res.AskedHosts, b.Host)
-		}
 		if err == nil && !allowed && !slices.Contains(known.Asked, b.Host) {
 			ask = append(ask, b)
 			continue

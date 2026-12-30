@@ -70,7 +70,7 @@ type Result struct {
 	// Why says in plain words what stopped the build or the tests, or kept boxes from running, and what to do (package
 	// explain).
 	Why *explain.Failure `json:"why,omitempty"`
-	// Blocked are the hosts a build or tests that did not pass asked for and were not given (blocked.go).
+	// BlockedHosts are the hosts a build or tests that did not pass asked for and were not given (blocked.go).
 	BlockedHosts []Blocked `json:"blocked_hosts,omitempty"`
 }
 
