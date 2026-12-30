@@ -18,6 +18,8 @@ const (
 	BlockEnd   = "<!-- /hexaship lines -->"
 	// LeftOut replaces a line in Hexaship's own text that only a person may write.
 	LeftOut = "(left out: a line only the repo's owner may write)"
+	// LeftOutRead replaces one that the repo's checks would read: such a line counts only from the block, once checked.
+	LeftOutRead = "(left out: a line the repo's checks read)"
 )
 
 // breaks are the characters some readers take as the end of a line.
@@ -169,24 +171,70 @@ func Block(body string) []core.PRLine {
 	return out
 }
 
-// Sanitize cuts every line only a person may write out of text Hexaship wrote, wherever it sits (a quoted request included):
-// such a line in Hexaship's text would read as the person's. It says whether it cut one.
+// Sanitize cuts out of text Hexaship wrote every line only a person may write, wherever it sits (a quoted request
+// included): such a line in Hexaship's text would read as the person's. A line the repo's checks read is cut too: from that
+// text it would count without having passed Lines. It says whether it cut one.
 func Sanitize(r core.RepoRules, text string) (string, bool) {
 	lines := strings.Split(breaks.Replace(text), "\n")
 	cut := false
 	for i, l := range lines {
-		if m := lineKeyRe.FindStringSubmatch(strip(l)); m != nil && IsOwnerKey(r, m[1]) {
+		m := lineKeyRe.FindStringSubmatch(strip(l))
+		switch {
+		case m == nil:
+		case IsOwnerKey(r, m[1]):
 			lines[i], cut = LeftOut, true
+		case isRead(r, m[1]):
+			lines[i], cut = LeftOutRead, true
 		}
 	}
 	return strings.Join(lines, "\n"), cut
 }
 
-// Added says line is one a person may have added by hand to a description: a line only they may write, or one the repo's
-// checks read.
-func Added(r core.RepoRules, line string) bool {
+// isRead says the repo's checks read a line with this key.
+func isRead(r core.RepoRules, key string) bool {
+	return slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, key) })
+}
+
+// OwnerLine says line is one only a person may write. Hexaship never writes one, so wherever it is, a person put it there.
+func OwnerLine(r core.RepoRules, line string) bool {
 	m := lineKeyRe.FindStringSubmatch(strip(line))
-	return m != nil && (IsOwnerKey(r, m[1]) || slices.ContainsFunc(r.Body, func(b core.BodyRule) bool { return strings.EqualFold(b.Key, m[1]) }))
+	return m != nil && IsOwnerKey(r, m[1])
+}
+
+// trailers are owner keys that credit or certify and approve nothing, unless the repo's checks read them.
+var trailers = []string{"co-authored-by", "signed-off-by"}
+
+var hexRe = regexp.MustCompile(`[0-9a-fA-F]{7,}`)
+
+// Stale is the lines of body that only a person may write and whose key has no line naming head: each may be left from an
+// earlier version. One line for each key, in order.
+func Stale(r core.RepoRules, body, head string) []string {
+	var keys []string
+	first, current := map[string]string{}, map[string]bool{}
+	for _, l := range strings.Split(breaks.Replace(body), "\n") {
+		m := lineKeyRe.FindStringSubmatch(strip(l))
+		if m == nil || !IsOwnerKey(r, m[1]) || !isRead(r, m[1]) && slices.Contains(trailers, strings.ToLower(m[1])) {
+			continue
+		}
+		_, v, _ := strings.Cut(l, ":")
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		k := strings.ToLower(m[1])
+		if _, ok := first[k]; !ok {
+			first[k], keys = strings.TrimSpace(l), append(keys, k)
+		}
+		if slices.ContainsFunc(hexRe.FindAllString(v, -1), func(h string) bool { return strings.HasPrefix(head, strings.ToLower(h)) }) {
+			current[k] = true
+		}
+	}
+	var out []string
+	for _, k := range keys {
+		if !current[k] {
+			out = append(out, first[k])
+		}
+	}
+	return out
 }
 
 // Unwritten is the lines whose key has no filled-in line yet in text, which is what people wrote: theirs stands, and
@@ -205,10 +253,12 @@ func Unwritten(text string, lines []core.PRLine) []core.PRLine {
 
 // Ask is one line the person, not Hexaship, has to put in the description.
 type Ask struct {
-	Line  string   // filled in: "Approved-by: @maintainer <full sha>"
-	Owner string   // the login that must write it
-	Paths []string // the changed files that need it (at most a few)
-	Rule  string   // where the repo says so
+	Line string // filled in: "Approved-by: @maintainer <full sha>"
+	// Versioned says the line names the version it is for. Without that, a line written for an earlier version reads the same.
+	Versioned bool
+	Owner     string   // the login that must write it
+	Paths     []string // the changed files that need it (at most a few)
+	Rule      string   // where the repo says so
 }
 
 // OwnerAsks lists the lines only a person may write that this change needs, filled in for head: for each owner rule tied
@@ -252,7 +302,8 @@ func OwnerAsks(r core.RepoRules, files []string, head string, needed ...string) 
 			if strings.Contains(o, "/") { // a team cannot write a line; one of its members writes it with their own login
 				who = "<your login>"
 			}
-			out = append(out, Ask{Line: b.Key + ": " + fill(form(b), who, head), Owner: o, Paths: paths, Rule: b.Source})
+			out = append(out, Ask{Line: b.Key + ": " + fill(form(b), who, head), Versioned: shaSlotRe.MatchString(form(b)),
+				Owner: o, Paths: paths, Rule: b.Source})
 		}
 	}
 	return out

@@ -48,6 +48,11 @@ func clean() *check.Result {
 
 // passes makes the gate pass and leave r as the check result (none when nil), with findings to show the person.
 func passes(t *testing.T, h *enginetest.H, r *check.Result, findings ...core.Finding) {
+	passesAt(t, h, "head1ab", r, findings...)
+}
+
+// passesAt is passes for the version head.
+func passesAt(t *testing.T, h *enginetest.H, head string, r *check.Result, findings ...core.Finding) {
 	h.Gate.On = func(_ context.Context, req core.GateRequest, _ func(string)) (core.GateResult, error) {
 		if r != nil {
 			b, _ := json.Marshal(r)
@@ -55,7 +60,7 @@ func passes(t *testing.T, h *enginetest.H, r *check.Result, findings ...core.Fin
 				t.Error(err)
 			}
 		}
-		return core.GateResult{Passed: true, Head: "head1ab", PR: 7, PRURL: "https://github.com/acme/app/pull/7", Findings: findings,
+		return core.GateResult{Passed: true, Head: head, PR: 7, PRURL: "https://github.com/acme/app/pull/7", Findings: findings,
 			Builder: "claude (claude-sonnet-5-6)", Reviewer: reviewedBy, Review: "passed"}, nil
 	}
 }

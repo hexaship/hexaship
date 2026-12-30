@@ -26,7 +26,7 @@ func version(at, check1, summary string, private bool) string {
 }
 
 func owner(line string) bool {
-	return strings.HasPrefix(line, "Approved-by:") || strings.HasPrefix(line, "Intent:")
+	return strings.HasPrefix(line, "Approved-by:")
 }
 
 const (
@@ -109,6 +109,15 @@ func TestKeepBareAndForeign(t *testing.T) {
 		if got := Keep(old, is, 0, owner); got != want {
 			t.Errorf("%q: got\n%q\nwant\n%q", old, got, want)
 		}
+	}
+}
+
+// A line typed between the marks is told from Hexaship's by the whole line, not by part of one.
+func TestKeepComparesWholeLines(t *testing.T) {
+	const typed = "Approved-by: @maintainer abc"
+	old := Section("x\n" + typed)
+	if got, want := Keep(old, "see "+typed+".bak", 0, owner), Section("see "+typed+".bak")+typed+"\n"; got != want {
+		t.Fatalf("%q", got)
 	}
 }
 

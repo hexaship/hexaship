@@ -156,6 +156,78 @@ func TestOwnersLineKept(t *testing.T) {
 	}
 }
 
+// The main branch of a repo whose approval line names no version.
+func unversionedMain(protects bool) func(string) error {
+	return func(dir string) error {
+		if err := os.MkdirAll(filepath.Join(dir, ".github"), 0o700); err != nil {
+			return err
+		}
+		note := "Say who looked."
+		if protects {
+			note = "A change to a protected path needs this."
+			if err := os.WriteFile(filepath.Join(dir, "PROTECTED"), []byte("src/widgets/**   @maintainer\n"), 0o600); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(filepath.Join(dir, ".github", "pull_request_template.md"), []byte(note+"\nApproved-by: @maintainer\n"), 0o600)
+	}
+}
+
+// An approval that names no version, written for one version, never lets Approve for me merge the next: it stays in the
+// description, and the person is asked to look again. So does one that names the earlier version.
+func TestStaleOwnerLineIsNotMerged(t *testing.T) {
+	const head2 = "0123456abcdef01234567890abcdef1234567890"
+	for name, c := range map[string]struct {
+		main func(string) error
+		line string
+		says string
+	}{
+		"protected, no version": {unversionedMain(true), "Approved-by: @maintainer", "Check that your Approved-by line still holds for version 0123456"},
+		"not protected":         {unversionedMain(false), "Approved-by: @maintainer", "Check that your Approved-by line in the pull request description still holds"},
+		"an earlier version":    {ruledMain, "Approved-by: @maintainer head1ab", "Only you can add this line"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := forMe(t)
+			h.Work.ExportFn, h.Work.Files = c.main, []string{"src/widgets/list.js"}
+			if name == "an earlier version" {
+				h.Work.Files = []string{"app.config.js"}
+			}
+			h.GH.Files = h.Work.Files
+			h.Agents.On = func(_ context.Context, r core.AgentRequest) (core.AgentResult, error) {
+				if isLinesAsk(r) {
+					return core.AgentResult{Text: `{"lines":[]}`}, nil
+				}
+				return core.AgentResult{Text: "done", SessionID: "sess1"}, nil
+			}
+			// Something else leaves the first version to the person, who then writes the line.
+			passes(t, h, clean(), core.Finding{Step: "review", Severity: "warning", Text: "look"})
+			j := advance(t, h, start(t, h).ID)
+			waits(t, h, j)
+			h.GH.Body = c.line + "\n\n" + h.GH.Body
+
+			second := clean()
+			second.Head = head2
+			h.GH.SetHead(head2)
+			passesAt(t, h, head2, second)
+			if _, err := h.Eng.Retry(ctx, j.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			j = advance(t, h, j.ID)
+			waits(t, h, j)
+			said := ""
+			for _, f := range j.Findings {
+				said += f.Text + "\n"
+			}
+			if len(j.Findings) != 1 || !strings.Contains(said, c.says) {
+				t.Fatalf("findings:\n%s\nreason %q", said, j.Reason)
+			}
+			if !strings.Contains(h.GH.Body, c.line+"\n") {
+				t.Fatalf("the person's line went:\n%s", h.GH.Body)
+			}
+		})
+	}
+}
+
 // A line a person wrote for a key Hexaship also writes is theirs: no second one is added, and a check that fails on it is
 // theirs to mend.
 func TestPersonsLineIsNotWrittenTwice(t *testing.T) {

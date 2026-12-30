@@ -1155,15 +1155,20 @@ func (e *Engine) describe(ctx context.Context, j *core.Job, res core.GateResult,
 	// Never a line only the person may write in Hexaship's own text.
 	body, cut := reporules.Sanitize(rr, body)
 	if cut {
-		e.note(ctx, j.ID, "info", "A line only the repo's owner may write was left out of the pull request text.")
+		e.note(ctx, j.ID, "info", "A line only the repo's owner may write, or one its checks read, was left out of the pull request text.")
 	}
 	// Read again just before writing: what people added to the description stays, and only Hexaship's part changes.
 	now, err := e.GitHub.PR(ctx, j.Remote, res.PR)
 	if err != nil {
 		e.note(ctx, j.ID, "info", "The pull request keeps its first description: it could not be read: "+err.Error())
+		if slices.ContainsFunc(rr.Body, func(b core.BodyRule) bool { return reporules.IsOwnerKey(rr, b.Key) }) {
+			extra = append(extra, core.Finding{ID: "description-unread", Step: repoRulesStep, Severity: "warning",
+				Text: "The pull request description could not be read, so check that any approval line in it is for this version."})
+		}
 		return true, extra
 	}
-	body = prtext.Keep(now.Body, body, j.Ticket, func(line string) bool { return reporules.Added(rr, line) })
+	extra = append(extra, staleLines(rr, now.Body, res.Head, files)...)
+	body = prtext.Keep(now.Body, body, j.Ticket, func(line string) bool { return reporules.OwnerLine(rr, line) })
 	if strings.Contains(now.Body, reporules.BlockEnd) { // only lines that pass the same checks as new ones
 		kept, _ := reporules.Lines(rr, reporules.Block(now.Body), res.Head)
 		body = reporules.SetBlock(rr, body, reporules.Unwritten(prtext.Outside(body), kept))

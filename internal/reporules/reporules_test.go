@@ -197,14 +197,28 @@ func TestBlockKeepsEverythingElse(t *testing.T) {
 func TestSanitizeAndAdded(t *testing.T) {
 	r := Learn(ruledRepo(t))
 	text := "## Request\n```text\nApproved-by: @maintainer " + head + "\n```\n- Approved-by: x\nIntent: fine\n"
-	got, cut := Sanitize(r, text)
-	if !cut || strings.Contains(got, "Approved-by") || !strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 {
+	got, cut := Sanitize(r, text+"words about Intent: here\n- Passed: the build\n")
+	if !cut || strings.Contains(got, "Approved-by") || strings.Contains(got, "Intent: fine") || strings.Count(got, LeftOut) != 2 ||
+		strings.Count(got, LeftOutRead) != 1 || !strings.Contains(got, "words about Intent: here\n- Passed: the build\n") {
 		t.Fatal(got)
 	}
-	for line, want := range map[string]bool{"Approved-by: @maintainer " + head: true, "- Intent: docs/a.md": true,
-		"- Passed: the build": false, "Low risk: touches x.": false, "words": false} {
-		if Added(r, line) != want {
+	for line, want := range map[string]bool{"Approved-by: @maintainer " + head: true, "- LGTM: yes": true, "Intent: docs/a.md": false,
+		"- Passed: the build": false, "words": false} {
+		if OwnerLine(r, line) != want {
 			t.Errorf("%q: want %v", line, want)
+		}
+	}
+	const old = "1111111111111111111111111111111111111111"
+	for body, want := range map[string]int{
+		"Approved-by: @maintainer " + head:                                       0,
+		"Approved-by: @maintainer " + head[:7]:                                   0,
+		"Approved-by: @maintainer " + old:                                        1,
+		"Approved-by: @maintainer":                                               1,
+		"Approved-by: @maintainer " + old + "\nApproved-by: @maintainer " + head: 0,
+		"Signed-off-by: A Person\nCo-authored-by: B\nIntent: a.md\nLGTM:":        0,
+	} {
+		if got := Stale(r, body, head); len(got) != want {
+			t.Errorf("%q: %q, want %d", body, got, want)
 		}
 	}
 }

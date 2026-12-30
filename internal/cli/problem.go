@@ -81,9 +81,13 @@ func (a *App) imageProblem(err error) (problem, bool) {
 			Alt:  []string{"Or see what else is off:  hexaship doctor"},
 		}, true
 	}
+	fix := "Fix:  check the internet works, then run:  hexaship setup"
+	if errors.Is(no.Why, box.ErrLimited) {
+		fix = "Fix:  wait a while, then run:  hexaship setup"
+	}
 	return problem{
 		What: "Can't download the box: " + no.Reason() + ".",
-		Fix:  []string{"Fix:  check the internet works, then run:  hexaship setup"},
+		Fix:  []string{fix},
 		Alt:  []string{buildAlt},
 	}, true
 }

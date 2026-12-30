@@ -379,6 +379,14 @@ func TestSetupErrorOffline(t *testing.T) {
 	wantProblem(t, out, "Can't download the box: ghcr.io could not be reached.", "Fix:  check the internet works", "Or build it here instead")
 }
 
+func TestSetupErrorRateLimited(t *testing.T) {
+	out, _ := errorRun(t, &box.NotBuilt{Why: box.ErrLimited})
+	wantProblem(t, out, "Can't download the box: ghcr.io is limiting downloads", "Fix:  wait a while, then run:  hexaship setup", "Or build it here instead")
+	if strings.Contains(out, "check the internet") {
+		t.Fatal(out)
+	}
+}
+
 func TestSetupErrorBuildFailed(t *testing.T) {
 	out, _ := errorRun(t, &box.BuildFailed{Err: errors.New("exit status 125"), Tail: []string{"E: Unable to locate package x"}})
 	// No build log file: its last lines are on the screen, so the cause is never lost.

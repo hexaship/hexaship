@@ -51,7 +51,7 @@ func section(lines []string) (start, end int) {
 }
 
 // Keep puts desc, Hexaship's new text, into old, the description as it is on GitHub now. ticket is the job's issue, or 0.
-// theirs says that a line found inside the part being replaced is one a person added there; it is kept below the part.
+// theirs says that a line found inside the part being replaced is one only a person writes; it is kept below the part.
 //
 // In a description with the marks, only what is between them changes. One from before the marks loses only the lines that
 // Hexaship's own template is known to have written; every other line stays, above or below the new part as it was.
@@ -61,11 +61,15 @@ func Keep(old, desc string, ticket int, theirs func(line string) bool) string {
 	start, end := section(lines)
 	if start >= 0 && end >= 0 {
 		out := append(slices.Clone(lines[:start]), mine...)
+		written := map[string]bool{}
+		for _, l := range strings.Split(desc, "\n") {
+			written[strings.TrimSpace(l)] = true
+		}
 		fenced := false
 		for _, l := range lines[start+1 : end] {
 			if strings.HasPrefix(strings.TrimSpace(l), "```") {
 				fenced = !fenced
-			} else if !fenced && theirs != nil && theirs(l) && !strings.Contains(desc, strings.TrimSpace(l)) {
+			} else if !fenced && theirs != nil && theirs(l) && !written[strings.TrimSpace(l)] {
 				out = append(out, l)
 			}
 		}

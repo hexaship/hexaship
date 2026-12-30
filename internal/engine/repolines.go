@@ -167,7 +167,8 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 			body = now.Body
 		}
 		for _, a := range reporules.OwnerAsks(r, files, head, needed...) {
-			if asked[a.Line] || strings.Contains(body, a.Line) {
+			// A line is taken as given only when it names this version.
+			if asked[a.Line] || a.Versioned && strings.Contains(body, a.Line) {
 				continue
 			}
 			asked[a.Line] = true
@@ -177,6 +178,13 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 			}
 			if strings.Contains(a.Owner, "/") {
 				why += "; a member of the team " + a.Owner + " writes it, with their own login"
+			}
+			key, _, _ := strings.Cut(a.Line, ":")
+			if !a.Versioned && hasLine(body, key) {
+				say(fmt.Sprintf("owner-line-%d", len(asked)), "Check that your "+key+" line still holds for version "+head[:min(7, len(head))]+
+					": the repo's rule in "+a.Rule+" names no version, so a line written for an earlier one reads the same. It is there because "+
+					why+". Hexaship leaves the merge to you.")
+				continue
 			}
 			say(fmt.Sprintf("owner-line-%d", len(asked)), "Only you can add this line to the pull request description, because "+why+
 				" (the repo's rule in "+a.Rule+"): "+a.Line+" . Hexaship never writes it.")
@@ -280,6 +288,30 @@ func (e *Engine) followRules(ctx context.Context, j *core.Job, r core.RepoRules,
 		e.note(ctx, j.ID, "info", "The required check "+checkNames([]string{fixable})[2:]+" failed on the description; Hexaship rewrote its lines from the check's own error.")
 		wrote, wroteAny = time.Now(), true
 	}
+}
+
+// hasLine says body holds a filled-in line with this key.
+func hasLine(body, key string) bool {
+	return len(reporules.Unwritten(body, []core.PRLine{{Key: key}})) == 0
+}
+
+// staleLines says, for each line only the person may write that does not name this version, to look at it again: Hexaship
+// keeps what people wrote when it checks again, so an earlier approval can still be there. Lines followRules asks for are
+// left to it.
+func staleLines(r core.RepoRules, body, head string, files []string) []core.Finding {
+	asks := reporules.OwnerAsks(r, files, head)
+	var out []core.Finding
+	for _, l := range reporules.Stale(r, body, head) {
+		key, _, _ := strings.Cut(l, ":")
+		key = strings.TrimLeft(key, "-*>`\"'#/ \t")
+		if slices.ContainsFunc(asks, func(a reporules.Ask) bool { k, _, _ := strings.Cut(a.Line, ":"); return strings.EqualFold(k, key) }) {
+			continue
+		}
+		out = append(out, core.Finding{ID: fmt.Sprintf("stale-line-%d", len(out)+1), Step: repoRulesStep, Severity: "warning",
+			Text: "Check that your " + key + " line in the pull request description still holds for version " + head[:min(7, len(head))] +
+				": it does not name that version, so it may be from an earlier one. Hexaship leaves the merge to you."})
+	}
+	return out
 }
 
 // keyed is keys as lines with no value.

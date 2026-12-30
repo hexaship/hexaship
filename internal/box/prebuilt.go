@@ -54,6 +54,8 @@ func (e *NotBuilt) Reason() string { return strings.TrimSuffix(e.Why.Error(), ".
 
 // What ghcr.io answers when it does not give the image.
 var (
+	// ErrLimited: the registry turns this network away for a while; waiting mends it.
+	ErrLimited = errors.New("ghcr.io is limiting downloads from this network for now")
 	errRefused = errors.New("ghcr.io refused the download")
 	errMissing = errors.New("ghcr.io has no such image")
 )
@@ -344,7 +346,7 @@ func pullError(said string, err error) error {
 	}
 	switch {
 	case has("toomanyrequests", "too many requests", "status code 429"):
-		return errors.New("ghcr.io is limiting downloads from this network for now")
+		return ErrLimited
 	case has("unauthorized", "denied", "403 forbidden", "authentication required", "invalid username/password"):
 		return errRefused
 	case has("digest") && has("does not match", "mismatch"):
