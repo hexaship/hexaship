@@ -200,8 +200,8 @@ type Package struct {
 
 // Needs is what a repository's default branch asks of the check boxes. The host reads it, never from the change.
 type Needs struct {
-	Node   NodeWant   `json:"node"`
-	Memory MemoryWant `json:"memory"`
+	Node      NodeWant   `json:"node"`
+	BoxMemory MemoryWant `json:"memory"`
 }
 
 // MemoryWant is the memory proposed for building and testing a repository, and what in it says so. MB is 0 when nothing does.

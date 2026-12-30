@@ -42,7 +42,7 @@ func (a *App) checkMemory(ctx context.Context, r repoChecks) string {
 		return ""
 	}
 	defer root.Close()
-	return boxsize.Line(check.ReadNeeds(root.FS()).Memory, core.ReadSettings().Check.MemoryMB, box.FreeMemoryMB(ctx))
+	return boxsize.Line(check.ReadNeeds(root.FS()).BoxMemory, core.ReadSettings().Check.MemoryMB, box.FreeMemoryMB(ctx))
 }
 
 // memorySetting shows or changes check.memory_mb.

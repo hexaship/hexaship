@@ -73,7 +73,7 @@ type step struct {
 
 // ReadNeeds is what the repository's files ask of the check boxes. files must be a copy of the default branch.
 func ReadNeeds(files fs.FS) core.Needs {
-	return core.Needs{Node: runtimes.ReadNode(files), Memory: boxsize.Propose(files)}
+	return core.Needs{Node: runtimes.ReadNode(files), BoxMemory: boxsize.Propose(files)}
 }
 
 // Prepare writes everything one check run needs into dir and returns the script the gate runs from inside a copy of the change.
@@ -312,7 +312,7 @@ func (r *runner) sizeBox(ctx context.Context) {
 	set := core.ReadSettings().Check.MemoryMB
 	r.free = box.FreeMemoryMB(ctx)
 	var why string
-	r.memory, why = boxsize.Limit(r.needs.Memory, set, r.free)
+	r.memory, why = boxsize.Limit(r.needs.BoxMemory, set, r.free)
 	if r.prof.Build != "" || r.prof.Test != "" {
 		fmt.Fprintf(r.w, "Memory for the build and tests: %d MB (%s)\n", r.memory, why)
 	}
