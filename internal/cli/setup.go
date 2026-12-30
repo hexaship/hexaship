@@ -181,8 +181,9 @@ var (
 		Reviewer: core.Role{Tool: "codex"}}
 )
 
-// askRoles asks who runs the jobs when Claude and Codex are both installed. Enter takes the default: the choice saved before,
-// else Claude throughout, reviewing on Opus 5.5 what it built on Sonnet 5.5. The older words claude, codex and both still work.
+// askRoles asks who runs the jobs when Claude and Codex are both installed. Enter keeps what runs today: the choice saved
+// before, else what a job gets when nobody chose, the models set in settings included, with Codex as the reviewer only when
+// it is signed in (without that it runs nothing). The older words claude, codex and both still work.
 func (a *App) askRoles(ctx context.Context) (core.Roles, error) {
 	presets := []core.Roles{core.DefaultRoles(), codexReview, codexAlone}
 	opts := []option{
@@ -191,19 +192,24 @@ func (a *App) askRoles(ctx context.Context) (core.Roles, error) {
 		{"codex", "Codex builds and checks its own work, signed in with your ChatGPT account"},
 		{"choose", "Choose the tool and model for each role yourself"},
 	}
-	def := 0
-	if saved, ok := core.ReadSettings().RolesFrom(); ok {
-		def = -1
-		for i, p := range presets {
-			if p.Equal(saved) || p.Equal(stripSouls(saved)) {
-				def = i
-			}
+	cur, saved := core.ReadSettings().RolesFrom()
+	if !saved {
+		have := []string{"claude"}
+		if agent.CodexSignedIn() == nil {
+			have = append(have, "codex")
 		}
-		if def < 0 { // a choice of their own: Enter keeps it
-			presets = append([]core.Roles{saved}, presets...)
-			opts = append([]option{{"keep", "Keep: " + rolesLine(saved)}}, opts...)
-			def = 0
+		cur, _ = core.ReadSettings().RolesFor(have)
+	}
+	def := -1
+	for i, p := range presets {
+		if p.Equal(cur) || p.Equal(stripSouls(cur)) {
+			def = i
 		}
+	}
+	if def < 0 { // a choice of their own, or their own models: Enter keeps it
+		presets = append([]core.Roles{cur}, presets...)
+		opts = append([]option{{"keep", "Keep: " + rolesLine(cur)}}, opts...)
+		def = 0
 	}
 	a.say("Coding agent: Claude and Codex are both installed. Who runs your jobs?", "Claude and Codex are both installed. Who runs your jobs?")
 	i, err := a.pick(ctx, "Who runs your jobs?", opts, def)
@@ -220,8 +226,7 @@ func (a *App) askRoles(ctx context.Context) (core.Roles, error) {
 		}
 		return p, nil
 	}
-	saved, _ := core.ReadSettings().RolesFrom()
-	return a.chooseRoles(ctx, saved)
+	return a.chooseRoles(ctx, cur)
 }
 
 // stripSouls is the roles with no instructions of their own: a preset with any instructions kept is still that preset.

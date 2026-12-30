@@ -430,3 +430,42 @@ func TestLearnWaitsForTheLock(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A file has one lock however its folders are spelled, the same before and after they are made, and a lock file that is a
+// link is not followed.
+func TestOneLockPerNotesFile(t *testing.T) {
+	_, repo := setup(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(repo, ".hexaship", "memory", "notes.md")
+	linked := filepath.Join(link, ".hexaship", "memory", "notes.md")
+	before := lockFile(linked)
+	if before != lockFile(real) {
+		t.Fatal("a linked and a real path have two locks")
+	}
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if lockFile(linked) != before || lockFile(real) != before {
+		t.Fatal("the lock changed once the folders were made")
+	}
+	if lockFile(real) == lockFile(filepath.Join(filepath.Dir(real), "person.md")) {
+		t.Fatal("two files share a lock")
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.MkdirAll(filepath.Dir(before), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, before); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := lock(real); err == nil {
+		release()
+		t.Fatal("a lock file that is a link was followed")
+	}
+	if _, err := os.Lstat(target); err == nil {
+		t.Fatal("the link's target was made")
+	}
+}

@@ -334,6 +334,29 @@ func Learn(p Place, kind, job, text string, person bool, now time.Time) error {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// lockFile is the lock for the notes file at path: one for the file, however the folders above it are spelled.
+func lockFile(path string) string {
+	sum := sha256.Sum256([]byte(filepath.Join(resolved(filepath.Dir(path)), filepath.Base(path))))
+	return filepath.Join(core.Home(), "locks", "notes-"+hex.EncodeToString(sum[:8])+".lock")
+}
+
+// resolved is dir with its links followed, as far as it is there: the folders still to be made are kept as written, so the
+// answer is the same before and after they are made.
+func resolved(dir string) string {
+	dir = filepath.Clean(dir)
+	rest := ""
+	for at := dir; ; {
+		if to, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(to, rest)
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			return dir
+		}
+		rest, at = filepath.Join(filepath.Base(at), rest), up
+	}
+}
+
 // lock waits for the one right to change the notes file at path, across processes, and returns how to give it back. Reading
 // and replacing a file both happen under it, so that neither a person's save nor another job's line is lost. The lock file is
 // in Home, never beside notes in a repo, where it could be committed or be a link.
@@ -342,8 +365,7 @@ func lock(path string) (release func(), err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, Problem{path, "could not be locked"}
 	}
-	sum := sha256.Sum256([]byte(filepath.Clean(path)))
-	f, err := os.OpenFile(filepath.Join(dir, "notes-"+hex.EncodeToString(sum[:8])+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(lockFile(path), os.O_CREATE|os.O_RDWR|noFollow, 0o600)
 	if err != nil {
 		return nil, Problem{path, "could not be locked"}
 	}

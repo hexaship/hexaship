@@ -81,8 +81,9 @@ func TestSetupAsksWhichAgentRunsJobs(t *testing.T) {
 		line           string
 		claude, codexL bool // on the Ready screen
 	}{
-		{"Enter is Claude throughout", "\n" + fakeToken + rest, login(chatGPTLogin), true, core.DefaultRoles(), core.AgentChoice{Builder: "claude"},
-			"Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5", true, false},
+		{"Enter keeps the Codex review that runs when nobody chose", "\n" + fakeToken + rest, login(chatGPTLogin), true,
+			core.Roles{Planner: sonnet, Builder: sonnet, Reviewer: codexRole}, core.AgentChoice{Builder: "claude", Reviewer: "codex"},
+			"Claude plans and builds on Sonnet 5.5; Codex reviews on its own default model", true, true},
 		{"Enter is Claude when codex is not signed in", "\n" + fakeToken + rest, login(""), true, core.DefaultRoles(), core.AgentChoice{Builder: "claude"},
 			"Claude plans and builds on Sonnet 5.5, reviews on Opus 5.5", true, false},
 		{"claude", "claude\n" + fakeToken + rest, login(chatGPTLogin), true, core.DefaultRoles(), core.AgentChoice{Builder: "claude"},
@@ -94,9 +95,9 @@ func TestSetupAsksWhichAgentRunsJobs(t *testing.T) {
 		{"by number", "2\n" + fakeToken + rest, login(chatGPTLogin), true, core.Roles{Planner: sonnet, Builder: sonnet, Reviewer: codexRole},
 			core.AgentChoice{Builder: "claude", Reviewer: "codex"}, "Codex reviews", true, true},
 		// each role: planner codex on its default, builder Claude kept on Sonnet, reviewer Claude on Opus
-		{"each role", "choose\ncodex\n\n\n\n\n\n\n\n\n" + fakeToken + rest, login(chatGPTLogin), true, core.Roles{Planner: codexRole, Builder: sonnet, Reviewer: opus},
+		{"each role", "choose\ncodex\n\n\n\n\n\nclaude\n2\n\n" + fakeToken + rest, login(chatGPTLogin), true, core.Roles{Planner: codexRole, Builder: sonnet, Reviewer: opus},
 			core.AgentChoice{Builder: "claude"}, "Codex plans on its own default model; Claude builds on Sonnet 5.5, reviews on Opus 5.5", true, true},
-		{"a model typed in", "4\n\n\n\n\n\n\n\n5\nclaude-opus-5-6\n\n" + fakeToken + rest, login(chatGPTLogin), true,
+		{"a model typed in", "4\n\n\n\n\n\n\nclaude\n5\nclaude-opus-5-6\n\n" + fakeToken + rest, login(chatGPTLogin), true,
 			core.Roles{Planner: sonnet, Builder: sonnet, Reviewer: core.Role{Tool: "claude", Model: "claude-opus-5-6"}},
 			core.AgentChoice{Builder: "claude"}, "reviews on claude-opus-5-6", true, false},
 	} {
@@ -106,8 +107,12 @@ func TestSetupAsksWhichAgentRunsJobs(t *testing.T) {
 			s.code(0, "setup")
 			s.noSecrets()
 			out := s.out.String()
+			def := "1" // Claude for all three; with Codex signed in, Codex reviews, as a job would have it
+			if *c.codex == chatGPTLogin {
+				def = "2"
+			}
 			if !strings.Contains(s.errb.String(), "Who runs your jobs?") || !strings.Contains(s.errb.String(), "(recommended)") ||
-				!strings.Contains(s.errb.String(), "Type a number or press Enter for 1: ") {
+				!strings.Contains(s.errb.String(), "Type a number or press Enter for "+def+": ") {
 				t.Fatalf("not asked:\n%s", s.errb)
 			}
 			if got, _ := core.ReadSettings().RolesFrom(); !got.Equal(c.roles) {
@@ -182,13 +187,34 @@ func TestSetupAgentDefaultIsTheSavedChoice(t *testing.T) {
 	}
 }
 
+// Nobody chose, with models set in settings: Enter keeps them, with the other tool reviewing.
+func TestSetupEnterKeepsTheModelsSetWhenNobodyChose(t *testing.T) {
+	for name, c := range map[string]struct {
+		codex, reviewer, model string
+	}{"codex signed in": {chatGPTLogin, "codex", "gpt-mine"}, "codex not signed in": {"", "claude", "claude-mine"}} {
+		t.Run(name, func(t *testing.T) {
+			s := agentRig(t, login(c.codex), false)
+			if err := os.WriteFile(filepath.Join(core.Home(), "config.json"), []byte(`{"models":{"claude":"claude-mine","codex":"gpt-mine"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.app.In = strings.NewReader("\n" + fakeToken + rest)
+			s.code(0, "setup")
+			got, saved := core.ReadSettings().RolesFrom()
+			if !saved || got.Planner.Model != "claude-mine" || got.Builder.Model != "claude-mine" || got.Reviewer.Tool != c.reviewer ||
+				got.Reviewer.Model != c.model || !strings.Contains(s.errb.String(), "1. Keep: ") {
+				t.Fatalf("saved %+v %v\n%s", got, saved, s.errb)
+			}
+		})
+	}
+}
+
 // A wrong answer is asked again, without repeating it back (it may be a pasted token); three wrong ones stop setup.
 func TestSetupAgentWrongAnswers(t *testing.T) {
 	s := agentRig(t, login(chatGPTLogin), false)
 	s.app.In = strings.NewReader("gemini\n" + fakeToken + "\ncodex\n" + rest[1:])
 	s.code(0, "setup")
 	s.noSecrets()
-	if !strings.Contains(s.out.String(), "Type a number from 1 to 4, or press Enter for 1.") || core.ReadSettings().Agents.Builder != "codex" {
+	if !strings.Contains(s.out.String(), "Type a number from 1 to 4, or press Enter for 2.") || core.ReadSettings().Agents.Builder != "codex" {
 		t.Fatalf("%+v\n%s", core.ReadSettings().Agents, s.out)
 	}
 	if strings.Contains(s.out.String()+s.errb.String(), "gemini") {
