@@ -162,7 +162,7 @@ python3 -c "import urllib.request as u;u.urlopen('https://storage.googleapis.com
 // Only the volumes of one check run are swept: never a job's cache, a seed or somebody else's volume.
 func TestSweptVolumeNames(t *testing.T) {
 	for name, want := range map[string]bool{
-		"hx-0123456789abcdef-check": true, "hx-0123456789abcdef-seedtmp": true, "hx-0123456789ab-check": true,
+		"hx-0123456789abcdef-check": true, "hx-0123456789abcdef-seedtmp": true, "hx-0123456789abcdef-pg": true, "hx-0123456789abcdef-pg-x": false, "hx-0123456789-pg": false, "hx-0123456789ab-check": true,
 		"hx-0123456789ab-agent": false, "hx-seed-0123456789ab": false, "hx-codex-home": false, "hexaship-check-go": false, "hx-0123456789abcdef-check-x": false,
 	} {
 		if throwaway.MatchString(name) != want {

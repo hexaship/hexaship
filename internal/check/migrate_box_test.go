@@ -267,3 +267,14 @@ func TestTheRepositorysCommandsAreNoSuperuserInTheBox(t *testing.T) {
 		t.Fatalf("exit %d %+v\n%s", code, r, out)
 	}
 }
+
+// A test runner makes its own database (Django's test_<name>, Rails' db:create, Prisma's shadow database) or uses the maintenance
+// database, which is not the change's fault and not a failure of main's tests.
+func TestTheRepositorysCommandsMayCreateTheirOwnDatabase(t *testing.T) {
+	p := plainSQL()
+	p.Test = `[ -z "$DATABASE_URL" ] || { createdb test_x && psql -d postgres -Atc 'select 1' > /dev/null && psql -d test_x -Atc 'create table t (i int)' ; }`
+	good := with(map[string]string{"migrations/0002_email.up.sql": "alter table users add column email text;\n", "migrations/0002_email.down.sql": "alter table users drop column email;\n"})
+	if code, out, r := migrationsRun(t, p, mainBranch(), good); code != 0 || r.Migrate != "passed" {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}

@@ -60,7 +60,7 @@ func exportPrefix(remote string) string { return "in+" + safeName(remote) + "+" 
 
 // test makes the verdict for one version. Whatever goes wrong ends up in the verdict as not passed.
 func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.IncomingPR) core.Verdict {
-	v := core.Verdict{Remote: remote, PR: p.Number, Head: p.Head, Base: tip, Author: p.Author, Title: p.Title, At: w.now(), CheckVersion: CheckVersion}
+	v := core.Verdict{Remote: remote, PR: p.Number, Head: p.Head, Base: tip, Author: p.Author, Title: p.Title, At: w.now(), CheckVersion: CheckVersion, MigrationsAware: true}
 	fail := func(format string, a ...any) core.Verdict {
 		v.Passed, v.Problems = false, append(v.Problems, fmt.Sprintf(format, a...))
 		return v

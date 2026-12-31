@@ -3,6 +3,7 @@ package incoming
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -94,6 +95,25 @@ func (g Git) Since(ctx context.Context, repoDir, remote, tip string, since time.
 		return Span{}, err
 	}
 	return readSpan(ctx, dir, tip, since, merged)
+}
+
+// Migrates says whether the settings of the main branch at tip name a migrate command: its .hexaship.json, else this computer's
+// (core.ResolveProfile, the one rule). When that cannot be told it says yes, so the version is checked again rather than trusted.
+func (g Git) Migrates(ctx context.Context, repoDir, remote, tip string) bool {
+	dir, err := g.fetch(ctx, repoDir, remote, tip)
+	if err != nil {
+		return true
+	}
+	raw, err := work.ReadAt(ctx, dir, tip, core.ProfileFile)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		return true
+	}
+	chosen, err := core.ResolveProfile(remote, raw, err == nil)
+	var p core.Profile
+	if err != nil || (chosen.Raw != nil && json.Unmarshal(chosen.Raw, &p) != nil) {
+		return true
+	}
+	return p.Migrate != ""
 }
 
 // Unchanged says whether every one of files is the same at tip as at base, in what Since fetched.

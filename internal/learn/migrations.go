@@ -24,13 +24,20 @@ const (
 // safePath is a folder name that goes into a command as it is, with no quoting.
 var safePath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 
+// versioned is a migration's name as hexaship-sql needs it: a number, an underscore, then letters, digits, _ . and -.
+var versioned = regexp.MustCompile(`^[0-9]+_[A-Za-z0-9_.-]*$`)
+
 // skipped holds other people's code, never the repo's own migrations.
 var skipped = map[string]bool{"node_modules": true, "vendor": true, "third_party": true, "dist": true, "build": true, "target": true}
 
 // PlainSQL looks for plain SQL migrations in files, a copy of the default branch. dir is the folder that holds the most, "" when
-// none does. All says every .up.sql there has its .down.sql, which is what a rollback of the latest one needs.
+// none does. A folder with any file that is not named <number>_<name>, in letters, digits and _ . -, is left out: hexaship-sql would
+// refuse it. All says every .up.sql there has its .down.sql, which is what a rollback of the latest one needs.
 func PlainSQL(files fs.FS) (dir string, all bool) {
-	type folder struct{ up, down map[string]bool }
+	type folder struct {
+		up, down map[string]bool
+		odd      bool // a file whose name hexaship-sql would refuse
+	}
 	found := map[string]*folder{}
 	fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -56,19 +63,21 @@ func PlainSQL(files fs.FS) (dir string, all bool) {
 		}
 		f := found[path.Dir(p)]
 		if f == nil {
-			f = &folder{map[string]bool{}, map[string]bool{}}
+			f = &folder{up: map[string]bool{}, down: map[string]bool{}}
 			found[path.Dir(p)] = f
 		}
+		n := strings.TrimSuffix(strings.TrimSuffix(name, ".up.sql"), ".down.sql")
+		f.odd = f.odd || !versioned.MatchString(n)
 		if up {
-			f.up[strings.TrimSuffix(name, ".up.sql")] = true
+			f.up[n] = true
 		} else {
-			f.down[strings.TrimSuffix(name, ".down.sql")] = true
+			f.down[n] = true
 		}
 		return nil
 	})
 	var dirs []string
 	for d, f := range found {
-		if len(f.up) > 0 && safePath.MatchString(d) {
+		if len(f.up) > 0 && !f.odd && safePath.MatchString(d) {
 			dirs = append(dirs, d)
 		}
 	}

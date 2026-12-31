@@ -87,7 +87,10 @@ type src struct {
 	delta   receipt.Delta
 	exports []string
 	nvmrc   map[string]string // .nvmrc of a commit, by its sha
+	migrate bool              // the main branch's settings have a migrate command
 }
+
+func (s *src) Migrates(context.Context, string, string, string) bool { return s.migrate }
 
 func (s *src) TestDelta(context.Context, string, string, string, string) receipt.Delta {
 	return s.delta
@@ -689,6 +692,48 @@ func TestTheMainBranchReachesTheCheckOnlyForMigrations(t *testing.T) {
 		if c.given {
 			if _, err := os.Stat(r.tester.mains[0]); err == nil {
 				t.Errorf("%s: %s is still there", c.name, r.tester.mains[0])
+			}
+		}
+	}
+}
+
+// A verdict made before the migrations check, with no line of it, is made again when the main branch's settings now have a migrate
+// command. Nobody else's verdict is touched, and a verdict made by these rules is kept.
+func TestAnOldVerdictIsMadeAgainOnlyWhenTheSettingsNowHaveMigrate(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		migrate bool
+		old     bool     // the verdict is from before the migrations check
+		lines   []string // its checks
+		again   bool
+	}{
+		{"old, settings now have migrate", true, true, []string{"PASS  tests"}, true},
+		{"old, no migrate in the settings", false, true, []string{"PASS  tests"}, false},
+		{"old, but it has a migrations line", true, true, []string{"PASS  tests", "PASS  migrations, rollback (x)"}, false},
+		{"made by these rules", true, false, []string{"PASS  tests"}, false},
+		{"old, a page called migrations", true, true, []string{"PASS  migrations page"}, true},
+	} {
+		r := newRig(t)
+		r.tester.lines = c.lines
+		r.open(1, "ann")
+		r.once()
+		if r.tester.calls != 1 {
+			t.Fatalf("%s: %d", c.name, r.tester.calls)
+		}
+		v := r.verdict(1)
+		v.MigrationsAware = !c.old
+		if err := r.store.SaveVerdict(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		r.src.migrate = c.migrate
+		r.once()
+		if (r.tester.calls == 2) != c.again {
+			t.Errorf("%s: tested %d times", c.name, r.tester.calls)
+		}
+		if c.again { // and then it is kept: it carries the mark
+			r.once()
+			if r.tester.calls != 2 {
+				t.Errorf("%s: tested again after being made again", c.name)
 			}
 		}
 	}

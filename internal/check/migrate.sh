@@ -7,15 +7,16 @@
 # /pg       the pinned Postgres, read-only (put there by pg-setup.sh in a box that saw none of the repository)
 # /main     the main branch, /work the change, both writable copies
 # /migrate  where the results go: one line per finished step in result.tsv (key, exit code, seconds), the output of each step
-#           in out.<key>, the lines that differ between two schema dumps in diff.<key>. The last line is `end`: a run that
-#           has none did not finish as this script does, and the host trusts none of it.
+#           in out.<key>, the lines that differ between two schema dumps in diff.<key>. The last line is `end`: a run whose
+#           last line is not `end` was stopped or killed, and the host trusts none of it. (A command of the change can write
+#           that line too; this catches an accident, not a change written to fool the check.)
 #
 # The commands come in the environment (HX_BUILD, HX_MIGRATE, HX_ROLLBACK, HX_TEST), never in this file, so nothing the profile
 # says can end up spliced into shell text here.
 #
 # Two roles. The superuser `postgres` is only for this script (setup, pg_dump), and only over a unix socket in a folder that is
-# made new and closed to others. The repository's commands connect over the loopback as `app`, which owns the database and is no
-# superuser: COPY ... TO PROGRAM and the server's files are not theirs. This is a guard against a mistake, not a wall: the
+# made new and closed to others. The repository's commands connect over the loopback as `app`, which owns the database, may create
+# others (test runners make their own: Django's test_<name>, Rails' db:create, Prisma's shadow database) and is no superuser: COPY ... TO PROGRAM and the server's files are not theirs. This is a guard against a mistake, not a wall: the
 # commands run as the same user as this script and can reach what it reaches (docs/threat-model.md, Known gaps).
 R=/migrate/result.tsv
 : > "$R"
@@ -47,10 +48,10 @@ in_() {
 # 1. Postgres from /pg: an empty database, the owner role, and no way in over the loopback but as that role.
 t=$(now)
 if ! { "$B/initdb" -D "$D" -U postgres --auth=trust -E UTF8 --locale=C.UTF-8 \
-    && printf 'local all postgres trust\nhost app app 127.0.0.1/32 trust\n' > "$D/pg_hba.conf" \
+    && printf 'local all postgres trust\nhost all app 127.0.0.1/32 trust\n' > "$D/pg_hba.conf" \
     && "$B/pg_ctl" -D "$D" -w -l /migrate/postgres.log \
       -o "-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=$S -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c shared_buffers=64MB" start \
-    && "$B/psql" -X -h "$S" -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role app login nosuperuser nocreatedb nocreaterole' \
+    && "$B/psql" -X -h "$S" -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role app login nosuperuser createdb nocreaterole' \
     && "$B/createdb" -h "$S" -U postgres -O app app; } > /migrate/out.setup 2>&1; then
   tail -n 20 /migrate/postgres.log >> /migrate/out.setup 2>&1; done_ setup 1 "$t"; exit 0
 fi

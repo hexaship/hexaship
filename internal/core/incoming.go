@@ -98,6 +98,9 @@ type Verdict struct {
 	Settings string `json:"settings,omitempty"`
 	// CheckVersion is the rules the version was checked by (incoming.CheckVersion); 0 is from before they were numbered.
 	CheckVersion int `json:"check_version,omitempty"`
+	// MigrationsAware says the version was checked by rules that know a migrate command in the settings. An older verdict with no
+	// migrations line is tested again when the main branch's settings have one (incoming.staleForMigrations).
+	MigrationsAware bool `json:"migrations_aware,omitempty"`
 }
 
 // Recommend is "approve", "yours" (passed, but only the person may decide) or "do not approve".

@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 )
 
@@ -353,8 +355,7 @@ func TestPostgresIsFetchedFromTmpIsolatedIntoAFreshFolder(t *testing.T) {
 	rm := strings.Index(s, "rm -rf /pg/postgres")
 	mk := strings.Index(s, "mkdir /pg/postgres")
 	pip := strings.Index(s, "python3 -I -m pip install")
-	if cd < 0 || rm < cd || mk < rm || pip < mk || !strings.Contains(s, "--target /pg/postgres") || !strings.Contains(s, "--require-hashes") ||
-		strings.Contains(strings.ReplaceAll(s, "python3 -I -m pip", ""), "pip ") && false {
+	if cd < 0 || rm < cd || mk < rm || pip < mk || !strings.Contains(s, "--target /pg/postgres") || !strings.Contains(s, "--require-hashes") {
 		t.Fatalf("order: cd %d, rm %d, mkdir %d, pip %d\n%s", cd, rm, mk, pip, s)
 	}
 	// the migrations box runs no pip and no python at all, so nothing of the change can stand in for it there
@@ -370,7 +371,7 @@ func TestPostgresIsFetchedFromTmpIsolatedIntoAFreshFolder(t *testing.T) {
 func TestTheRepositorysCommandsAreNotSuperuser(t *testing.T) {
 	m := string(migrateScript)
 	for _, want := range []string{"export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=app PGDATABASE=app", `DATABASE_URL="postgresql://app@127.0.0.1:5432/app"`,
-		"create role app login nosuperuser", `"$B/createdb" -h "$S" -U postgres -O app app`, "host app app 127.0.0.1/32 trust", "local all postgres trust",
+		"create role app login nosuperuser createdb nocreaterole", `"$B/createdb" -h "$S" -U postgres -O app app`, "host all app 127.0.0.1/32 trust", "local all postgres trust",
 		`PGHOST="$S" PGUSER=postgres "$B/pg_dump"`, "chmod 700"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("no %q", want)
@@ -427,5 +428,39 @@ func TestARunThatEndsEarlyStillSaysWhatHappenedToTheMigrations(t *testing.T) {
 		if c.lines != "" && (res.Migrate != "not_tested" || len(res.Migrations) != 1 || res.NotTested != 2) {
 			t.Errorf("%s: %+v", c.name, res)
 		}
+	}
+}
+
+// `end` is ordinary text a change can write; it counts only as the very last line, so anything written after it voids it.
+func TestEndCountsOnlyAsTheLastLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		tsv   string
+		ended bool
+	}{
+		"last":               {"setup\t0\t1\nend\t0\t0\n", true},
+		"nothing after it":   {"setup\t0\t1\napply\t0\t1\nend\t0\t0", true},
+		"a line after it":    {"setup\t0\t1\nend\t0\t0\napply\t0\t1\n", false},
+		"missing":            {"setup\t0\t1\napply\t0\t1\n", false},
+		"twice, then a step": {"end\t0\t0\nend\t0\t0\nrollback\t0\t1\n", false},
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "result.tsv"), []byte(c.tsv), 0o600)
+		if _, ok := readMigrate(dir)["end"]; ok != c.ended {
+			t.Errorf("%s: ended %v", name, ok)
+		}
+	}
+}
+
+// The fetch box has no part of the repository and none of the caches the builds share: the scripts, read-only, and a volume that
+// is new for this run, and nothing else.
+func TestThePostgresFetchBoxMountsOnlyTheScriptsAndItsOwnVolume(t *testing.T) {
+	s := fetchSpec("/tmp/hexaship-hx", "hx-0123456789abcdef-pg")
+	want := []box.Mount{{Host: "/tmp/hexaship-hx", Path: "/hx"}, {Host: "hx-0123456789abcdef-pg", Path: "/pg", Write: true}}
+	if !slices.Equal(s.Mounts, want) {
+		t.Fatalf("%+v", s.Mounts)
+	}
+	if s.Dir != "/tmp" || s.Net != box.NetPackages || s.NetOf != "" || s.Repo != "" || s.Relay != nil || len(s.Env) != 1 ||
+		!slices.Equal(s.Cmd, []string{"sh", "/hx/pg-setup.sh"}) {
+		t.Fatalf("%+v", s)
 	}
 }

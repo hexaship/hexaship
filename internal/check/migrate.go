@@ -121,13 +121,14 @@ func MigrationStep(line string) bool {
 	return false
 }
 
-// migrateLines turns what the script left into the check's lines. A run that did not end with the script's own last line is not
-// to be believed: what it recorded may have been written by the change, so it is never a pass.
+// migrateLines turns what the script left into the check's lines. A run whose last line is not the script's own `end` was stopped
+// or killed, and is never a pass. That line is ordinary text a change can write too: this catches an accident, not a change
+// written to fool the check (docs/threat-model.md).
 func migrateLines(p core.Profile, got migrateRun) []Migration {
 	out := migrateSteps(p, got)
 	if _, ended := got["end"]; !ended {
 		out = append(out, Migration{Name: nameRun, Status: "not_tested",
-			Reason: "the migrations script did not end the way it always does, so what it recorded cannot be relied on. The box was stopped, or a command of the change interfered."})
+			Reason: "the migrations script was stopped before its last line, so what it recorded cannot be relied on."})
 	}
 	return out
 }
@@ -252,6 +253,7 @@ func readMigrate(dir string) migrateRun {
 	if err != nil {
 		return got
 	}
+	last := ""
 	for _, l := range strings.Split(string(b), "\n") {
 		f := strings.Split(l, "\t")
 		if len(f) != 3 {
@@ -275,6 +277,11 @@ func readMigrate(dir string) migrateRun {
 			}
 		}
 		got[f[0]] = x
+		last = f[0]
+	}
+	// `end` counts only as the last line: one with anything after it was not the script's last word.
+	if last != "end" {
+		delete(got, "end")
 	}
 	return got
 }
@@ -408,6 +415,17 @@ func (r *runner) finishMigrations(got migrateRun, blocks *box.Blocks) {
 	}
 }
 
+// fetchSpec is the box that fetches the pinned Postgres. It mounts the folder of Hexaship's scripts, read-only, and the new volume
+// the programs go into, and nothing else: no part of the repository, no cache the builds share.
+func fetchSpec(hx, pg string) box.Spec {
+	return box.Spec{
+		Image: image, Dir: "/tmp", Env: map[string]string{"LANG": "C.UTF-8"}, Net: box.NetPackages, MemoryMB: 1024, CPUs: 2,
+		Name: box.NamePrefix + randHex(6), Timeout: 5 * time.Minute,
+		Mounts: []box.Mount{{Host: hx, Path: "/hx"}, {Host: pg, Path: "/pg", Write: true}},
+		Cmd:    []string{"sh", "/hx/pg-setup.sh"},
+	}
+}
+
 // fetchPostgres runs pg-setup.sh in a box with only the script and the new volume pg. When it did not work, got is what
 // migrateLines is to say (the setup failed, with the end of what it printed), and ok is false.
 func (r *runner) fetchPostgres(ctx context.Context, hx, res, pg string) (got migrateRun, ok bool) {
@@ -415,14 +433,11 @@ func (r *runner) fetchPostgres(ctx context.Context, hx, res, pg string) (got mig
 		return migrateRun{"setup": {code: 1, output: output}, "end": {}}, false
 	}
 	t := &tail{}
-	cmd, done, err := box.Command(ctx, box.Spec{
-		Image: image, Dir: "/tmp", Env: map[string]string{"LANG": "C.UTF-8"}, Net: box.NetPackages, MemoryMB: 1024, CPUs: 2,
-		Name: box.NamePrefix + randHex(6), Timeout: 5 * time.Minute,
-		Mounts: []box.Mount{{Host: hx, Path: "/hx"}, {Host: pg, Path: "/pg", Write: true}},
-		Cmd:    []string{"sh", "/hx/pg-setup.sh"},
-	})
+	cmd, done, err := box.Command(ctx, fetchSpec(hx, pg))
 	if err != nil {
-		return fail("the box for fetching Postgres could not be made: " + explain.Quote(err.Error()))
+		why := explain.NotMade("migrations", err, r.ran("migrations"))
+		r.res.Why = &why
+		return fail(why.String())
 	}
 	defer done()
 	cmd.Stdout, cmd.Stderr = t, t
