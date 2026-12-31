@@ -57,6 +57,39 @@ func run(t *testing.T, s Spec, script string) (string, int) {
 	return strings.TrimSpace(out.String()), code
 }
 
+// runTold is run, and also says what a failure would need to be told apart: the box's exit code (137 is a box that was
+// killed), and on macOS the log of its relay, where a refused or reset connection to the proxy shows.
+func runTold(t *testing.T, s Spec, script string) (out string, code int, told string) {
+	t.Helper()
+	if s.Name == "" {
+		s.Name = NamePrefix + "told-" + randHex(4)
+	}
+	s.Cmd = []string{"sh", "-c", script}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	cmd, cleanup, err := Command(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	err = cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	told = fmt.Sprintf("exit code %d", code)
+	if onMac() {
+		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer lcancel()
+		logs, _ := podman(lctx, "logs", "--tail", "20", s.Name+"-way")
+		told += "; the relay's log:\n" + logs
+	}
+	return strings.TrimSpace(buf.String()), code, told
+}
+
 func folder(t *testing.T) string {
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "hello.txt"), []byte("hi"), 0o644)
@@ -180,19 +213,19 @@ except Exception as e:
 " 2>&1 | tail -1`
 	}
 	for host, wantOK := range map[string]bool{"proxy.golang.org": true, "pypi.org": false, "registry.npmjs.org": false, "crates.io": false, "example.com": false, "api.anthropic.com": false} {
-		out, _ := run(t, Spec{Net: NetPackages}, fetch(host))
+		out, _, told := runTold(t, Spec{Net: NetPackages}, fetch(host))
 		if wantOK && strings.HasPrefix(out, "ERR") {
-			t.Errorf("%s should be reachable: %s", host, out)
+			t.Errorf("%s should be reachable: %s\n%s", host, out, told)
 		}
 		if !wantOK && !strings.Contains(out, "Tunnel connection failed") {
-			t.Errorf("%s should be refused: %s", host, out)
+			t.Errorf("%s should be refused: %s\n%s", host, out, told)
 		}
 		if !wantOK && strings.Contains(out, " 200") {
-			t.Errorf("%s reachable: %s", host, out)
+			t.Errorf("%s reachable: %s\n%s", host, out, told)
 		}
 	}
 	// Local and private targets are refused even when asked for by name.
-	out, _ := run(t, Spec{Net: NetPackages}, `python3 -c "
+	out, _, told := runTold(t, Spec{Net: NetPackages}, `python3 -c "
 import urllib.request as u
 for url in ['https://127.0.0.1/','https://localhost/','https://192.168.1.1/','https://169.254.169.254/']:
     try:
@@ -201,12 +234,12 @@ for url in ['https://127.0.0.1/','https://localhost/','https://192.168.1.1/','ht
         pass
 print('done')" 2>&1 | tail -3`)
 	if strings.Contains(out, "OPEN") || !strings.Contains(out, "done") {
-		t.Errorf("local targets: %s", out)
+		t.Errorf("local targets: %s\n%s", out, told)
 	}
 	// No box opens a tunnel to an AI provider, not even an agent's.
 	for _, host := range []string{"api.anthropic.com", "chatgpt.com", "api.openai.com", "auth.openai.com"} {
-		if out, _ := run(t, Spec{Net: NetAgent}, fetch(host)); !strings.Contains(out, "Tunnel connection failed") {
-			t.Errorf("NetAgent reaches %s: %s", host, out)
+		if out, _, told := runTold(t, Spec{Net: NetAgent}, fetch(host)); !strings.Contains(out, "Tunnel connection failed") {
+			t.Errorf("NetAgent reaches %s: %s\n%s", host, out, told)
 		}
 	}
 }

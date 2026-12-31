@@ -34,7 +34,7 @@ const (
 )
 
 // wayWait is how long the relay has to make its socket. Only tests change it.
-var wayWait = 5 * time.Second
+var wayWait = 10 * time.Second
 
 // macListen is where the proxy listens for the relay on macOS. Only tests change it: on Linux, which they run on, a
 // container reaches the computer by another address than loopback, so in darwin mode there (HEXASHIP_TEST_GOOS) the proxy
@@ -83,11 +83,13 @@ func startWay(ctx context.Context, box string, port int, life time.Duration) (vo
 		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--security-opt", "seccomp=" + seccomp, "--read-only",
 		"--security-opt", "label=level:" + level,
 		"--mount", "type=volume,source=" + volume + ",destination=" + wayDir,
-		"--memory", wayMemory, "--memory-swap", wayMemory, "--pids-limit", "512", "--log-opt", "max-size=1m",
+		"--memory", wayMemory, "--memory-swap", wayMemory, "--pids-limit", "512", "--log-driver", "k8s-file", "--log-opt", "max-size=1m",
 		"--timeout", strconv.Itoa(int((createLimit + life).Seconds() + 0.999))}, labels...)
-	args = append(args, DefaultImage, "socat",
+	// -d: a refused connection to the proxy, and each retry, shows in the relay's log. Under load a connect to the Mac can
+	// be refused for a moment, and the box would see only a connection closed without a word.
+	args = append(args, DefaultImage, "socat", "-d",
 		"UNIX-LISTEN:"+wayDir+"/p.sock,fork,mode=600,max-children="+strconv.Itoa(wayStreams),
-		"TCP:"+wayHost+":"+strconv.Itoa(port))
+		"TCP:"+wayHost+":"+strconv.Itoa(port)+",retry=20,interval=0.1")
 	if out, err := podman(ctx, args...); err != nil {
 		return fail(&NotMade{Step: "relay", Said: out})
 	}
@@ -98,8 +100,14 @@ func startWay(ctx context.Context, box string, port int, life time.Duration) (vo
 			break
 		}
 		if ctx.Err() != nil || time.Now().After(until) {
-			logs, _ := podman(context.Background(), "logs", "--tail", "5", relay)
-			return fail(&NotMade{Step: "relay", Said: "the box's way out did not come up: " + firstLine(out+" "+logs)})
+			lctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			logs, _ := podman(lctx, "logs", "--tail", "5", relay)
+			cancel()
+			said := "the box's way out did not come up"
+			if why := firstLine(out + " " + logs); why != "" {
+				said += ": " + why
+			}
+			return fail(&NotMade{Step: "relay", Said: said})
 		}
 	}
 	return volume, level, remove, nil

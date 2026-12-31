@@ -160,7 +160,7 @@ func TestCreateArgumentsByOS(t *testing.T) {
 			}
 			_, run, _ := strings.Cut(calls, "run --detach")
 			run, _, _ = strings.Cut(run, "\n")
-			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--memory 512m", "--memory-swap 512m", "--pids-limit 512", "--network"} {
+			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--memory 512m", "--memory-swap 512m", "--pids-limit 512", "--log-driver k8s-file", "--log-opt max-size=1m", "socat -d ", ",retry=20,interval=0.1", "--network"} {
 				if strings.Contains(run, want) != (want != "--network") { // the relay is on podman's ordinary network, as it comes
 					t.Errorf("the relay's arguments should hold %q: %v\n%s", want, want != "--network", run)
 				}
@@ -177,7 +177,7 @@ func TestCreateArgumentsByOS(t *testing.T) {
 			"--network none": true, "--cap-drop=ALL": true, "--userns=keep-id": true, "--memory 4096m": true,
 			"destination=/run/hxproxy": true, "type=volume,source=b-way,destination=/run/hxproxy,readonly": mac,
 			"label=level:":                     mac,
-			"UNIX-CONNECT:/run/hxproxy/p.sock": true, "retry=20": mac, "--http-proxy=false": mac,
+			"UNIX-CONNECT:/run/hxproxy/p.sock": true, "retry=20": mac, "--http-proxy=false": mac, " 0100007F:0C38 ": true,
 		} {
 			if strings.Contains(create, s) != want {
 				t.Errorf("%s: %q in the arguments should be %v:\n%s", system, s, want, create)
@@ -297,6 +297,70 @@ func TestMacOwnerID(t *testing.T) {
 	}
 	if ownerAlive("999999999:x") {
 		t.Error("a pid that is not there is seen as alive")
+	}
+}
+
+// A run that names its boxes the macOS way on Linux (the tests do) is not taken for a dead owner's by a Sweep made as Linux on
+// the same podman: it would remove the relay and the box in the middle of the run, and the box would see a connection
+// closed without a word. A pid with another start time is still dead.
+func TestALinuxSweepKeepsTheBoxesOfAMacModeRun(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a Linux Sweep meeting a macOS-mode run")
+	}
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("no ps")
+	}
+	as(t, "darwin")
+	ownName()
+	t.Cleanup(ownName)
+	id := ownerID()
+	as(t, "linux")
+	if !ownerAlive(id) {
+		t.Errorf("the owner %q of a macOS-mode run is taken for dead", id)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	if ownerAlive(pid+":1") || ownerAlive("999999999:"+strings.SplitN(id, ":", 2)[1]) {
+		t.Error("a process that is not the owner is taken for it")
+	}
+}
+
+// The shell the box starts with waits for its socat to listen on 3128 before the command runs: it returns at once when
+// something listens, and gives up after the tries when nothing does.
+func TestTheBoxWaitsForItsOwnListener(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+	start := time.Now()
+	if out, err := exec.Command("sh", "-c", listenWait(port, 30)+"echo went").CombinedOutput(); err != nil || string(out) != "went\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("waited %v for a listener that was there", d)
+	}
+	free, _ := net.Listen("tcp4", "127.0.0.1:0")
+	idle := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	start = time.Now()
+	if out, err := exec.Command("sh", "-c", listenWait(idle, 5)+"echo went").CombinedOutput(); err != nil || string(out) != "went\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if d := time.Since(start); d < 400*time.Millisecond || d > 3*time.Second {
+		t.Errorf("waited %v for 5 tries", d)
+	}
+	// It is at the start of the box's command line, before the command.
+	as(t, "linux")
+	log := fakePodman(t, "")
+	_, cleanup, err := Command(context.Background(), Spec{Name: "b", Net: NetPackages, Cmd: []string{"true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	b, _ := os.ReadFile(log)
+	if wait, exec := strings.Index(string(b), "0100007F:0C38"), strings.Index(string(b), `exec "$@"`); wait < 0 || exec < wait {
+		t.Errorf("not waited for before the command:\n%s", b)
 	}
 }
 

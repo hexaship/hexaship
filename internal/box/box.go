@@ -33,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -480,7 +481,7 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 			mounts = append(mounts, Mount{Host: vol, Path: wayDir})
 			to += ",retry=20,interval=0.1" // the relay may not have made the socket yet
 		}
-		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & exec "$@"`
+		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & ` + listenWait(3128, 50) + `exec "$@"`
 		cargo, err := assetPath("cargo.toml", cargoConfig)
 		if err != nil {
 			return fail(err)
@@ -701,7 +702,12 @@ func ownerAlive(id string) bool {
 	if now == "" && onMac() { // ps did not answer: a process that is there is not called dead, and its box stays
 		return alive(n)
 	}
-	return now == id
+	if now == id {
+		return true
+	}
+	// A run of the tests takes the macOS paths on Linux (HEXASHIP_TEST_GOOS) and names its boxes the macOS way, by ps. A
+	// Sweep of another run on the same podman, made as Linux, must not take those boxes for a dead owner's and remove them.
+	return runtime.GOOS == "linux" && !onMac() && psID(n) == id
 }
 
 // Clear removes every box that mounts dir (a job's folder), live or not, and returns once they are gone. Call it before host code
@@ -725,4 +731,11 @@ func Clear(ctx context.Context, dir string) error {
 // Mounting lists the boxes, running or not, that mount dir.
 func Mounting(ctx context.Context, dir string) (string, error) {
 	return podman(ctx, "ps", "-a", "-q", "--filter", "label="+labelMount+mountHash(dir)+"=1")
+}
+
+// listenWait is shell that waits up to tries tenths of a second for a program of this box to listen on 127.0.0.1:port,
+// so the command that follows does not ask before the in-box socat is ready. It reads /proc/net/tcp, which makes no
+// connection of its own. Not listening in time is not an error: the command runs, and fails as it would have.
+func listenWait(port, tries int) string {
+	return fmt.Sprintf(`i=0; while [ $i -lt %d ] && ! grep -q ' 0100007F:%04X 00000000:0000 0A ' /proc/net/tcp 2>/dev/null; do sleep 0.1; i=$((i+1)); done; `, tries, port)
 }
