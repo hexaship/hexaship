@@ -78,6 +78,16 @@ func (a *App) dashboard(ctx context.Context, jsonOut bool, port int) (int, error
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
+	go func() { // a merge's watch that a restart cut off goes on while the dashboard runs
+		for {
+			a.resumeWatches(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	}()
 	select {
 	case err := <-failed:
 		return 1, err

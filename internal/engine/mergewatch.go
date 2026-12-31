@@ -350,6 +350,9 @@ func (e *Engine) Dismiss(ctx context.Context, id, by string) (*core.Job, error) 
 // open or whose result was never written, and that no process holds. A job already being watched is left alone: the claim
 // decides, so a spawn that loses it does nothing.
 func (e *Engine) ResumeWatches(ctx context.Context, spawn func(id string) error) []string {
+	if e.halted(ctx) { // the stop switch is on: a watch started now would stop at once
+		return nil
+	}
 	jobs, err := e.Store.Jobs(ctx)
 	if err != nil {
 		return nil

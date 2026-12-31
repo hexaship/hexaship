@@ -59,7 +59,7 @@ var versionShape = regexp.MustCompile(`^[0-9a-zA-Z]{7,64}$`) // the engine match
 // act runs one job command. Free text is one argument that cannot be read as an option.
 func (d *dash) act(w http.ResponseWriter, r *http.Request, id, action string) {
 	switch action {
-	case "approve", "answer", "retry", "reject", "stop", "resume", "allow-host", "remove-host":
+	case "approve", "answer", "retry", "reject", "stop", "resume", "dismiss", "allow-host", "remove-host":
 	default:
 		fail(w, http.StatusNotFound, "There is nothing to do there.")
 		return
@@ -98,7 +98,7 @@ func (d *dash) act(w http.ResponseWriter, r *http.Request, id, action string) {
 		if t.Text != "" {
 			args = append(args, "--why="+t.Text)
 		}
-	case "stop", "resume":
+	case "stop", "resume", "dismiss":
 		args = []string{action, id}
 	case "allow-host", "remove-host": // the job says which repo; the words are the host
 		if err := box.CheckHost(t.Text); err != nil {
@@ -110,7 +110,7 @@ func (d *dash) act(w http.ResponseWriter, r *http.Request, id, action string) {
 			args = append(args, "--remove")
 		}
 	}
-	if action == "approve" || action == "allow-host" { // both count only from the person at the page
+	if action == "approve" || action == "allow-host" || action == "dismiss" { // these count only from the person at the page
 		d.commandBy(d.ctx, w, d.pressed, args)
 		return
 	}
@@ -248,7 +248,8 @@ func (d *dash) showSettings(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"file": shown, "limits": core.Limits(), "set": set, "problem": problem, "github": gh,
 		"approve_for_me": d.forMeShown(r.Context()),
 		"numbers": map[string]int{"jobs.max_running": s.Jobs.MaxRunning, "box.cpus": s.Box.CPUs, "box.memory_mb": s.Box.MemoryMB,
-			"box.timeout_minutes": s.Box.TimeoutMinutes, "check.memory_mb": s.Check.MemoryMB},
+			"box.timeout_minutes": s.Box.TimeoutMinutes, "check.memory_mb": s.Check.MemoryMB, "watch.minutes": s.WatchMinutes()},
+		"health": s.Watch.Health,
 		"models": map[string]string{"claude": s.Models.Claude, "codex": s.Models.Codex},
 		"roles":  d.rolesShown(r.Context(), s)})
 }
@@ -308,6 +309,8 @@ func (d *dash) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Numbers map[string]int    `json:"numbers"`
 		Models  map[string]string `json:"models"`
 		Roles   *core.Roles       `json:"roles"`
+		// Health is each repo's health URL as the page now has it; an empty one takes the repo's away.
+		Health map[string]string `json:"health"`
 	}
 	if !read(w, r, &in) {
 		return
@@ -318,9 +321,27 @@ func (d *dash) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for repo, u := range in.Health { // checked as a whole before anything is written
+		if !core.GoodRepoName(repo) {
+			fail(w, http.StatusBadRequest, "Not saved: "+repo+" is not owner/repo.")
+			return
+		}
+		if u != "" {
+			if err := core.CheckHealthURL(u); err != nil {
+				fail(w, http.StatusBadRequest, "Not saved: "+repo+": "+err.Error()+".")
+				return
+			}
+		}
+	}
 	if err := core.SaveSettings(in.Numbers, in.Models); err != nil {
 		fail(w, http.StatusBadRequest, "Not saved: "+err.Error()+".")
 		return
+	}
+	for repo, u := range in.Health {
+		if err := core.SaveHealthURL(repo, u); err != nil {
+			fail(w, http.StatusBadRequest, "Not saved: "+err.Error()+".")
+			return
+		}
 	}
 	if in.Roles != nil {
 		if err := core.SaveRoles(*in.Roles); err != nil {

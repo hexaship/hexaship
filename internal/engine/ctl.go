@@ -241,6 +241,8 @@ func (e *Engine) Resume(ctx context.Context, id string) (*core.Job, error) {
 	case j.State == core.Stopped, needsYou(j, core.NeedConnection), needsYou(j, core.NeedHelp):
 	case j.State == core.Planning, j.State == core.Building, j.State == core.Checking, j.State == core.Merging:
 		return j, nil // Advance continues it
+	case j.State == core.Merged && j.Watch.Pending():
+		return j, nil // Follow continues the watch of the merge
 	default:
 		return j, plain(nil, "Nothing to resume. Run `hexaship inbox` to see what waits for you.")
 	}

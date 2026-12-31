@@ -32,6 +32,7 @@ Review
   answer      Answer a question about a job
   approve     Merge the version you looked at
   reject      Close a job's pull request
+  dismiss     Dismiss what the watch after a merge found
   decisions   List every decision and who made it
 
 Pull requests
@@ -148,7 +149,7 @@ func TestSaidIsInTheHelpOfEveryCommandThatTakesIt(t *testing.T) {
 		}
 	}
 	slices.Sort(take)
-	want := []string{"answer", "approvals", "approve", "decide", "init", "plan", "reject", "resume", "retry", "settings", "stop"}
+	want := []string{"answer", "approvals", "approve", "decide", "dismiss", "init", "plan", "reject", "resume", "retry", "settings", "stop"}
 	if !slices.Equal(take, want) {
 		t.Errorf("takes --said: %v, want %v", take, want)
 	}

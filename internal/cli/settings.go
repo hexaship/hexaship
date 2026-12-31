@@ -63,7 +63,15 @@ func (a *App) settings(ctx context.Context, jsonOut bool, said string) (int, err
 		a.pos = a.pos[1:]
 		return a.memorySetting(jsonOut)
 	}
-	const how = "Write: hexaship settings roles, hexaship settings " + boxsize.Setting + " [<MB>|auto], hexaship settings approve-for-me [on|off], or hexaship settings approvals [on|off]."
+	if len(a.pos) > 0 && a.pos[0] == "merge-watch" {
+		a.pos = a.pos[1:]
+		return a.mergeWatchSetting(jsonOut)
+	}
+	if len(a.pos) > 0 && a.pos[0] == "health-url" {
+		a.pos = a.pos[1:]
+		return a.healthSetting(ctx, jsonOut)
+	}
+	const how = "Write: hexaship settings roles, hexaship settings " + boxsize.Setting + " [<MB>|auto], hexaship settings merge-watch [<minutes>|off], hexaship settings health-url [<owner/repo>] [<url>|off], hexaship settings approve-for-me [on|off], or hexaship settings approvals [on|off]."
 	if len(a.pos) > 2 || len(a.pos) > 0 && a.pos[0] != "approve-for-me" || len(a.pos) == 2 && a.pos[1] != "on" && a.pos[1] != "off" {
 		return 2, usageError(how)
 	}

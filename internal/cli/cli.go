@@ -397,6 +397,9 @@ func (a *App) wait(ctx context.Context, id string, jsonOut bool) (int, error) {
 	if err != nil && j == nil {
 		return 1, err
 	}
+	if err == nil {
+		a.startWatch(j) // not here: this terminal is not held for the minutes the watch takes
+	}
 	v := a.view(ctx, j)
 	if jsonOut {
 		a.printJSON(v)
@@ -442,8 +445,34 @@ func (a *App) runJob(ctx context.Context) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	if j.State == core.Merged { // this process is the job's own: it goes on to watch main for the window
+		if j, err = a.Eng.Follow(ctx, id); err != nil {
+			return 1, err
+		}
+	}
 	fmt.Fprintf(a.Out, "stopped at %s\n", describe(j))
 	return 0, nil
+}
+
+// startWatch has the job's own background process watch a merge that was just made: the window takes minutes, and the
+// command that merged it does not wait for them. A failure to start is said on stderr; the watch is picked up again by
+// `hexaship watch`, the dashboard and `hexaship resume <id>`.
+func (a *App) startWatch(j *core.Job) {
+	if j == nil || j.State != core.Merged || !j.Watch.Pending() {
+		return
+	}
+	if err := a.start(context.Background(), j.ID); err != nil {
+		fmt.Fprintf(a.Err, "Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.\n", err, j.ID)
+	}
+}
+
+// resumeWatches starts the watch again for merged jobs whose window is open and that no process holds: a restart within the
+// window loses nothing. The job's own process claims it, so a job is never watched twice.
+func (a *App) resumeWatches(ctx context.Context) {
+	if a.Spawn == nil {
+		return
+	}
+	a.Eng.ResumeWatches(ctx, a.Spawn)
 }
 
 func describe(j *core.Job) string {
@@ -608,7 +637,16 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 		}
 		return a.done(jsonOut, id, "Allowed. Job "+id+" is checked once more, then pushed; you will be asked again before it merges.", "hexaship inbox")
 	}
-	return a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+	code, err := a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+	if nj.Watch.Pending() { // with --json on stderr, like the steps: stdout stays the answer alone
+		a.startWatch(nj)
+		w := a.Out
+		if jsonOut {
+			w = a.Err
+		}
+		fmt.Fprintf(w, "Hexaship goes on watching main's CI, deploys and health for %d minutes. If something goes red it is in `hexaship inbox`.\n", nj.Watch.Minutes)
+	}
+	return code, err
 }
 
 // mergeSteps prints each step of a merge as it starts, with the time since the first: plain lines, the same with or without a

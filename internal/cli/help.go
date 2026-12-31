@@ -20,7 +20,7 @@ type group struct {
 var groups = []group{
 	{"Get started", []string{"setup", "init", "doctor", "try"}},
 	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
-	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
+	{"Review", []string{"inbox", "answer", "approve", "reject", "dismiss", "decisions"}},
 	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
 	{"Tools", []string{"dashboard", "settings", "allow-host", "memory", "mcp"}},
 }
@@ -324,6 +324,20 @@ Options:
 Examples:
   hexaship approve k7mq 3f9c2ab1
   hexaship approve k7mq 3f9c2ab1 --said "yes, merge it"
+`},
+	"dismiss": {"Dismiss what the watch after a merge found", `Usage: hexaship dismiss <id> [--said "their words"]
+
+After a merge Hexaship made, it watches main's CI runs, deploys and the repo's health URL for a while (see hexaship
+settings merge-watch and hexaship settings health-url). When something goes red, or is not green when the watch ends,
+the job stays in hexaship inbox with what was found. Dismiss says you have seen it. A new red thing brings it back.
+
+Anyone may run it; it changes nothing on GitHub. The history of the job says who dismissed it.
+
+Options:
+  --said "their words"  accepted, and written in the history
+
+Example:
+  hexaship dismiss k7mq
 `},
 	"reject": {"Close a job's pull request", `Usage: hexaship reject <id> [--why "..."]
 

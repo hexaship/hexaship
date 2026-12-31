@@ -46,6 +46,10 @@ type JobView struct {
 	Checks string `json:"checks,omitempty"`
 	// PersonOnly names what in this job only a real person may approve (a terminal or the dashboard); empty otherwise.
 	PersonOnly []string `json:"person_only,omitempty"`
+	// Watch is what the watch after a merge is doing or found, as one plain line; set only on a job Hexaship merged. Attention
+	// says the person is to look: something was red or not green, and they have not dismissed it. The job is in the inbox then.
+	Watch     string `json:"watch,omitempty"`
+	Attention bool   `json:"watch_attention,omitempty"`
 }
 
 func title(j *core.Job) string {
@@ -86,6 +90,12 @@ func (a *App) view(ctx context.Context, j *core.Job) JobView {
 		}
 	}
 	v.Next = next(j, v.Interrupted, v.Checks, len(v.PersonOnly) > 0)
+	if j.Watch != nil {
+		v.Watch, v.Attention = j.Watch.Line(time.Now()), j.Watch.InInbox()
+		if v.Attention {
+			v.Reason, v.Next = v.Watch, "hexaship dismiss "+j.ID
+		}
+	}
 	if older { // no yes is asked for on what has to be checked again
 		v.Next = "hexaship retry " + j.ID
 	}
@@ -275,6 +285,9 @@ func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
 		if v.Queued {
 			line += "  " + v.Reason
 		}
+		if v.Attention {
+			line += "  merged, but the watch found something: hexaship inbox"
+		}
 		if w := map[string]string{engine.ChecksRunning: "waiting for GitHub checks", engine.ChecksFailed: "GitHub checks failed",
 			engine.ChecksUnread: "GitHub checks could not be read", engine.ChecksMoved: "changed since it was checked"}[v.Checks]; w != "" {
 			line += "  " + w
@@ -294,7 +307,7 @@ func (a *App) inbox(ctx context.Context, jsonOut bool) (int, error) {
 	}
 	var mine []JobView
 	for _, v := range vs {
-		if v.State == string(core.NeedsYou) {
+		if v.State == string(core.NeedsYou) || v.Attention { // a merge whose watch found something stays until it is dismissed
 			mine = append(mine, v)
 		}
 	}

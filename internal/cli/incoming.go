@@ -100,6 +100,7 @@ func (a *App) watch(ctx context.Context, jsonOut bool, once bool, every time.Dur
 	}
 	last := ""
 	for {
+		a.resumeWatches(ctx) // a merge's watch that a restart cut off, while its window is open
 		list, err := w.Once(ctx, a.Cwd)
 		if once {
 			if err != nil {
