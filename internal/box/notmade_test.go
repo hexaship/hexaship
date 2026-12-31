@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -24,6 +25,20 @@ func TestABoxThatCannotBeMadeSaysWhy(t *testing.T) {
 }
 
 func TestFreeDiskIsTheLeastOfTheFolders(t *testing.T) {
+	if onMac() {
+		// On a Mac podman's store is inside the podman machine, so only the folders given are asked, and podman never is.
+		log := fakePodman(t, "exit 1")
+		if mb, ok := FreeDiskMB(context.Background(), t.TempDir()); !ok || mb <= 0 {
+			t.Fatal(mb, ok)
+		}
+		if _, ok := FreeDiskMB(context.Background(), "/nowhere/at/all"); ok {
+			t.Fatal("a folder that is not there was asked")
+		}
+		if b, _ := os.ReadFile(log); len(b) != 0 {
+			t.Fatalf("podman was asked on a Mac: %s", b)
+		}
+		return
+	}
 	store := t.TempDir()
 	fakePodman(t, "echo "+store)
 	if mb, ok := FreeDiskMB(context.Background(), "/nowhere/at/all"); !ok || mb <= 0 {

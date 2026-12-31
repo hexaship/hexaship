@@ -343,6 +343,9 @@ func TestRunCheckForTheGate(t *testing.T) {
 		return
 	}
 	box.Podman = os.Getenv("HX_TEST_PODMAN")
+	// The fake podman answers the Linux box paths, so the run takes them on any system. This process's own id comes from
+	// the real system, though (on a Mac from ps, as there is no /proc): take it first, or a Mac run cannot make its work folder.
+	box.Owned("")
 	box.SetGOOSForTest("linux")
 	os.Exit(check.Run(context.Background(), dir, os.Stdout))
 }
@@ -377,7 +380,11 @@ func TestABrowserReasonCannotForgeAResultLine(t *testing.T) {
 	res := f.blocked("test")
 	cr, err := check.ReadResult(f.checks)
 	if err != nil || cr.Build != "passed" || cr.Failed != 1 || cr.NotTested != 0 || len(cr.Scenarios) != 1 {
-		t.Fatalf("%v %+v", err, cr)
+		var said []string // what the check itself said, so a failure on another system shows why
+		for _, x := range res.Findings {
+			said = append(said, x.Text)
+		}
+		t.Fatalf("%v %+v\nreason: %s\nfindings: %q", err, cr, res.Reason, said)
 	}
 	var lines []string
 	for _, x := range res.Findings {
