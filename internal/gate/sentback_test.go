@@ -85,14 +85,32 @@ func TestSendBacksAreReported(t *testing.T) {
 func TestWhatFailed(t *testing.T) {
 	failed := []check.Scenario{{Name: "a", Status: "failed"}}
 	for want, r := range map[string]check.Result{
-		"build failed":                           {Build: "failed", Tests: "not_tested", Failed: 1},
-		"browser checks failed":                  {Tests: "passed", Scenarios: failed, Failed: 1},
-		"build, tests and browser checks failed": {Build: "failed", Tests: "failed", Scenarios: failed},
-		"a check could not be run":               {NotTested: 1},
-		"checks did not pass":                    {},
+		"build failed":                                       {Build: "failed", Tests: "not_tested", Failed: 1},
+		"browser checks failed":                              {Tests: "passed", Scenarios: failed, Failed: 1},
+		"build, tests and browser checks failed":             {Build: "failed", Tests: "failed", Scenarios: failed},
+		"a check could not be run":                           {NotTested: 1},
+		"migrations failed":                                  {Build: "passed", Migrate: "failed", Failed: 1},
+		"tests and migrations failed":                        {Tests: "failed", Migrate: "failed", Failed: 2},
+		"build, tests, migrations and browser checks failed": {Build: "failed", Tests: "failed", Migrate: "failed", Scenarios: failed},
+		"checks did not pass":                                {},
 	} {
 		if got := whatFailed(r); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+}
+
+// Only a profile with a migrate command makes the gate export the main branch for the check; the file is the host's own.
+func TestOnlyAMigrateCommandAsksForTheMainBranch(t *testing.T) {
+	s := &session{}
+	for body, want := range map[string]bool{`{"build":"b","test":"t"}`: false, `{"migrate":"m"}`: true, `{"migrate":""}`: false, `not json`: false} {
+		dir := t.TempDir()
+		write(t, dir+"/profile.json", body)
+		if got := s.wantsMain(dir); got != want {
+			t.Errorf("%s: %v", body, got)
+		}
+	}
+	if s.wantsMain(t.TempDir()) {
+		t.Error("no profile, no main branch")
 	}
 }

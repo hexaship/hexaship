@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -70,13 +71,16 @@ func whatFailed(r check.Result) string {
 	if r.Tests == "failed" {
 		what = append(what, "tests")
 	}
+	if r.Migrate == "failed" {
+		what = append(what, "migrations")
+	}
 	if slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "failed" }) {
 		what = append(what, "browser checks")
 	}
 	switch {
 	case len(what) > 0:
-		if len(what) == 3 {
-			return "build, tests and browser checks failed"
+		if len(what) > 2 {
+			return strings.Join(what[:len(what)-1], ", ") + " and " + what[len(what)-1] + " failed"
 		}
 		return strings.Join(what, " and ") + " failed"
 	case r.NotTested > 0:
@@ -94,6 +98,9 @@ func lessons(r check.Result) []string {
 	}
 	if r.Tests == "failed" {
 		out = append(out, "the tests failed")
+	}
+	if r.Migrate == "failed" {
+		out = append(out, "the migrations failed")
 	}
 	for _, s := range r.Scenarios {
 		if s.Status == "failed" {
@@ -127,7 +134,7 @@ func browserFailure(r check.Result, findings []core.Finding) string {
 		return ""
 	}
 	for _, f := range findings {
-		if strings.HasPrefix(f.Text, "FAIL ") && !strings.HasPrefix(f.Text, "FAIL build: ") && !strings.HasPrefix(f.Text, "FAIL tests: ") {
+		if strings.HasPrefix(f.Text, "FAIL ") && !strings.HasPrefix(f.Text, "FAIL build: ") && !strings.HasPrefix(f.Text, "FAIL tests: ") && !strings.HasPrefix(f.Text, "FAIL migrations") {
 			return sentence(f.Text)
 		}
 	}
@@ -164,6 +171,15 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		c.Env = append(c.Env, kv)
 	}
 	c.Env = append(c.Env, "HEXASHIP_CHECK_HEAD="+head)
+	// Only the migrations check runs main's files, and only a profile with a migrate command has one.
+	if s.wantsMain(dir) {
+		mainDir, removeMain := s.scratch("main")
+		defer removeMain()
+		if err := work.ExportCommit(ctx, filepath.Join(s.clean, ".git"), s.res.Base, mainDir); err != nil {
+			return out, fmt.Errorf("the main branch could not be prepared for checking: %w", err)
+		}
+		c.Env = append(c.Env, check.MainEnv+"="+mainDir)
+	}
 	c.Stdout, c.Stderr = printed, printed
 	// A stop asks first, so the check removes its containers itself.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -232,7 +248,7 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	out.failed = whatFailed(cr)
 	out.lessons = lessons(cr)
 	seen := string(printed.b)
-	for name, state := range map[string]string{"build.log": cr.Build, "tests.log": cr.Tests} {
+	for name, state := range map[string]string{"build.log": cr.Build, "tests.log": cr.Tests, "migrations.log": cr.Migrate} {
 		if state != "failed" {
 			continue
 		}
@@ -281,6 +297,16 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		s.blockedHosts(&out, cr.BlockedHosts)
 	}
 	return out, nil
+}
+
+// wantsMain says whether the check settings prepared in dir ask for the migrations check. They are the host's own file.
+func (s *session) wantsMain(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "profile.json"))
+	if err != nil {
+		return false
+	}
+	var p core.Profile
+	return json.Unmarshal(b, &p) == nil && p.Migrate != ""
 }
 
 // stopForBox leaves the failure to the person: why is what only they can change.

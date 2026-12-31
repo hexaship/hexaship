@@ -80,7 +80,7 @@ func TestAResultSaysWhenNothingCouldRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubReady(t)
-	res, code := RunExport(context.Background(), dir, t.TempDir(), "abc1234", &out)
+	res, code := RunExport(context.Background(), dir, t.TempDir(), "abc1234", "", &out)
 	if code != 2 || !strings.HasPrefix(res.Blocked, "This repository asks for Node 26 (.nvmrc)") || res.Failed != 0 || len(res.Scenarios) != 1 {
 		t.Fatalf("%d %+v\n%s", code, res, out.String())
 	}

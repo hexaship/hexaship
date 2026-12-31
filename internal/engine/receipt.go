@@ -144,6 +144,16 @@ func (e *Engine) makeReceipt(ctx context.Context, j *core.Job, prof core.Profile
 		}
 		ran("the build", cr.Build, cr.BuildSeconds, "No build step is set up for this repo, so nothing was built.")
 		ran("the repo's own tests", cr.Tests, cr.TestSeconds, "No tests of the repo's own were run.")
+		if cr.Migrate == "" || cr.Migrate == "none" {
+			r.NotChecked = append(r.NotChecked, "Database migrations were not checked: the check settings name no migrate command.")
+		}
+		for _, m := range cr.Migrations {
+			if m.Status == "passed" || m.Status == "failed" {
+				r.Checks = append(r.Checks, receipt.Check{Name: m.Name, Status: m.Status, Seconds: m.Seconds})
+			} else {
+				r.NotChecked = append(r.NotChecked, receipt.NotRun+m.Name+": "+m.Reason)
+			}
+		}
 		for _, s := range cr.Scenarios {
 			if s.Status == "passed" || s.Status == "failed" {
 				r.Checks = append(r.Checks, receipt.Check{Name: s.Name, Status: s.Status, Seconds: s.Seconds})

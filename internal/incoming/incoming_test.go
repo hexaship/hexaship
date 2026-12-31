@@ -117,7 +117,7 @@ type tester struct {
 	needs            []core.Needs
 }
 
-func (t *tester) Test(ctx context.Context, _, _, _ string, p core.Profile, n core.Needs) ([]string, bool, bool) {
+func (t *tester) Test(ctx context.Context, _, _, _, _ string, p core.Profile, n core.Needs) ([]string, bool, bool) {
 	t.needs = append(t.needs, n)
 	t.calls++
 	t.profiles = append(t.profiles, p)

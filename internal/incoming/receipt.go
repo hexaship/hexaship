@@ -75,13 +75,15 @@ func receipt(v core.Verdict, base string) Receipt {
 		if step == "the repo's own tests" {
 			step = "tests"
 		}
-		switch step {
-		case "build", "tests", "the app starts":
+		switch {
+		case step == "build", step == "tests", step == "the app starts":
 			has[step] = true
 			if status != notTested {
 				ran[step] = true
 				failed[step] = status == "FAIL  "
 			}
+		case strings.HasPrefix(step, "migrations"): // not a page: it says nothing about whether the app starts
+			has["migrations"] = true
 		default:
 			if status == "PASS  " || status == "FAIL  " {
 				others = true
@@ -115,6 +117,9 @@ func receipt(v core.Verdict, base string) Receipt {
 		}
 		if !has["tests"] {
 			r.NotChecked = append(r.NotChecked, "the repo's own tests: "+why)
+		}
+		if !has["migrations"] {
+			r.NotChecked = append(r.NotChecked, "database migrations: the check settings name no migrate command")
 		}
 		if !has["the app starts"] && !others {
 			if failed["build"] {

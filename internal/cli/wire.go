@@ -187,6 +187,13 @@ func results(id, head string) (lines []string, shots string) {
 			lines = append(lines, w+"  "+p[0])
 		}
 	}
+	for _, m := range r.Migrations {
+		l := word[m.Status] + "  " + m.Name
+		if m.Reason != "" {
+			l += ": " + m.Reason
+		}
+		lines = append(lines, l)
+	}
 	for _, s := range r.Scenarios {
 		l := word[s.Status] + "  " + s.Name
 		if s.Reason != "" {

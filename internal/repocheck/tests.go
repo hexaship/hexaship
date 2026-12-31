@@ -59,7 +59,7 @@ func inBox(ctx context.Context, self, dir, src, sha string, p core.Profile) Test
 		return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
 	}
 	var out bytes.Buffer
-	res, _ := check.RunExport(ctx, dir, src, sha, io.Writer(&out))
+	res, _ := check.RunExport(ctx, dir, src, sha, "", io.Writer(&out))
 	run := TestRun{Build: res.Build, Tests: res.Tests, Took: time.Duration(res.TestSeconds * float64(time.Second))}
 	if len(res.Scenarios) > 0 { // there are no scenarios of its own here, so this is "the app starts"
 		run.Start, run.StartWhy = res.Scenarios[0].Status, res.Scenarios[0].Reason

@@ -58,7 +58,11 @@ type Result struct {
 	Scenarios []Scenario `json:"scenarios"`
 	Build     string     `json:"build"` // passed, failed, not_tested, none
 	Tests     string     `json:"tests"`
-	Head      string     `json:"head"`
+	// Migrate is the migrations check as a whole: passed, failed, not_tested, or none when the settings have no migrate command
+	// (then it is not a line and not a failure; the receipt says it was not checked). Migrations are its steps.
+	Migrate    string      `json:"migrate,omitempty"`
+	Migrations []Migration `json:"migrations,omitempty"`
+	Head       string      `json:"head"`
 	// TestSeconds is how long the repo's own tests ran.
 	TestSeconds  float64 `json:"test_seconds,omitempty"`
 	BuildSeconds float64 `json:"build_seconds,omitempty"`
@@ -175,6 +179,7 @@ type runner struct {
 	head                         string // set for a plain export: no git is run there
 	prof                         core.Profile
 	needs                        core.Needs
+	main                         string // a plain export of the main branch, for the migrations check; empty when none was given
 	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
 	nodeNote                     string // which Node ran, when it is not the very one asked for
 	memory, free                 int    // MB: the limit of the build and test box, and what the computer had free; 0 not known
@@ -195,11 +200,14 @@ func Doctor() error {
 // Run is the hidden run-check command. 0 all passed, 1 something failed, 2 could not test.
 func Run(ctx context.Context, dir string, out io.Writer) int { return runIn(ctx, dir, "", out) }
 
+// MainEnv names the variable by which the gate gives the check script a plain export of the main branch.
+const MainEnv = "HEXASHIP_CHECK_MAIN"
+
 // runIn is Run on the change in cwd; an empty cwd means the working folder.
 func runIn(ctx context.Context, dir, cwd string, out io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, MaxRun)
 	defer cancel()
-	r := &runner{dir: dir, cwd: cwd, w: out, res: Result{Build: "none", Tests: "none", Scenarios: []Scenario{}}}
+	r := &runner{dir: dir, cwd: cwd, main: os.Getenv(MainEnv), w: out, res: Result{Build: "none", Tests: "none", Scenarios: []Scenario{}}}
 	code := r.run(ctx)
 	if b, err := json.MarshalIndent(r.res, "", "  "); err == nil {
 		os.WriteFile(filepath.Join(dir, "result.json"), b, 0o600)
@@ -260,7 +268,7 @@ func (r *runner) run(ctx context.Context) int {
 		r.prof.Repo = strings.TrimSpace(string(b))
 	}
 	p := r.prof
-	if p.Build == "" && p.Test == "" && p.Start == "" && len(cs.Scenarios) == 0 {
+	if p.Build == "" && p.Test == "" && p.Start == "" && p.Migrate == "" && len(cs.Scenarios) == 0 {
 		r.line("not_tested", "everything", "nothing to build, test or run was set up")
 		return 2
 	}
@@ -325,6 +333,7 @@ func (r *runner) run(ctx context.Context) int {
 	if p.Test != "" {
 		r.stage(ctx, "tests", &r.res.Tests, p.Test)
 	}
+	r.migrations(ctx)
 	list := cs.Scenarios
 	if len(list) == 0 && p.Start != "" {
 		// No scenarios: at least prove the app starts and answers without a server error (see "starts" in run.cjs).
@@ -382,6 +391,7 @@ func (r *runner) stopAll(why string, scenarios []step) {
 		r.res.Tests = "not_tested"
 		r.line("not_tested", "tests", why)
 	}
+	r.migrationsSkipped(why)
 	for _, s := range scenarios {
 		r.line("not_tested", s.Name, why)
 		r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why})

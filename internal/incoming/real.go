@@ -188,7 +188,7 @@ func (g Git) Export(ctx context.Context, remote, commit, dir string) error {
 // Checks tests with package check, exactly as a job's own change is checked.
 type Checks struct{ Self string }
 
-func (c Checks) Test(ctx context.Context, name, src, head string, p core.Profile, needs core.Needs) ([]string, bool, bool) {
+func (c Checks) Test(ctx context.Context, name, src, head, main string, p core.Profile, needs core.Needs) ([]string, bool, bool) {
 	dir := filepath.Join(core.Home(), "checks", name)
 	if err := os.RemoveAll(dir); err != nil {
 		return []string{"NOT TESTED  " + err.Error()}, false, false
@@ -197,7 +197,7 @@ func (c Checks) Test(ctx context.Context, name, src, head string, p core.Profile
 		return []string{"NOT TESTED  " + err.Error()}, false, false
 	}
 	var out bytes.Buffer
-	res, code := check.RunExport(ctx, dir, src, head, &out)
+	res, code := check.RunExport(ctx, dir, src, head, main, &out)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	passed := code == 0 && res.Failed == 0 && res.NotTested == 0 && res.Passed > 0 && res.Head == head
 	if passed && res.Tests != "passed" { // a build alone does not use the change

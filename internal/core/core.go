@@ -181,6 +181,10 @@ type Profile struct {
 	Start string            `json:"start"` // starts the web app on $PORT; empty when there is no page
 	Test  string            `json:"test"`  // the repo's own tests
 	Env   map[string]string `json:"env"`   // test-only values, never secrets
+	// Migrate applies the repo's database migrations to the Postgres the check gives it (DATABASE_URL, PGHOST and the like), and
+	// must do nothing when run again. Rollback undoes the latest one. Empty: the check does not look at migrations.
+	Migrate  string `json:"migrate,omitempty"`
+	Rollback string `json:"rollback,omitempty"`
 	// Repo is "owner/name", set by the host so a check box can reach the hosts a person allowed for it (hosts.go). A
 	// repo's own file cannot set it.
 	Repo string `json:"-"`

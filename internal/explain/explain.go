@@ -237,6 +237,8 @@ func NotMade(stage string, err error, earlier string) Failure {
 		what = "The box for the tests could not be made, so they did not run."
 	case "app":
 		what = "The box for the app could not be made, so it was not started."
+	case "migrations":
+		what = "The box for the migrations could not be made, so they did not run."
 	}
 	var p interface{ PodmanOutput() string }
 	if errors.As(err, &p) {
