@@ -85,9 +85,9 @@ func startWay(ctx context.Context, box string, port int, life time.Duration) (vo
 		"--mount", "type=volume,source=" + volume + ",destination=" + wayDir,
 		"--memory", wayMemory, "--memory-swap", wayMemory, "--pids-limit", "512", "--log-driver", "k8s-file", "--log-opt", "max-size=1m",
 		"--timeout", strconv.Itoa(int((createLimit + life).Seconds() + 0.999))}, labels...)
-	// -d: a refused connection to the proxy, and each retry, shows in the relay's log. Under load a connect to the Mac can
+	// -d -d -d: a refused connection to the proxy, and each retry, shows in the relay's log (a single -d does not show a retry). Under load a connect to the Mac can
 	// be refused for a moment, and the box would see only a connection closed without a word.
-	args = append(args, DefaultImage, "socat", "-d",
+	args = append(args, DefaultImage, "socat", "-d", "-d", "-d",
 		"UNIX-LISTEN:"+wayDir+"/p.sock,fork,mode=600,max-children="+strconv.Itoa(wayStreams),
 		"TCP:"+wayHost+":"+strconv.Itoa(port)+",retry=20,interval=0.1")
 	if out, err := podman(ctx, args...); err != nil {

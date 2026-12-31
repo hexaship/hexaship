@@ -678,6 +678,11 @@ func procID(pid int) string {
 	if onMac() {
 		return psID(pid)
 	}
+	return linuxID(pid)
+}
+
+// linuxID is a process's id as Linux names it, by /proc.
+func linuxID(pid int) string {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return ""
@@ -706,8 +711,15 @@ func ownerAlive(id string) bool {
 		return true
 	}
 	// A run of the tests takes the macOS paths on Linux (HEXASHIP_TEST_GOOS) and names its boxes the macOS way, by ps. A
-	// Sweep of another run on the same podman, made as Linux, must not take those boxes for a dead owner's and remove them.
-	return runtime.GOOS == "linux" && !onMac() && psID(n) == id
+	// Sweep of another run on the same podman must not take the other kind's boxes for a dead owner's and remove them: on
+	// Linux, whichever way this run names them, the other form counts too.
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if onMac() {
+		return linuxID(n) == id
+	}
+	return psID(n) == id
 }
 
 // Clear removes every box that mounts dir (a job's folder), live or not, and returns once they are gone. Call it before host code

@@ -160,7 +160,7 @@ func TestCreateArgumentsByOS(t *testing.T) {
 			}
 			_, run, _ := strings.Cut(calls, "run --detach")
 			run, _, _ = strings.Cut(run, "\n")
-			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--memory 512m", "--memory-swap 512m", "--pids-limit 512", "--log-driver k8s-file", "--log-opt max-size=1m", "socat -d ", ",retry=20,interval=0.1", "--network"} {
+			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--memory 512m", "--memory-swap 512m", "--pids-limit 512", "--log-driver k8s-file", "--log-opt max-size=1m", "socat -d -d -d ", ",retry=20,interval=0.1", "--network"} {
 				if strings.Contains(run, want) != (want != "--network") { // the relay is on podman's ordinary network, as it comes
 					t.Errorf("the relay's arguments should hold %q: %v\n%s", want, want != "--network", run)
 				}
@@ -302,7 +302,7 @@ func TestMacOwnerID(t *testing.T) {
 
 // A run that names its boxes the macOS way on Linux (the tests do) is not taken for a dead owner's by a Sweep made as Linux on
 // the same podman: it would remove the relay and the box in the middle of the run, and the box would see a connection
-// closed without a word. A pid with another start time is still dead.
+// closed without a word; nor is a Linux run's by a macOS-mode Sweep. A pid with another start time is still dead.
 func TestALinuxSweepKeepsTheBoxesOfAMacModeRun(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("a Linux Sweep meeting a macOS-mode run")
@@ -322,11 +322,23 @@ func TestALinuxSweepKeepsTheBoxesOfAMacModeRun(t *testing.T) {
 	if ownerAlive(pid+":1") || ownerAlive("999999999:"+strings.SplitN(id, ":", 2)[1]) {
 		t.Error("a process that is not the owner is taken for it")
 	}
+	// And the other way: a macOS-mode Sweep on Linux keeps the boxes of a Linux run.
+	as(t, "darwin")
+	linux := linuxID(os.Getpid())
+	if !strings.Contains(linux, ":") || !ownerAlive(linux) {
+		t.Errorf("the owner %q of a Linux run is taken for dead by a macOS-mode Sweep", linux)
+	}
+	if ownerAlive(pid+":1") || ownerAlive("999999999:"+strings.SplitN(linux, ":", 2)[1]) {
+		t.Error("a process that is not the owner is taken for it, in macOS mode")
+	}
 }
 
 // The shell the box starts with waits for its socat to listen on 3128 before the command runs: it returns at once when
 // something listens, and gives up after the tries when nothing does.
 func TestTheBoxWaitsForItsOwnListener(t *testing.T) {
+	if runtime.GOOS != "linux" { // the wait reads /proc/net/tcp, which only a Linux host has; the box's system always does
+		t.Skip("this host has no /proc/net/tcp")
+	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +362,10 @@ func TestTheBoxWaitsForItsOwnListener(t *testing.T) {
 	if d := time.Since(start); d < 400*time.Millisecond || d > 3*time.Second {
 		t.Errorf("waited %v for 5 tries", d)
 	}
-	// It is at the start of the box's command line, before the command.
+}
+
+// The wait is part of the box's command line, before the command it runs.
+func TestTheWaitComesBeforeTheCommand(t *testing.T) {
 	as(t, "linux")
 	log := fakePodman(t, "")
 	_, cleanup, err := Command(context.Background(), Spec{Name: "b", Net: NetPackages, Cmd: []string{"true"}})
