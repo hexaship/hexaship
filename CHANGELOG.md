@@ -19,7 +19,7 @@
 - A box that could not be made (no room on disk, the image gone) counts as not tested, and is not sent back to the builder as a failure of the change. Nor is a build or test that fails with under 1 GB of disk free.
 - A repository that asks for another Node version (`.nvmrc`, `.node-version` or `engines.node` on the main branch) gets it: your computer downloads the official release once, checks it against a fixed sha256 and lets the boxes read it. A version Hexaship has no download for stops the checks with a message that says what to change. An exact version that is not to be had runs on a newer one of the same major, and the check says which.
 - A build or test killed for lack of memory says so, with the setting to change, and is not sent back to the builder.
-- Tests can no longer touch the repository they are run from: git's repository variables (`GIT_DIR` and the rest, as set under `git rebase -x` or a hook) and your global git config are cleared before any test runs.
+- Tests can no longer touch the repository they are run from: git's repository variables (`GIT_DIR` and the rest, as set under `git rebase -x` or a hook) and your global git config are cleared before any test runs. Hexaship's own git commands for the network keep a `GIT_CONFIG_GLOBAL` the person set, where before they dropped it.
 
 ## 0.1.1
 

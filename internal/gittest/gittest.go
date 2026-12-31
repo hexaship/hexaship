@@ -33,6 +33,10 @@ var repoVars = []string{
 	"GIT_PREFIX",
 	"GIT_SHALLOW_FILE",
 	"GIT_COMMON_DIR",
+	// Not in rev-parse's list, but they change where git reads and writes.
+	"GIT_NAMESPACE",
+	"GIT_QUARANTINE_PATH",
+	"GIT_TEMPLATE_DIR",
 }
 
 // repoVarPrefixes are the numbered GIT_CONFIG_COUNT entries.
@@ -40,7 +44,13 @@ var repoVarPrefixes = []string{"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
 
 // Isolate removes every repository-locating git variable from the process
 // environment and points GIT_CONFIG_GLOBAL at /dev/null. Call it from an init
-// in each test package, so it runs before any test and before any TestMain.
+// in each test package (gitenv_test.go), so it runs before any test and before
+// any TestMain.
+//
+// A test file must not run git from a package-level variable or from its own
+// init(): Go runs every package-level initialiser before any init(), and runs
+// init()s in file-name order, so that git would run before Isolate. Run git
+// from a test, a TestMain or a helper they call.
 //
 // GIT_CONFIG_NOSYSTEM is left alone: the system config belongs to the machine,
 // not the user, and may carry what git needs to run there at all (for example

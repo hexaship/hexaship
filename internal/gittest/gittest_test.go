@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -209,14 +208,18 @@ func TestPackageTestsLeaveTheRepoTheyRunFromAlone(t *testing.T) {
 	a := makeRepo(t)
 	before := snapshot(t, a)
 
-	_, thisFile, _, _ := runtime.Caller(0)
-	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	cmd := exec.Command(gobin, "test", "-count=1", "-p", "1", "-run", "^(TestCreateChangedCommitCheckoutRemove|TestCreateUsesFreshRemoteBase)$", "./internal/work/")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), pointAt(t, a)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go test: %v\n%s", err, out)
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go on PATH")
 	}
-	sameSnapshot(t, before, snapshot(t, a))
+	cmd := exec.Command(gobin, "test", "-count=1", "-p", "1", "-run", "^(TestCreateChangedCommitCheckoutRemove|TestCreateUsesFreshRemoteBase)$", "./internal/work/")
+	cmd.Dir = moduleRoot(t)
+	cmd.Env = append(os.Environ(), pointAt(t, a)...)
+	out, runErr := cmd.CombinedOutput()
+	// Report both: whether A changed matters more than whether the inner run passed.
+	after := snapshot(t, a)
+	if runErr != nil {
+		t.Errorf("go test: %v\n%s", runErr, out)
+	}
+	sameSnapshot(t, before, after)
 }

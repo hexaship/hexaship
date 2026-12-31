@@ -42,11 +42,11 @@ func markerPath(dir string) string { return filepath.Clean(dir) + ".hexaship" }
 func cleanPath(dir string) string { return filepath.Clean(dir) + ".clean" }
 
 // personEnv is the person's own environment without anything that could redirect git; it keeps their global config, so
-// credential helpers work for the network commands.
+// credential helpers work for the network commands. That includes a GIT_CONFIG_GLOBAL they set to say where it is.
 func personEnv() []string {
 	var env []string
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "GIT_") {
+		if !strings.HasPrefix(e, "GIT_") || strings.HasPrefix(e, "GIT_CONFIG_GLOBAL=") {
 			env = append(env, e)
 		}
 	}
