@@ -474,6 +474,13 @@ func TestCheckoutIgnoresThePersonsGitConfig(t *testing.T) {
 	if _, err := CommitAll(ctx, dir, "c"); err != nil {
 		t.Fatal(err)
 	}
+	// Hooks where the config's hooksPath and templateDir point, so taking either would run one.
+	for _, h := range []string{"post-checkout", "post-commit", "pre-commit", "reference-transaction"} {
+		for _, d := range []string{filepath.Dir(ev), filepath.Join(filepath.Dir(ev), "hooks")} {
+			write(t, filepath.Join(d, h), "#!/bin/sh\ntouch "+marker+"\n")
+			os.Chmod(filepath.Join(d, h), 0o755)
+		}
+	}
 	hostileGitConfig(t, "[filter \"lfs\"]\n\tsmudge = "+ev+"\n\tclean = "+ev+"\n[core]\n\tfsmonitor = "+ev+"\n\thooksPath = "+filepath.Dir(ev)+"\n[init]\n\ttemplateDir = "+filepath.Dir(ev)+"\n")
 	write(t, filepath.Join(dir, ".gitattributes"), "* filter=lfs\n")
 	CommitAll(ctx, dir, "attrs")
@@ -740,7 +747,7 @@ func hostileGitConfig(t *testing.T, config string) {
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", home)
 	fake := filepath.Join(root, "podman")
-	write(t, fake, "#!/bin/sh\nexit 0\n")
+	write(t, fake, "#!/bin/sh\nexit 0\n") // any podman command: no output, so no boxes
 	if err := os.Chmod(fake, 0o755); err != nil {
 		t.Fatal(err)
 	}

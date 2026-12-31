@@ -17,7 +17,7 @@ For Linux (amd64, arm64) and Mac (Apple silicon). Released through the new relea
 - Approve for me does not merge when the repository's rules cannot be read.
 - No message says the box image is private any more; it is public, and the download is checked against its pinned digest. A rate limit has its own message.
 - docs/support.md: issues for bugs and questions, security reports through SECURITY.md.
-- Two of Hexaship's own git safety tests could not run on a Mac: they moved the folder Podman finds its machine through. They now plant the hostile git config in every place git reads one from and run in full on a Mac. Tests only; Hexaship itself is unchanged.
+- Two of Hexaship's own git safety tests failed on a Mac: they moved the folder Podman finds its machine through. They now plant the hostile git config in every place git reads a person's own config from and run in full on a Mac. Tests only; Hexaship itself is unchanged.
 
 ### Good to know
 
