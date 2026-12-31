@@ -343,6 +343,9 @@ func TestRunCheckForTheGate(t *testing.T) {
 		return
 	}
 	box.Podman = os.Getenv("HX_TEST_PODMAN")
+	// The fake podman answers the Linux box paths, so the run takes them on any system. This process's own id comes from
+	// the real system, though (on a Mac from ps, as there is no /proc): take it first, or a Mac run cannot make its work folder.
+	box.Owned("")
 	box.SetGOOSForTest("linux")
 	os.Exit(check.Run(context.Background(), dir, os.Stdout))
 }
