@@ -6,12 +6,15 @@ package box
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -142,7 +145,7 @@ func TestCreateArgumentsByOS(t *testing.T) {
 		mac := system == "darwin"
 		calls := string(b)
 		for s, want := range map[string]bool{
-			"volume create": mac, "run --detach": mac, "type=volume,source=b-way,destination=/run/hxproxy": mac,
+			"volume create": mac, "run --detach": mac, "type=volume,source=b-way,destination=/run/hxproxy": mac, "exec b-way test -S /run/hxproxy/p.sock": mac,
 			"UNIX-LISTEN:/run/hxproxy/p.sock,fork,mode=600,max-children=256": mac, "TCP:host.containers.internal:": mac,
 			"rm -f --time 0 b-way": mac, "volume rm -f b-way": mac, "network create": false, "network rm": false, "isolate": false,
 		} {
@@ -157,7 +160,7 @@ func TestCreateArgumentsByOS(t *testing.T) {
 			}
 			_, run, _ := strings.Cut(calls, "run --detach")
 			run, _, _ = strings.Cut(run, "\n")
-			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--network"} {
+			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--memory 512m", "--memory-swap 512m", "--pids-limit 512", "--network"} {
 				if strings.Contains(run, want) != (want != "--network") { // the relay is on podman's ordinary network, as it comes
 					t.Errorf("the relay's arguments should hold %q: %v\n%s", want, want != "--network", run)
 				}
@@ -165,9 +168,15 @@ func TestCreateArgumentsByOS(t *testing.T) {
 		}
 		_, create, _ := strings.Cut(calls, "create --interactive")
 		create, _, _ = strings.Cut(create, "\nrm ")
+		// On a Mac the relay and the box of one run have the same SELinux level, and no other run's has it; Linux sets none.
+		levels := regexp.MustCompile(`label=level:(s0:c\d+,c\d+)`).FindAllStringSubmatch(calls, -1)
+		if mac && (len(levels) != 2 || levels[0][1] != levels[1][1]) || !mac && len(levels) != 0 {
+			t.Errorf("%s: SELinux levels %v:\n%s", system, levels, calls)
+		}
 		for s, want := range map[string]bool{
 			"--network none": true, "--cap-drop=ALL": true, "--userns=keep-id": true, "--memory 4096m": true,
-			"destination=/run/hxproxy": true, "type=volume,source=b-way,destination=/run/hxproxy": mac,
+			"destination=/run/hxproxy": true, "type=volume,source=b-way,destination=/run/hxproxy,readonly": mac,
+			"label=level:":                     mac,
 			"UNIX-CONNECT:/run/hxproxy/p.sock": true, "retry=20": mac, "--http-proxy=false": mac,
 		} {
 			if strings.Contains(create, s) != want {
@@ -291,6 +300,48 @@ func TestMacOwnerID(t *testing.T) {
 	}
 }
 
+// The relay and the box of a run get the same SELinux level; two categories, the lower first, of 1024.
+func TestTheSELinuxLevelOfARun(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 300; i++ {
+		l, err := mcsLevel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b int
+		if n, _ := fmt.Sscanf(l, "s0:c%d,c%d", &a, &b); n != 2 || a >= b || a < 0 || b > 1023 {
+			t.Fatalf("level %q", l)
+		}
+		seen[l] = true
+	}
+	if len(seen) < 250 {
+		t.Errorf("%d different levels in 300", len(seen))
+	}
+}
+
+// A relay that dies, or never makes its socket, is a box that was not made, and nothing of it stays.
+func TestARelayThatDoesNotComeUpIsABoxNotMade(t *testing.T) {
+	as(t, "darwin")
+	old := wayWait
+	wayWait = 300 * time.Millisecond
+	t.Cleanup(func() { wayWait = old })
+	log := fakePodman(t, `case "$1" in exec) echo "container state improper"; exit 125;; logs) echo "socat: address already in use";; esac`)
+	_, _, err := Command(context.Background(), Spec{Name: "b", Net: NetPackages, Cmd: []string{"true"}})
+	var nm *NotMade
+	if !errors.As(err, &nm) || !strings.Contains(nm.Said, "did not come up") || !strings.Contains(nm.Said, "container state improper") {
+		t.Fatalf("%v", err)
+	}
+	b, _ := os.ReadFile(log)
+	for _, want := range []string{"rm -f --time 0 b-way", "volume rm -f b-way"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("not done: %s\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "create --interactive") {
+		t.Errorf("the box was made without a way out:\n%s", b)
+	}
+}
+
 // A run killed hard leaves its relay container and its volume. The sweep removes those of a dead owner or past their
 // deadline, and keeps those of a live run.
 func TestSweepRemovesTheRelaysAndVolumesOfDeadRuns(t *testing.T) {
@@ -311,7 +362,7 @@ EOF
 ;;
 *dangling*) echo "[]";;
 "volume ls"*) cat <<'EOF'
-[{"Name":"vol-dead","Labels":`+labels(dead, soon)+`},{"Name":"vol-late","Labels":`+labels(live, past)+`},{"Name":"vol-live","Labels":`+labels(live, soon)+`}]
+[{"Name":"vol-dead","Labels":`+labels(dead, soon)+`},{"Name":"vol-late","Labels":`+labels(live, past)+`},{"Name":"vol-live","Labels":`+labels(live, soon)+`},{"Name":"vol-other","Labels":null}]
 EOF
 ;;
 esac`)
@@ -325,7 +376,7 @@ esac`)
 			t.Errorf("not done: %q\n%s", want, got)
 		}
 	}
-	for _, kept := range []string{"way-live", "vol-live"} {
+	for _, kept := range []string{"way-live", "vol-live", "vol-other"} {
 		if strings.Contains(strings.ReplaceAll(got, "volume ls", ""), "rm "+kept) || strings.Contains(got, "rm -f --time 0 "+kept) {
 			t.Errorf("a live run's %s was removed\n%s", kept, got)
 		}

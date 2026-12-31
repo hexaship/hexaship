@@ -2,8 +2,10 @@ package box
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strconv"
 	"time"
 )
@@ -28,20 +30,36 @@ const (
 	wayHost    = "host.containers.internal" // the Mac, as a container with a way out sees it
 	wayDir     = "/run/hxproxy"             // where the volume is mounted, in the relay and in the box: as on Linux
 	wayStreams = 256                        // connections the relay carries at once
+	wayMemory  = "512m"                     // what 256 streams with their socket buffers need
 )
+
+// wayWait is how long the relay has to make its socket. Only tests change it.
+var wayWait = 5 * time.Second
 
 // macListen is where the proxy listens for the relay on macOS. Only tests change it: on Linux, which they run on, a
 // container reaches the computer by another address than loopback, so in darwin mode there (HEXASHIP_TEST_GOOS) the proxy
 // listens on every address while the test runs (docs/macos.md).
 var macListen = "127.0.0.1:0"
 
-// startWay makes the volume and the relay one box needs to reach the proxy listening on the Mac's port. It returns the
-// volume the box mounts at wayDir, and what removes the relay and then the volume.
-func startWay(ctx context.Context, box string, port int, life time.Duration) (volume string, remove func(), err error) {
+// startWay makes the volume and the relay one box needs to reach the proxy listening on the Mac's port, and waits until the
+// relay has made its socket. It returns the volume the box mounts at wayDir, the SELinux level the box must be made with,
+// and what removes the relay and then the volume. A relay that does not come up is a box that was not made.
+//
+// The podman machine's system (Fedora CoreOS) runs SELinux, which gives each container its own random categories, and a
+// socket made by the relay carries the relay's: a box with other ones is refused when it connects. So the relay and the box
+// of one run are given the same random level, which podman ignores where there is no SELinux.
+//
+// Never put /run/hxproxy in the image: podman would copy its owner onto the volume, and the person's user could not make
+// the socket in it.
+func startWay(ctx context.Context, box string, port int, life time.Duration) (volume, level string, remove func(), err error) {
 	volume, relay := box+"-way", box+"-way"
 	seccomp, err := assetPath("seccomp.json", seccompJSON)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
+	}
+	level, err = mcsLevel()
+	if err != nil {
+		return "", "", nil, err
 	}
 	deadline := time.Now().Add(createLimit + life + sweepGrace + time.Minute).Unix()
 	labels := []string{"--label", LabelBox + "=1", "--label", LabelDeadline + "=" + strconv.FormatInt(deadline, 10),
@@ -50,29 +68,59 @@ func startWay(ctx context.Context, box string, port int, life time.Duration) (vo
 		removeContainer(relay)
 		removeVolume(volume)
 	}
-	fail := func(what, out string) (string, func(), error) {
+	fail := func(err error) (string, string, func(), error) {
 		remove()
 		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
+			return "", "", nil, ctx.Err()
 		}
-		return "", nil, fmt.Errorf("box: %s: %s", what, out)
+		return "", "", nil, err
 	}
 	if out, err := podman(ctx, append(append([]string{"volume", "create"}, labels...), volume)...); err != nil {
-		return fail("podman volume create", out)
+		return fail(&NotMade{Step: "volume create", Said: out})
 	}
 	// Always our image, never the box's: that one may come from the repo.
 	args := append([]string{"run", "--detach", "--init", "--pull=never", "--name", relay, userNS, "--http-proxy=false",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--security-opt", "seccomp=" + seccomp, "--read-only",
+		"--security-opt", "label=level:" + level,
 		"--mount", "type=volume,source=" + volume + ",destination=" + wayDir,
-		"--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512", "--log-driver", "none",
+		"--memory", wayMemory, "--memory-swap", wayMemory, "--pids-limit", "512", "--log-opt", "max-size=1m",
 		"--timeout", strconv.Itoa(int((createLimit + life).Seconds() + 0.999))}, labels...)
 	args = append(args, DefaultImage, "socat",
 		"UNIX-LISTEN:"+wayDir+"/p.sock,fork,mode=600,max-children="+strconv.Itoa(wayStreams),
 		"TCP:"+wayHost+":"+strconv.Itoa(port))
 	if out, err := podman(ctx, args...); err != nil {
-		return fail("the box's way out did not start", out)
+		return fail(&NotMade{Step: "relay", Said: out})
 	}
-	return volume, remove, nil
+	// A relay that died, or has no socket yet, would only show as a box whose downloads fail, and the change would be blamed.
+	for until := time.Now().Add(wayWait); ; time.Sleep(100 * time.Millisecond) {
+		out, err := podman(ctx, "exec", relay, "test", "-S", wayDir+"/p.sock")
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil || time.Now().After(until) {
+			logs, _ := podman(context.Background(), "logs", "--tail", "5", relay)
+			return fail(&NotMade{Step: "relay", Said: "the box's way out did not come up: " + firstLine(out+" "+logs)})
+		}
+	}
+	return volume, level, remove, nil
+}
+
+// mcsLevel is a random SELinux level for one run: two different categories of the 1024 there are.
+func mcsLevel() (string, error) {
+	var c [2]int64
+	for c[0] == c[1] {
+		for i := range c {
+			n, err := rand.Int(rand.Reader, big.NewInt(1024))
+			if err != nil {
+				return "", err
+			}
+			c[i] = n.Int64()
+		}
+	}
+	if c[0] > c[1] {
+		c[0], c[1] = c[1], c[0]
+	}
+	return fmt.Sprintf("s0:c%d,c%d", c[0], c[1]), nil
 }
 
 func removeVolume(name string) {

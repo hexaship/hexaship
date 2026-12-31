@@ -442,6 +442,7 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 	}
 	cmd := s.Cmd
 	network, userns := "none", userNS
+	level := "" // the SELinux level the relay of this run has, on macOS (way.go)
 	switch {
 	case s.NetOf != "":
 		// Joining another box's network needs its user namespace too, or the kernel refuses to mount /sys.
@@ -469,12 +470,14 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		pointAtRegistry(env, s.Net)
 		to := "UNIX-CONNECT:" + wayDir + "/p.sock"
 		if onMac() { // no network: a relay container makes the socket, in a volume this box mounts as Linux mounts its folder
-			vol, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
+			vol, lvl, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
 			if err != nil {
 				return fail(timedOut(err))
 			}
 			undo = append(undo, remove) // after the box is gone: undo runs last first
-			mounts = append(mounts, Mount{Host: vol, Path: wayDir, Write: true})
+			level = lvl
+			// Read-only: connecting to the socket needs no write, and the box can neither remove it nor fill the VM's disk.
+			mounts = append(mounts, Mount{Host: vol, Path: wayDir})
 			to += ",retry=20,interval=0.1" // the relay may not have made the socket yet
 		}
 		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & exec "$@"`
@@ -520,6 +523,9 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 	}
 	if onMac() { // else podman may copy the VM's proxy settings, passwords included, into the box
 		args = append(args, "--http-proxy=false")
+	}
+	if level != "" {
+		args = append(args, "--security-opt", "label=level:"+level)
 	}
 	// Without one, the box starts in its own HOME, not in the image's folder: that one belongs to the image's user, and a
 	// person with another user id (501 on a Mac) cannot read it.

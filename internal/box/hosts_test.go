@@ -257,12 +257,14 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 		if onMac() { // the relay container is not made by the fake: its target is the proxy's port on this computer
 			m := regexp.MustCompile(`TCP:host\.containers\.internal:(\d+)`).FindSubmatch(args)
 			if m == nil {
+				done()
 				t.Fatalf("no relay to the proxy in the calls:\n%s", args)
 			}
 			network, address = "tcp", "127.0.0.1:"+string(m[1])
 		} else {
 			m := regexp.MustCompile(`source=([^,]+),destination=/run/hxproxy`).FindSubmatch(args)
 			if m == nil {
+				done()
 				t.Fatalf("no proxy folder mounted in the arguments:\n%s", args)
 			}
 			address = filepath.Join(string(m[1]), "p.sock")
