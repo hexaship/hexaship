@@ -136,12 +136,14 @@ func TestMergeWatchLineAfterItsWindow(t *testing.T) {
 	}
 	for _, late := range []time.Duration{30 * time.Minute, 5 * time.Hour} {
 		got := w.Line("k7m2", now.Add(late))
-		if strings.Contains(got, "Watching") || !strings.Contains(got, "window ended at") || !strings.Contains(got, "`hexaship resume k7m2`") {
+		if strings.Contains(got, "Watching") || !strings.Contains(got, "window ended at") || strings.Contains(got, "not running") || !strings.Contains(got, "`hexaship resume k7m2`") {
 			t.Fatalf("%v: %s", late, got)
 		}
 	}
 	w.Failed = []Seen{{Kind: SeenWorkflow, Name: "ci", State: SeenFailed}}
-	if got := w.Line("k7m2", now.Add(time.Hour)); !strings.Contains(got, "hexaship resume k7m2") || strings.Contains(got, "Already red") {
+	// What was red is kept in the line when the window is over with no result, and the line does not guess why.
+	got := w.Line("k7m2", now.Add(time.Hour))
+	if !strings.HasPrefix(got, `Already red: Workflow "ci" failed.`) || !strings.Contains(got, "hexaship resume k7m2") || strings.Contains(got, "not running") {
 		t.Fatal(got)
 	}
 	if got := (Seen{Kind: SeenWorkflow, Name: "deploy", State: SeenCancelled, Link: "https://x.test/r/2"}).Text(); got != `Workflow "deploy" was cancelled: https://x.test/r/2` {

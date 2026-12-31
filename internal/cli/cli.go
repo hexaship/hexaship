@@ -316,6 +316,21 @@ func (a *App) agentShell() bool {
 	return false
 }
 
+// sandboxed says a coding agent's sandbox runs the command (Codex sets these): it may not start a background process, and a
+// watch it started could die with it. The watch is left for a command run outside it.
+func (a *App) sandboxed() bool {
+	if a.agentInside() {
+		return true
+	}
+	for _, kv := range a.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "CODEX_SANDBOX") && v != "" && v != "0" {
+			return true
+		}
+	}
+	return false
+}
+
 // atTerminal says a person is typing: stdin is a terminal and no agent's shell started the command.
 func (a *App) atTerminal() bool { return a.TTY && !a.agentShell() }
 
@@ -487,7 +502,7 @@ func (a *App) watchSaid(j *core.Job) string {
 // resumeWatches starts the watch again for merged jobs whose window is open and that no process holds: a restart within the
 // window loses nothing. The job's own process claims it, so a job is never watched twice.
 func (a *App) resumeWatches(ctx context.Context) {
-	if a.Spawn == nil {
+	if a.Spawn == nil || a.sandboxed() {
 		return
 	}
 	a.Eng.ResumeWatches(ctx, a.Spawn)

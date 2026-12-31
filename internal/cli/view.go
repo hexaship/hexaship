@@ -93,7 +93,9 @@ func (a *App) view(ctx context.Context, j *core.Job) JobView {
 	if j.Watch != nil {
 		v.Watch, v.Attention = j.Watch.Line(j.ID, a.clock()), j.Watch.InInbox()
 		if v.Attention {
-			v.Reason, v.Next = v.Watch, "hexaship dismiss "+j.ID
+			v.Reason = v.Watch
+			// Only the person dismisses: whoever reads this may be an agent, which tells them.
+			v.Next = "Tell the person what the watch found. Only they can dismiss it, at their own terminal or in the dashboard: hexaship dismiss " + j.ID
 		}
 	}
 	if older { // no yes is asked for on what has to be checked again
@@ -198,7 +200,9 @@ func (v JobView) text() string {
 	if v.PRURL != "" && v.State == "needs_you" {
 		b.WriteString("  Pull request: " + v.PRURL + "\n")
 	}
-	if v.Next != "" {
+	if v.Attention {
+		b.WriteString("  " + v.Next + "\n")
+	} else if v.Next != "" {
 		if v.Need == "approval" || v.Need == string(core.NeedPush) {
 			switch {
 			case v.Next == waitNext:

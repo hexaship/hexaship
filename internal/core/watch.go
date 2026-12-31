@@ -97,17 +97,26 @@ func (w *MergeWatch) Pending() bool { return w != nil && !w.Done }
 func (w *MergeWatch) InInbox() bool { return w != nil && w.Attention && !w.Dismissed }
 
 // Line is the watch as one plain line for the job page: what it is doing, or what it found. A watch whose window is over with
-// no result written (nothing was running at its end) says so and what to run.
+// no result written says so and what to run, and keeps what was already red. It does not say why: the stop switch, or a
+// watcher on its last read, are as likely as a stopped Hexaship.
 func (w *MergeWatch) Line(id string, now time.Time) string {
+	red := ""
+	if w != nil && len(w.Failed) > 0 {
+		red = "Already red: " + strings.Join(texts(w.Failed), " ")
+	}
 	switch {
 	case w == nil:
 		return ""
 	case w.Done:
 		return w.Result
 	case !now.Before(w.Ends):
-		return "The watch window ended at " + w.Ends.Local().Format("15:04") + " and no result was written, because Hexaship was not running. Run `hexaship resume " + id + "` to write it."
-	case len(w.Failed) > 0:
-		return "Watching until " + w.Ends.Local().Format("15:04") + ". Already red: " + strings.Join(texts(w.Failed), " ")
+		line := "The watch window ended at " + w.Ends.Local().Format("15:04") + " and its result is not written yet. Run `hexaship resume " + id + "` to write it."
+		if red != "" {
+			line = red + " " + line
+		}
+		return line
+	case red != "":
+		return "Watching until " + w.Ends.Local().Format("15:04") + ". " + red
 	}
 	return "Watching main's CI, deploys and health until " + w.Ends.Local().Format("15:04") + "."
 }

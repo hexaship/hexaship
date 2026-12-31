@@ -723,10 +723,16 @@ func TestWatchReadsMainLessOftenAfterTheFirstMinutes(t *testing.T) {
 	follow(t, h, j.ID)
 	for i := 1; i < len(readAt); i++ {
 		gap := readAt[i].Sub(readAt[i-1])
-		early := readAt[i].Sub(t0) <= 5*time.Minute
-		if early && gap != 30*time.Second || !early && readAt[i].Sub(t0) < 30*time.Minute && gap != time.Minute && gap != 30*time.Second {
-			t.Fatalf("read %d at %s, %s after the one before", i, readAt[i].Sub(t0), gap)
+		at := readAt[i].Sub(t0)
+		switch {
+		case at <= 5*time.Minute && gap != 30*time.Second:
+			t.Fatalf("read %d at %s, %s after the one before: every 30s at first", i, at, gap)
+		case at > 5*time.Minute && at < 30*time.Minute && gap != time.Minute:
+			t.Fatalf("read %d at %s, %s after the one before: once a minute after 5 minutes", i, at, gap)
 		}
+	}
+	if len(readAt) != 36 {
+		t.Fatalf("%d reads, want 36 (10 at 30s, 25 at 1m, 1 at the end)", len(readAt))
 	}
 	if gap := readAt[len(readAt)-1].Sub(t0); gap != 30*time.Minute {
 		t.Fatalf("the last read is at the end of the window, not %s", gap)

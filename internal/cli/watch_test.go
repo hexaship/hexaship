@@ -103,7 +103,8 @@ func TestInboxHoldsAMergeWhoseWatchFoundSomethingUntilDismissed(t *testing.T) {
 	r.code(0, "run-job", id)
 
 	r.code(0, "inbox")
-	for _, want := range []string{id + "  merged  ", `Deploy "production" failed (failure): https://deploys.example.test/d/11/log`, "Run: hexaship dismiss " + id} {
+	for _, want := range []string{id + "  merged  ", `Deploy "production" failed (failure): https://deploys.example.test/d/11/log`,
+		"Tell the person what the watch found. Only they can dismiss it, at their own terminal or in the dashboard: hexaship dismiss " + id} {
 		if !strings.Contains(r.out.String(), want) {
 			t.Fatalf("inbox lacks %q:\n%s", want, r.out)
 		}
@@ -112,7 +113,7 @@ func TestInboxHoldsAMergeWhoseWatchFoundSomethingUntilDismissed(t *testing.T) {
 	var in struct {
 		Jobs []struct{ ID, State, Watch, Next string }
 	}
-	if err := json.Unmarshal(r.out.Bytes(), &in); err != nil || len(in.Jobs) != 1 || in.Jobs[0].State != "merged" || !strings.Contains(in.Jobs[0].Watch, "production") || in.Jobs[0].Next != "hexaship dismiss "+id {
+	if err := json.Unmarshal(r.out.Bytes(), &in); err != nil || len(in.Jobs) != 1 || in.Jobs[0].State != "merged" || !strings.Contains(in.Jobs[0].Watch, "production") || !strings.HasSuffix(in.Jobs[0].Next, "hexaship dismiss "+id) || !strings.HasPrefix(in.Jobs[0].Next, "Tell the person") {
 		t.Fatalf("%v %s", err, r.out)
 	}
 	r.code(0, "status")
@@ -459,4 +460,23 @@ func TestDismissIsForThePerson(t *testing.T) {
 	}
 	r.envVar, r.tty = nil, true
 	r.code(0, "dismiss", id)
+}
+
+// A sandboxed agent may not start a background process, and a watch it started could die with it: it is left for a command
+// run outside. An agent's shell that is not sandboxed starts it as before.
+func TestSandboxedAgentDoesNotStartWatches(t *testing.T) {
+	r := real(t)
+	id := merged(t, r)
+	for _, env := range [][]string{{"CODEX_SANDBOX=seatbelt"}, {"CODEX_SANDBOX_NETWORK_DISABLED=1"}, {"HEXASHIP_AGENT=1"}} {
+		r.spawn, r.envVar = nil, env
+		r.code(0, "inbox")
+		if len(r.spawn) != 0 {
+			t.Fatalf("%v: spawned %v", env, r.spawn)
+		}
+	}
+	r.spawn, r.envVar = nil, []string{"CLAUDECODE=1"}
+	r.code(0, "inbox")
+	if len(r.spawn) != 1 || r.spawn[0] != id {
+		t.Fatalf("spawned %v", r.spawn)
+	}
 }
