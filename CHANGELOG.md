@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2
+
+For Linux (amd64, arm64) and Mac (Apple silicon). Released through the release gate (docs/releasing.md); its report for this commit is attached to the release.
 
 ### New
 
