@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 )
 
@@ -82,7 +83,7 @@ func receipt(v core.Verdict, base string) Receipt {
 				ran[step] = true
 				failed[step] = status == "FAIL  "
 			}
-		case strings.HasPrefix(step, "migrations"): // not a page: it says nothing about whether the app starts
+		case check.MigrationStep(rest): // by its exact name: not a page, and a browser check called "migrations" is not one of these
 			has["migrations"] = true
 		default:
 			if status == "PASS  " || status == "FAIL  " {
@@ -119,7 +120,7 @@ func receipt(v core.Verdict, base string) Receipt {
 			r.NotChecked = append(r.NotChecked, "the repo's own tests: "+why)
 		}
 		if !has["migrations"] {
-			r.NotChecked = append(r.NotChecked, "database migrations: the check settings name no migrate command")
+			r.NotChecked = append(r.NotChecked, "database migrations: the check settings name no migrate command; add `migrate` to .hexaship.json on the main branch to check them")
 		}
 		if !has["the app starts"] && !others {
 			if failed["build"] {

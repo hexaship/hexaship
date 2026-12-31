@@ -195,10 +195,12 @@ func TestCheckSaysWhenMigrationsWereNotChecked(t *testing.T) {
 		want  string
 		not   string
 	}{
-		{"none", []string{"PASS  build", "PASS  tests", "PASS  the app starts"}, "database migrations: the check settings name no migrate command", ""},
+		{"none", []string{"PASS  build", "PASS  tests", "PASS  the app starts"}, "database migrations: the check settings name no migrate command; add `migrate` to .hexaship.json on the main branch to check them", ""},
+		// a browser check called "migrations" is a page, not a step of the migrations check
+		{"a page called migrations", []string{"PASS  build", "PASS  tests", "PASS  migrations page lists the files", "FAIL  migrations: it is empty", "PASS  migrations"}, "database migrations: the check settings name no migrate command", ""},
 		{"passed", []string{"PASS  build", "PASS  tests", "PASS  migrations, main's migrate on an empty database (make db)", "PASS  the app starts"}, "", "database migrations"},
 		{"failed", []string{"PASS  build", "FAIL  migrations, rollback (make down): the change's rollback command failed.", "PASS  the app starts"}, "", "database migrations"},
-		{"not run", []string{"PASS  build", "NOT TESTED  migrations: the build failed", "PASS  the app starts"}, "migrations: the build failed", "no migrate command"},
+		{"not run", []string{"PASS  build", "NOT TESTED  migrations, the check: the build failed", "PASS  the app starts"}, "migrations, the check: the build failed", "no migrate command"},
 	} {
 		r, _ := checkRig(t, checkout{branch: "fix", head: sha(1)})
 		r.tester.lines = c.lines

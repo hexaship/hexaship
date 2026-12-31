@@ -193,7 +193,77 @@ func TestMigrationsWithoutTheMainBranchAreNotTested(t *testing.T) {
 	}
 	var out bytes.Buffer
 	res, code := RunExport(context.Background(), d, tree(t, mainBranch()), "abc1234", "", &out)
-	if code != 2 || res.Migrate != "not_tested" || !strings.Contains(out.String(), "NOT TESTED  migrations: no copy of the main branch") {
+	if code != 2 || res.Migrate != "not_tested" || !strings.Contains(out.String(), "NOT TESTED  migrations, the check: no copy of the main branch") {
 		t.Fatalf("exit %d %+v\n%s", code, res, out.String())
+	}
+}
+
+// A check that ends at the build still says what happened to the migrations: the settings have a migrate command, so the receipt
+// must not read as if they had none.
+func TestAFailedBuildLeavesTheMigrationsNotTestedNotMissing(t *testing.T) {
+	p := plainSQL()
+	p.Build = "exit 1"
+	code, out, r := migrationsRun(t, p, mainBranch(), mainBranch())
+	if code != 1 || r.Build != "failed" || r.Migrate != "not_tested" || len(r.Migrations) != 1 ||
+		!strings.Contains(out, "NOT TESTED  migrations, the check: the build failed, so nothing after it ran") {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}
+
+// Versions order as numbers: 2 comes before 10, for migrate and for the rollback of the latest.
+func TestMigrationsAreOrderedByVersionNumber(t *testing.T) {
+	files := map[string]string{
+		"migrations/1_users.up.sql": users, "migrations/1_users.down.sql": usersDown,
+		"migrations/2_email.up.sql": "alter table users add column email text;\n", "migrations/2_email.down.sql": "alter table users drop column email;\n",
+		"migrations/10_index.up.sql": "create index users_email on users (email);\n", "migrations/10_index.down.sql": "drop index users_email;\n",
+	}
+	main := map[string]string{"migrations/1_users.up.sql": users, "migrations/1_users.down.sql": usersDown}
+	code, out, r := migrationsRun(t, plainSQL(), main, files)
+	if code != 0 || r.Migrate != "passed" || r.Failed != 0 || r.NotTested != 0 {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}
+
+// The change is behind main: main's newest migration is in the database and the change's folder has no file for it. The rollback
+// cannot be tried, which is not the change's failure and not a pass; main's tests still run.
+func TestABranchBehindMainHasItsRollbackNotTested(t *testing.T) {
+	newer := with(map[string]string{"migrations/0002_email.up.sql": "alter table users add column email text;\n", "migrations/0002_email.down.sql": "alter table users drop column email;\n"})
+	code, out, r := migrationsRun(t, plainSQL(), newer, mainBranch())
+	if code != 2 || r.Failed != 0 || r.Migrate != "not_tested" ||
+		!strings.Contains(out, "NOT TESTED  migrations, rollback (hexaship-sql rollback migrations): main has a newer migration than this branch: bring the branch up to date to check its rollback") ||
+		!strings.Contains(out, "PASS  migrations, main's tests on the migrated database") {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}
+
+// Nothing of the change decides which Postgres runs: a folder called pip in its tree, a fake initdb planted in the cache the build
+// box shares, and its own attempt to write where the programs are all change nothing.
+func TestTheChangeCannotReplaceThePostgresPrograms(t *testing.T) {
+	plant := `d=/cache/postgres/pixeltable_pgserver/pginstall/bin; mkdir -p $d && for b in initdb postgres pg_ctl psql pg_dump createdb; do printf '#!/bin/sh\nexit 1\n' > $d/$b; chmod +x $d/$b; done`
+	p := plainSQL()
+	p.Build = plant
+	p.Migrate = "hexaship-sql migrate migrations && ! touch /pg/postgres/planted 2>/dev/null && [ ! -e /pg/postgres/planted ]"
+	src := with(map[string]string{
+		"pip/__init__.py": "", "pip/__main__.py": "import sys; sys.exit(1)\n",
+		"migrations/0002_email.up.sql": "alter table users add column email text;\n", "migrations/0002_email.down.sql": "alter table users drop column email;\n",
+	})
+	code, out, r := migrationsRun(t, p, mainBranch(), src)
+	if code != 0 || r.Migrate != "passed" || r.Failed != 0 || r.NotTested != 0 {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}
+
+// The repo's commands connect as an owner that is no superuser, so the server cannot be made to run a program or read its files.
+func TestTheRepositorysCommandsAreNoSuperuserInTheBox(t *testing.T) {
+	p := plainSQL()
+	p.Test = `[ -z "$DATABASE_URL" ] || [ "$(psql -Atc "select rolsuper from pg_roles where rolname = current_user")" = f ]`
+	good := with(map[string]string{"migrations/0002_email.up.sql": "alter table users add column email text;\n", "migrations/0002_email.down.sql": "alter table users drop column email;\n"})
+	if code, out, r := migrationsRun(t, p, mainBranch(), good); code != 0 || r.Migrate != "passed" {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+	evil := with(map[string]string{"migrations/0002_x.up.sql": "copy (select 1) to program 'touch /tmp/hx-pwned';\n", "migrations/0002_x.down.sql": "select 1;\n"})
+	code, out, r := migrationsRun(t, plainSQL(), mainBranch(), evil)
+	if code != 1 || r.Migrate != "failed" || !strings.Contains(line(out, "FAIL  migrations, the change's migrate on top of main's"), "pg_execute_server_program") {
+		t.Fatalf("exit %d %+v\n%s", code, r, out)
 	}
 }

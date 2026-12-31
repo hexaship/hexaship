@@ -144,8 +144,13 @@ func (e *Engine) makeReceipt(ctx context.Context, j *core.Job, prof core.Profile
 		}
 		ran("the build", cr.Build, cr.BuildSeconds, "No build step is set up for this repo, so nothing was built.")
 		ran("the repo's own tests", cr.Tests, cr.TestSeconds, "No tests of the repo's own were run.")
-		if cr.Migrate == "" || cr.Migrate == "none" {
-			r.NotChecked = append(r.NotChecked, "Database migrations were not checked: the check settings name no migrate command.")
+		// By what the settings say, not by what the result holds: a check that ended early leaves no migrations result, and
+		// that is not "no migrate command".
+		switch {
+		case prof.Migrate == "":
+			r.NotChecked = append(r.NotChecked, "Database migrations were not checked: the check settings name no migrate command. Add `migrate` to .hexaship.json to check them.")
+		case len(cr.Migrations) == 0:
+			r.NotChecked = append(r.NotChecked, receipt.NotRun+"migrations, the check: the check recorded no result for them")
 		}
 		for _, m := range cr.Migrations {
 			if m.Status == "passed" || m.Status == "failed" {

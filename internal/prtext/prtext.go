@@ -259,8 +259,8 @@ func Body(j core.Job, r check.Result, pics []Picture, private bool, notRun ...st
 	if r.Tests == "none" {
 		notes = append(notes, "No tests of the repo's own were run.")
 	}
-	if r.Migrate == "" || r.Migrate == "none" {
-		notes = append(notes, "Database migrations were not checked: the check settings name no migrate command.")
+	if r.Migrate == "none" { // the run saw settings with no migrate command
+		notes = append(notes, "Database migrations were not checked: the check settings name no migrate command. Add `migrate` to .hexaship.json to check them.")
 	}
 	if len(r.Scenarios) == 0 {
 		notes = append(notes, "No page was opened in a browser.")

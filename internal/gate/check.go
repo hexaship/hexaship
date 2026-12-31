@@ -165,8 +165,8 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	c.Dir = export
 	for _, kv := range os.Environ() {
 		switch k, _, _ := strings.Cut(kv, "="); k {
-		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR":
-			continue
+		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", check.MainEnv:
+			continue // the main branch's folder is the gate's to name, never a value this process was started with
 		}
 		c.Env = append(c.Env, kv)
 	}

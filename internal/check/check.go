@@ -179,6 +179,7 @@ type runner struct {
 	head                         string // set for a plain export: no git is run there
 	prof                         core.Profile
 	needs                        core.Needs
+	migrationsSaid               bool   // the migrations check ran, or said why it did not
 	main                         string // a plain export of the main branch, for the migrations check; empty when none was given
 	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
 	nodeNote                     string // which Node ran, when it is not the very one asked for
@@ -243,6 +244,17 @@ func (r *runner) code() int {
 }
 
 func (r *runner) run(ctx context.Context) int {
+	code := r.runChecks(ctx)
+	// A run that ended early, for whatever reason, said nothing about the migrations. With a migrate command in the settings
+	// that is a NOT TESTED line, never silence: the receipt would say the settings name no migrate command.
+	if !r.migrationsSaid && r.prof.Migrate != "" {
+		r.migrationsSkipped("the check ended before the migrations could be tried")
+		code = r.code()
+	}
+	return code
+}
+
+func (r *runner) runChecks(ctx context.Context) int {
 	var cs struct {
 		Scenarios []step `json:"scenarios"`
 	}
@@ -268,6 +280,9 @@ func (r *runner) run(ctx context.Context) int {
 		r.prof.Repo = strings.TrimSpace(string(b))
 	}
 	p := r.prof
+	if p.Migrate == "" {
+		r.res.Migrate = "none" // said at once: the receipt tells "no migrate command" from a run that ended before the migrations
+	}
 	if p.Build == "" && p.Test == "" && p.Start == "" && p.Migrate == "" && len(cs.Scenarios) == 0 {
 		r.line("not_tested", "everything", "nothing to build, test or run was set up")
 		return 2
@@ -327,6 +342,11 @@ func (r *runner) run(ctx context.Context) int {
 				r.line("not_tested", s.Name, why)
 				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why, NoBox: noBox})
 			}
+			skip := "the build failed, so nothing after it ran"
+			if noBox {
+				skip = "the box for the build could not be made, so the migrations were not tried"
+			}
+			r.migrationsSkipped(skip)
 			return r.code()
 		}
 	}

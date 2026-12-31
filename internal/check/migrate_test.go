@@ -3,6 +3,7 @@ package check
 import (
 	"bytes"
 	"encoding/json"
+	boxfile "github.com/hexaship/hexaship/build/box"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,7 @@ var full = core.Profile{Build: "make", Test: "make test", Migrate: "hexaship-sql
 
 // everything is a run in which every step the script has passed.
 func everything() migrateRun {
-	g := migrateRun{"setup": {}}
+	g := migrateRun{"setup": {}, "end": {}}
 	for _, k := range []string{"main_build", "main_migrate", "apply", "again", "again_schema", "rollback", "reapply", "reapply_schema", "main_tests"} {
 		g[k] = ran{seconds: 1}
 	}
@@ -113,7 +114,7 @@ func TestNoRollbackCommandIsNotTestedNeverPassed(t *testing.T) {
 }
 
 func TestWithoutABuildOrTestsOnlyTheMigrationStepsRun(t *testing.T) {
-	ms := migrateLines(core.Profile{Migrate: "m", Rollback: "r"}, migrateRun{"setup": {}, "main_migrate": {}, "apply": {}, "again": {}, "again_schema": {}, "rollback": {}, "reapply": {}, "reapply_schema": {}})
+	ms := migrateLines(core.Profile{Migrate: "m", Rollback: "r"}, migrateRun{"setup": {}, "end": {}, "main_migrate": {}, "apply": {}, "again": {}, "again_schema": {}, "rollback": {}, "reapply": {}, "reapply_schema": {}})
 	if len(ms) != 5 || strings.Contains(summary(ms), "build") || strings.Contains(summary(ms), "tests") {
 		t.Fatalf("%s", summary(ms))
 	}
@@ -121,16 +122,16 @@ func TestWithoutABuildOrTestsOnlyTheMigrationStepsRun(t *testing.T) {
 
 func TestNothingThatDidNotRunIsPassed(t *testing.T) {
 	// Postgres did not start: the one line says whose it is.
-	ms := migrateLines(full, migrateRun{"setup": {code: 1, output: "could not get the pinned Postgres"}})
+	ms := migrateLines(full, migrateRun{"setup": {code: 1, output: "could not get the pinned Postgres"}, "end": {}})
 	if len(ms) != 1 || ms[0].Status != "not_tested" || !strings.Contains(ms[0].Reason, "could not be started") || !strings.Contains(ms[0].Reason, "pinned Postgres") {
 		t.Fatalf("%+v", ms)
 	}
 	// Nothing at all came back: the box ended first.
-	if ms = migrateLines(full, migrateRun{}); len(ms) != 1 || ms[0].Status != "not_tested" {
+	if ms = migrateLines(full, migrateRun{}); len(ms) != 2 || ms[0].Status != "not_tested" || ms[1].Status != "not_tested" {
 		t.Fatalf("%+v", ms)
 	}
 	// The box ended after the second step.
-	ms = migrateLines(full, migrateRun{"setup": {}, "main_build": {}, "main_migrate": {}})
+	ms = migrateLines(full, migrateRun{"setup": {}, "end": {}, "main_build": {}, "main_migrate": {}})
 	for _, m := range ms {
 		if m.Status == "failed" || m.Status == "passed" && strings.Contains(m.Name, "second time") {
 			t.Fatalf("%s", summary(ms))
@@ -140,14 +141,14 @@ func TestNothingThatDidNotRunIsPassed(t *testing.T) {
 		t.Fatalf("%s", summary(ms))
 	}
 	// pg_dump failed, so no two schemas were compared: not a pass for the second run.
-	g := migrateRun{"setup": {}, "main_build": {}, "main_migrate": {}, "apply": {}, "dump": {code: 1, output: "connection refused"}}
+	g := migrateRun{"setup": {}, "end": {}, "main_build": {}, "main_migrate": {}, "apply": {}, "dump": {code: 1, output: "connection refused"}}
 	ms = migrateLines(full, g)
 	last := ms[len(ms)-2]
 	if last.Status != "not_tested" || !strings.Contains(last.Reason, "schema could not be read") || strings.Contains(summary(ms), "passed migrations, the change's migrate run") {
 		t.Fatalf("%s\n%+v", summary(ms), ms)
 	}
 	// A dump that failed after the second run left no comparison: the line is not a pass either.
-	g = migrateRun{"setup": {}, "main_build": {}, "main_migrate": {}, "apply": {}, "again": {}, "dump": {code: 1}}
+	g = migrateRun{"setup": {}, "end": {}, "main_build": {}, "main_migrate": {}, "apply": {}, "again": {}, "dump": {code: 1}}
 	ms = migrateLines(full, g)
 	for _, m := range ms {
 		if strings.Contains(m.Name, "second time") {
@@ -203,7 +204,7 @@ func TestThePostgresPinIsWellFormed(t *testing.T) {
 	if !regexp.MustCompile(`^pixeltable-pgserver==\d+\.\d+\.\d+ --hash=sha256:[0-9a-f]{64} --hash=sha256:[0-9a-f]{64}\n$`).MatchString(req) || postgresAmd64 == postgresArm64 {
 		t.Fatalf("%q", req)
 	}
-	if bytes.Count(migrateScript, []byte("--require-hashes")) != 1 || !bytes.Contains(migrateScript, []byte("--only-binary=:all:")) || !bytes.Contains(migrateScript, []byte("--no-deps")) {
+	if bytes.Count(pgSetupScript, []byte("--require-hashes")) != 1 || !bytes.Contains(pgSetupScript, []byte("--only-binary=:all:")) || !bytes.Contains(pgSetupScript, []byte("--no-deps")) {
 		t.Error("the script must install only hash-checked wheels, and no dependencies")
 	}
 }
@@ -236,7 +237,7 @@ func TestAMigrateCommandWithNoMainBranchIsNotTested(t *testing.T) {
 	var out bytes.Buffer
 	r := &runner{w: &out, prof: core.Profile{Migrate: "m"}}
 	r.migrations(t.Context())
-	if r.res.Migrate != "not_tested" || r.res.NotTested != 1 || r.res.Passed != 0 || !strings.HasPrefix(out.String(), "NOT TESTED  migrations: no copy of the main branch") {
+	if r.res.Migrate != "not_tested" || r.res.NotTested != 1 || r.res.Passed != 0 || !strings.HasPrefix(out.String(), "NOT TESTED  migrations, the check: no copy of the main branch") {
 		t.Fatalf("%+v\n%s", r.res, out.String())
 	}
 }
@@ -245,7 +246,7 @@ func TestASkippedMigrationsCheckIsNotTested(t *testing.T) {
 	var out bytes.Buffer
 	r := &runner{w: &out, prof: core.Profile{Migrate: "m"}}
 	r.migrationsSkipped("the build failed, so nothing after it ran")
-	if r.res.Migrate != "not_tested" || r.res.NotTested != 1 || out.String() != "NOT TESTED  migrations: the build failed, so nothing after it ran\n" {
+	if r.res.Migrate != "not_tested" || r.res.NotTested != 1 || out.String() != "NOT TESTED  migrations, the check: the build failed, so nothing after it ran\n" {
 		t.Fatalf("%+v\n%s", r.res, out.String())
 	}
 }
@@ -258,5 +259,173 @@ func TestTheProfileKeepsMigrateAndRollbackOutOfAFileThatHasNone(t *testing.T) {
 	b, _ := json.Marshal(core.Profile{Build: "b"})
 	if strings.Contains(string(b), "migrate") || strings.Contains(string(b), "rollback") {
 		t.Fatalf("%s", b)
+	}
+}
+
+// The script ends with a line of its own. Without it the run was cut short or interfered with, and nothing it recorded is a pass,
+// all steps there or not.
+func TestARunWithoutTheScriptsLastLineIsNeverAPass(t *testing.T) {
+	g := everything()
+	delete(g, "end")
+	ms := migrateLines(full, g)
+	last := ms[len(ms)-1]
+	if last.Name != "migrations, the run" || last.Status != "not_tested" || !strings.Contains(last.Reason, "cannot be relied on") {
+		t.Fatalf("%s", summary(ms))
+	}
+	// the steps it did record are still said as they are; what it did not record is not tested
+	g = migrateRun{"setup": {}, "main_migrate": {}, "apply": {}}
+	ms = migrateLines(full, g)
+	for _, m := range ms[:len(ms)-1] {
+		if m.Status == "passed" && !strings.Contains(m.Name, "main's") && !strings.Contains(m.Name, "on top of") {
+			t.Errorf("%s", summary(ms))
+		}
+	}
+	if ms[len(ms)-1].Name != "migrations, the run" {
+		t.Fatalf("%s", summary(ms))
+	}
+	// a run that ended as it should has no such line
+	if ms = migrateLines(full, everything()); strings.Contains(summary(ms), "the run") {
+		t.Fatalf("%s", summary(ms))
+	}
+}
+
+// hexaship-sql says (exit 3) that the database holds a migration newer than the change's folder. That is not a failure of the
+// change and not a pass; main's tests still ran.
+func TestARollbackOfABranchBehindMainIsNotTestedAndTheTestsGoOn(t *testing.T) {
+	g := everything()
+	delete(g, "reapply")
+	delete(g, "reapply_schema")
+	g["rollback"] = ran{code: 3, output: "hexaship-sql: main has a newer migration than this branch (0003_x): bring the branch up to date to check its rollback"}
+	ms := migrateLines(full, g)
+	var rollback, reapply, tests Migration
+	for _, m := range ms {
+		switch {
+		case strings.HasPrefix(m.Name, nameRollback):
+			rollback = m
+		case strings.HasPrefix(m.Name, nameReapply):
+			reapply = m
+		case strings.HasPrefix(m.Name, nameTests):
+			tests = m
+		}
+	}
+	if rollback.Status != "not_tested" || !strings.Contains(rollback.Reason, "main has a newer migration than this branch: bring the branch up to date to check its rollback") ||
+		reapply.Status != "not_tested" || tests.Status != "passed" {
+		t.Fatalf("%s\n%+v", summary(ms), ms)
+	}
+	// a command of the repo that happens to exit 3 is an ordinary failure
+	g["rollback"] = ran{code: 3, output: "boom"}
+	for _, m := range migrateLines(full, g) {
+		if strings.HasPrefix(m.Name, nameRollback) && m.Status != "failed" {
+			t.Errorf("%+v", m)
+		}
+	}
+}
+
+// The receipt tells these lines from a browser check by their exact names, with or without a command in parentheses.
+func TestMigrationStepsAreToldByTheirExactNames(t *testing.T) {
+	for _, line := range []string{nameWhole, nameWhole + ": the build failed", nameRollback, nameRollback + " (make down)", nameRollback + ": the settings name none",
+		nameMain + " (psql -c 'x: y')", nameAfter + ": not run", nameRun} {
+		if !MigrationStep(line) {
+			t.Errorf("%q is one", line)
+		}
+	}
+	for _, line := range []string{"migrations page shows the list", "migrations, something else", "the migrations page", "migrationsx", nameRollback + "x", "", "build"} {
+		if MigrationStep(line) {
+			t.Errorf("%q is not one", line)
+		}
+	}
+	// every name the code makes is one
+	for _, ms := range [][]Migration{migrateLines(full, everything()), migrateLines(full, migrateRun{}), migrateLines(full, migrateRun{"setup": {code: 1}})} {
+		for _, m := range ms {
+			if !MigrationStep(m.Name + ": " + m.Reason) {
+				t.Errorf("%q", m.Name)
+			}
+		}
+	}
+}
+
+// The pinned Postgres is fetched where the change cannot interfere: from /tmp with python -I (the change's own folder would
+// otherwise be first on sys.path, and a folder called pip in it would run instead of pip, before the hash check), into a folder
+// that is made new (pip --target leaves one that exists as it is), in a script that runs in a box with none of the repository.
+func TestPostgresIsFetchedFromTmpIsolatedIntoAFreshFolder(t *testing.T) {
+	s := string(pgSetupScript)
+	cd := strings.Index(s, "\ncd /tmp ")
+	rm := strings.Index(s, "rm -rf /pg/postgres")
+	mk := strings.Index(s, "mkdir /pg/postgres")
+	pip := strings.Index(s, "python3 -I -m pip install")
+	if cd < 0 || rm < cd || mk < rm || pip < mk || !strings.Contains(s, "--target /pg/postgres") || !strings.Contains(s, "--require-hashes") ||
+		strings.Contains(strings.ReplaceAll(s, "python3 -I -m pip", ""), "pip ") && false {
+		t.Fatalf("order: cd %d, rm %d, mkdir %d, pip %d\n%s", cd, rm, mk, pip, s)
+	}
+	// the migrations box runs no pip and no python at all, so nothing of the change can stand in for it there
+	if m := string(migrateScript); strings.Contains(m, "pip") || strings.Contains(m, "python") || strings.Contains(m, "/cache") {
+		t.Errorf("migrate.sh fetches or reads packages itself")
+	}
+	if !strings.Contains(string(migrateScript), "/pg/postgres/pixeltable_pgserver/pginstall/bin") {
+		t.Error("the programs are not the ones of the read-only volume")
+	}
+}
+
+// The repo's commands connect as an owner that is no superuser; the superuser is for the script alone, on a socket of its own.
+func TestTheRepositorysCommandsAreNotSuperuser(t *testing.T) {
+	m := string(migrateScript)
+	for _, want := range []string{"export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=app PGDATABASE=app", `DATABASE_URL="postgresql://app@127.0.0.1:5432/app"`,
+		"create role app login nosuperuser", `"$B/createdb" -h "$S" -U postgres -O app app`, "host app app 127.0.0.1/32 trust", "local all postgres trust",
+		`PGHOST="$S" PGUSER=postgres "$B/pg_dump"`, "chmod 700"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Contains(m, "PGUSER=postgres PGDATABASE") || strings.Contains(m, "postgresql://postgres") {
+		t.Error("a command of the repo would connect as the superuser")
+	}
+	// every way out of the script passes through the line that ends it
+	if !strings.Contains(m, "trap finish EXIT") || !strings.Contains(m, `printf 'end\t0\t0\n'`) {
+		t.Error("no last line")
+	}
+}
+
+// The pin is for the Python of the box image. This fails when the image moves off Debian trixie (Python 3.13), before a run does.
+func TestThePinMatchesThePythonOfTheBoxImage(t *testing.T) {
+	cf := string(boxfile.Containerfile)
+	last := cf[strings.LastIndex(cf, "\nFROM "):]
+	line, _, _ := strings.Cut(strings.TrimPrefix(last, "\n"), "\n")
+	if !strings.Contains(line, "-trixie") || !strings.Contains(cf, "python3 ") {
+		t.Fatalf("the box image is no longer Debian trixie with its python3 (%s): the Postgres wheel pinned in migrate.go is for CPython 3.13; pin the wheel of the new Python, with its hashes", line)
+	}
+	if !strings.Contains(postgresPythonTag, "313") {
+		t.Fatal(postgresPythonTag)
+	}
+}
+
+// A run that ends early says so for the migrations too, never nothing: the check settings have a migrate command. This needs no
+// box: the image does not exist, so nothing can start.
+func TestARunThatEndsEarlyStillSaysWhatHappenedToTheMigrations(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	old := image
+	image = "localhost/hexaship-no-such-image:0"
+	t.Cleanup(func() { image = old })
+	for _, c := range []struct {
+		name  string
+		prof  core.Profile
+		lines string
+		code  int
+	}{
+		{"with migrate", core.Profile{Build: "b", Test: "t", Migrate: "m"}, "NOT TESTED  migrations, the check: the check ended before the migrations could be tried", 2},
+		{"without", core.Profile{Build: "b", Test: "t"}, "", 2},
+	} {
+		d := t.TempDir()
+		if _, err := Prepare(d, c.prof, nil, "/bin/false", core.Needs{}); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		res, code := RunExport(t.Context(), d, t.TempDir(), "abc1234", t.TempDir(), &out)
+		if code != c.code || c.lines != "" && !strings.Contains(out.String(), c.lines) || (c.lines == "") != (res.Migrate == "none") ||
+			c.lines == "" && strings.Contains(out.String(), "migrations") {
+			t.Errorf("%s: exit %d %+v\n%s", c.name, code, res, out.String())
+		}
+		if c.lines != "" && (res.Migrate != "not_tested" || len(res.Migrations) != 1 || res.NotTested != 2) {
+			t.Errorf("%s: %+v", c.name, res)
+		}
 	}
 }

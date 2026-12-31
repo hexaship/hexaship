@@ -22,7 +22,6 @@ The notes page gets a search box. Typing a word shows only matching notes.
 ## Not checked / worth knowing
 
 - Very long lists are not paged in the export. (export.go)
-- Database migrations were not checked: the check settings name no migrate command.
 
 ## Risk
 

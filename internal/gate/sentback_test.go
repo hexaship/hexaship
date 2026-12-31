@@ -119,6 +119,8 @@ func TestOnlyAMigrateCommandAsksForTheMainBranch(t *testing.T) {
 // The check of a profile with a migrate command is given the main branch the change was merged into, as a plain export the host
 // made and removes; one without gets nothing.
 func TestTheCheckGetsTheMainBranchOnlyForMigrations(t *testing.T) {
+	// a value this process was started with is never passed on: the folder is the gate's to name
+	t.Setenv("HEXASHIP_CHECK_MAIN", "/somewhere/else")
 	for _, c := range []struct{ name, profile, wantMain string }{
 		{"with migrate", `{"test":"t","migrate":"m"}`, "page.txt"},
 		{"without migrate", `{"test":"t"}`, ""},

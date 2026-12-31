@@ -9,7 +9,6 @@ Sign-in works again.
 
 - No build step is set up for this repo, so nothing was built.
 - No tests of the repo's own were run.
-- Database migrations were not checked: the check settings name no migrate command.
 - No page was opened in a browser.
 
 ## Risk

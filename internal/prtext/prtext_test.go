@@ -230,3 +230,22 @@ func TestReRunCommandsAreCleanAndWhole(t *testing.T) {
 		t.Errorf("a long command shown cut:\n%s", body)
 	}
 }
+
+// A passed migrations step is listed; a run that saw no migrate command says migrations were not checked, with what to do; one
+// that ended before it could say anything (no result for them) says nothing it does not know.
+func TestBodySaysWhatHappenedToTheMigrations(t *testing.T) {
+	j := core.Job{Request: "Add a column.", Passed: head, Plan: core.Plan{Summary: "Adds a column.", Risk: "low"}}
+	passed := check.Result{Build: "passed", Tests: "passed", Head: head, Migrate: "passed",
+		Migrations: []check.Migration{{Name: "migrations, rollback (make down)", Status: "passed"}}}
+	none := check.Result{Build: "passed", Tests: "passed", Head: head, Migrate: "none"}
+	unknown := check.Result{Build: "passed", Tests: "passed", Head: head}
+	if b := bodyP(j, passed, nil); !strings.Contains(b, `- Passed: migrations, rollback \(make down\)`) || strings.Contains(b, "were not checked") {
+		t.Errorf("%s", b)
+	}
+	if b := bodyP(j, none, nil); !strings.Contains(b, "Database migrations were not checked: the check settings name no migrate command. Add `migrate` to .hexaship.json to check them.") {
+		t.Errorf("%s", b)
+	}
+	if b := bodyP(j, unknown, nil); strings.Contains(b, "igrations") {
+		t.Errorf("%s", b)
+	}
+}
