@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -308,6 +309,12 @@ func (p *Planner) Profile(ctx context.Context, repoDir, base, t string) (core.Pr
 		return core.Proposal{}, err
 	}
 	sources := learned.Sources(out)
+	// Plain SQL migrations are found by the host in the files, never by the agent: the commands are Hexaship's own tool's.
+	if dir, all := learn.PlainSQL(root.FS()); dir != "" {
+		var from map[string]string
+		out.Migrate, out.Rollback, from = learn.MigrateCommands(dir, all)
+		maps.Copy(sources, from)
+	}
 	if both {
 		sources[learn.Build] += " and " + learn.FromAgent
 	}

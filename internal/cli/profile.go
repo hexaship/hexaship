@@ -194,7 +194,7 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 // built and tested in. The person checks it before anything is used.
 func (a *App) showSources(p core.Proposal) {
 	line := func(s string) { a.noteLine("  "+s, s) }
-	for _, k := range []struct{ key, label string }{{learn.Install, "install"}, {learn.Build, "build"}, {learn.Test, "tests"}} {
+	for _, k := range []struct{ key, label string }{{learn.Install, "install"}, {learn.Build, "build"}, {learn.Test, "tests"}, {learn.Migrate, "migrate"}, {learn.Rollback, "rollback"}} {
 		switch from := dropControls(p.Sources[k.key]); {
 		case from == "":
 		case strings.HasPrefix(from, learn.NoTestsFound): // not a file the command came from

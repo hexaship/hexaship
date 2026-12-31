@@ -478,6 +478,36 @@ func TestProfileTakesTheTestsCIRuns(t *testing.T) {
 	}
 }
 
+// Plain SQL migrations are found in the files by the host, whatever the agent answers; each command says where it came from.
+func TestProfileProposesCommandsForPlainSQLMigrations(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, map[string]string{"db/migrations/0001_a.up.sql": "select 1;\n", "db/migrations/0001_a.down.sql": "select 1;\n",
+		"db/migrations/0002_b.up.sql": "select 1;\n", "db/migrations/0002_b.down.sql": "select 1;\n"})
+	f := &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Migrate != "hexaship-sql migrate db/migrations" || p.Rollback != "hexaship-sql rollback db/migrations" ||
+		!strings.Contains(p.Sources["migrate"], "db/migrations") || !strings.Contains(p.Sources["rollback"], ".down.sql") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// the agent is not told, so it cannot decide them
+	if strings.Contains(f.reqs[0].Prompt, "hexaship-sql") {
+		t.Error(f.reqs[0].Prompt)
+	}
+	// a down file missing: migrate only, and the source says why
+	commitFiles(t, clone, map[string]string{"db/migrations/0003_c.up.sql": "select 1;\n"})
+	f = &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	p, err = New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Migrate == "" || p.Rollback != "" || !strings.Contains(p.Sources["rollback"], "not every .up.sql") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// no migrations: nothing is proposed
+	clone, _ = repo(t)
+	f = &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	if p, err = New(f).Profile(context.Background(), clone, "", "claude"); err != nil || p.Migrate != "" || p.Rollback != "" || p.Sources["migrate"] != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
 // An affected-only filter has nothing to go by in a box: it is taken out, never a reason to fail init.
 func TestProfileWidensAffectedOnly(t *testing.T) {
 	const install = "pnpm install --frozen-lockfile"

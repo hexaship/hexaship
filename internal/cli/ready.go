@@ -131,6 +131,10 @@ func (a *App) showSettings(title, raw, path string, saved bool) {
 	row("build", p.Build)
 	row("start", p.Start)
 	row("tests", p.Test)
+	if p.Migrate != "" {
+		row("migrate", p.Migrate)
+		row("rollback", p.Rollback)
+	}
 	if n := len(p.Env); n > 0 {
 		row("env", fmt.Sprintf("%d test value(s)", n))
 	}
