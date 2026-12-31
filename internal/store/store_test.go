@@ -292,3 +292,28 @@ func TestWatchRoundTrip(t *testing.T) {
 		t.Fatal("the list carries it too")
 	}
 }
+
+func TestCorruptWatchDoesNotHideTheJobs(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	good, bad := &core.Job{Remote: "o/n", State: core.Merged}, &core.Job{Remote: "o/n", State: core.Merged}
+	for _, j := range []*core.Job{good, bad} {
+		if err := s.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET watch = '{"commit": [oops' WHERE id = ?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Jobs(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%d jobs: %v", len(all), err)
+	}
+	got, err := s.Job(ctx, bad.ID)
+	if err != nil || got.Watch == nil || !got.Watch.Done || got.Watch.Pending() || got.Watch.InInbox() || !strings.Contains(got.Watch.Result, "could not be read") {
+		t.Fatalf("%+v %v", got.Watch, err)
+	}
+	if other, _ := s.Job(ctx, good.ID); other.Watch != nil {
+		t.Fatal("the other job has a watch")
+	}
+}

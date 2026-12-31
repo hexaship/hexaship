@@ -5,5 +5,5 @@ Checking before merging, this can take a minute...
   Merging, after one last look at its checks and the main branch
   Removing the job's working copy
 Merged. Job j1 is done.
-Hexaship goes on watching main's CI, deploys and health for 30 minutes. If something goes red it is in `hexaship inbox`.
+Hexaship goes on watching main's CI and deploys for 30 minutes. If something goes red it is in `hexaship inbox`.
 --- stderr ---

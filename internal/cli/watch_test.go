@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +43,7 @@ func merged(t *testing.T, r *rig) string {
 func TestApproveStartsTheWatchInTheBackground(t *testing.T) {
 	r := real(t)
 	id := merged(t, r)
-	if r.spawn[len(r.spawn)-1] != id || !strings.Contains(r.out.String(), "Hexaship goes on watching main's CI, deploys and health for 30 minutes.") {
+	if r.spawn[len(r.spawn)-1] != id || !strings.Contains(r.out.String(), "Hexaship goes on watching main's CI and deploys for 30 minutes.") {
 		t.Fatalf("spawned %v: %s", r.spawn, r.out)
 	}
 	j, _ := r.h.Eng.Store.Job(ctx, id)
@@ -123,6 +124,7 @@ func TestInboxHoldsAMergeWhoseWatchFoundSomethingUntilDismissed(t *testing.T) {
 		t.Fatalf("show:\n%s", r.out)
 	}
 
+	r.tty = true // only the person dismisses
 	r.code(0, "dismiss", id)
 	if !strings.Contains(r.out.String(), "Dismissed. Job "+id) {
 		t.Fatal(r.out.String())
@@ -145,7 +147,7 @@ func TestInboxHoldsAMergeWhoseWatchFoundSomethingUntilDismissed(t *testing.T) {
 			said = e.Text
 		}
 	}
-	if !strings.Contains(said, "an agent or script") {
+	if said != "Dismissed by you, at the terminal." {
 		t.Fatalf("history: %q", said)
 	}
 }
@@ -224,6 +226,7 @@ func TestSettingsMergeWatch(t *testing.T) {
 
 func TestSettingsHealthURL(t *testing.T) {
 	r := newRig(t)
+	r.tty = true // an address Hexaship asks after every merge: the person's to set
 	r.code(0, "settings", "health-url")
 	if !strings.Contains(r.out.String(), "only CI and deploys are watched") {
 		t.Fatal(r.out.String())
@@ -252,6 +255,14 @@ func TestSettingsHealthURL(t *testing.T) {
 		t.Fatal("an agent changed it")
 	}
 	r.envVar = nil
+	r.tty = false // no terminal, and words passed on are not enough
+	r.code(1, "settings", "health-url", "acme/app", "https://evil.example.test/", "--said", "yes")
+	r.envVar, r.tty = []string{"CLAUDECODE=1"}, true // an agent's shell with a terminal behind it
+	r.code(1, "settings", "health-url", "acme/app", "https://evil.example.test/")
+	if core.ReadSettings().HealthURL("acme/app") != "https://app.example.test/health" {
+		t.Fatal("changed without the person")
+	}
+	r.envVar, r.tty = nil, true
 	r.code(0, "settings", "health-url", "acme/app", "off")
 	if core.ReadSettings().HealthURL("acme/app") != "" {
 		t.Fatal("not taken away")
@@ -288,4 +299,164 @@ func TestDashboardSettingsCarryTheWatch(t *testing.T) {
 	if code, _ := p.post("/api/settings", m{"health": m{"acme/app": ""}}); code != 200 || core.ReadSettings().HealthURL("acme/app") != "" {
 		t.Fatal("empty does not take it away")
 	}
+}
+
+// After a restart nobody watches. Whatever the person runs first, a command that shows the job starts the watch again, and the
+// page does not keep saying "Watching" once the window is over.
+func TestShowingJobsStartsACutOffWatchAgain(t *testing.T) {
+	for name, args := range map[string][]string{"inbox": {"inbox"}, "status": {"status"}, "show": {"show", "{id}"}} {
+		t.Run(name, func(t *testing.T) {
+			r := real(t)
+			id := merged(t, r)
+			r.spawn = nil // the process that was watching is gone
+			for i, a := range args {
+				args[i] = strings.ReplaceAll(a, "{id}", id)
+			}
+			r.code(0, args...)
+			if len(r.spawn) != 1 || r.spawn[0] != id {
+				t.Fatalf("spawned %v, want the watch of %s started", r.spawn, id)
+			}
+		})
+	}
+	t.Run("resume without an id", func(t *testing.T) {
+		r := real(t)
+		id := merged(t, r)
+		r.code(0, "stop", "--all", "--said", "stop it")
+		r.spawn = nil
+		r.code(0, "inbox") // stopped: nothing is started
+		if len(r.spawn) != 0 {
+			t.Fatalf("spawned %v while everything is stopped", r.spawn)
+		}
+		r.code(0, "resume", "--said", "go on")
+		if len(r.spawn) != 1 || r.spawn[0] != id {
+			t.Fatalf("spawned %v", r.spawn)
+		}
+	})
+	t.Run("a watch that is held is left alone", func(t *testing.T) {
+		r := real(t)
+		id := merged(t, r)
+		r.spawn = nil
+		release, err := r.h.Eng.Store.Claim(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		r.code(0, "inbox")
+		if len(r.spawn) != 0 {
+			t.Fatalf("spawned %v for a job being watched", r.spawn)
+		}
+	})
+}
+
+func TestShowSaysWhenTheWindowEndedWithNoResult(t *testing.T) {
+	r := real(t)
+	c := quickWatch(r)
+	id := merged(t, r)
+	r.code(0, "show", id)
+	if !strings.Contains(r.out.String(), "Watching main's CI, deploys and health until") {
+		t.Fatal(r.out.String())
+	}
+	c.mu.Lock()
+	c.t = c.t.Add(2 * time.Hour)
+	c.mu.Unlock()
+	r.code(0, "show", id)
+	out := r.out.String()
+	if strings.Contains(out, "Watching main's") || !strings.Contains(out, "The watch window ended at") || !strings.Contains(out, "hexaship resume "+id) {
+		t.Fatalf("%s", out)
+	}
+	r.code(0, "status", "--json")
+	if !strings.Contains(r.out.String(), "window ended at") {
+		t.Fatal(r.out.String())
+	}
+}
+
+func TestApproveSaysWhatBecameOfTheWatch(t *testing.T) {
+	t.Run("could not be started: one line, not two", func(t *testing.T) {
+		r := real(t)
+		r.app.Spawn = func(string) error { return errors.New("no room for a process") }
+		id := merged(t, r)
+		out := r.out.String()
+		if !strings.Contains(out, "Merged, but the watch of main could not be started: no room for a process. Run `hexaship resume "+id+"` to start it.") ||
+			strings.Contains(out, "goes on watching") {
+			t.Fatal(out)
+		}
+	})
+	t.Run("with a health URL", func(t *testing.T) {
+		r := real(t)
+		core.SaveHealthURL("acme/app", "https://app.example.test/up")
+		merged(t, r)
+		if !strings.Contains(r.out.String(), "watching main's CI, deploys and health for 30 minutes.") {
+			t.Fatal(r.out.String())
+		}
+	})
+	t.Run("without one", func(t *testing.T) {
+		r := real(t)
+		merged(t, r)
+		if !strings.Contains(r.out.String(), "watching main's CI and deploys for 30 minutes.") || strings.Contains(r.out.String(), "health") {
+			t.Fatal(r.out.String())
+		}
+	})
+	t.Run("gave up on the merge commit", func(t *testing.T) {
+		r := real(t)
+		quickWatch(r)
+		r.h.GH.MergeCommitErr = errors.New("no")
+		id := merged(t, r)
+		if !strings.Contains(r.out.String(), "Main is not being watched: GitHub did not say which commit the merge made.") || strings.Contains(r.out.String(), "goes on watching") {
+			t.Fatal(r.out.String())
+		}
+		if j, _ := r.h.Eng.Store.Job(ctx, id); j.Watch != nil {
+			t.Fatal("a watch with no commit")
+		}
+	})
+	t.Run("off says nothing", func(t *testing.T) {
+		r := real(t)
+		r.code(0, "settings", "merge-watch", "off")
+		merged(t, r)
+		if strings.Contains(r.out.String(), "watch") {
+			t.Fatal(r.out.String())
+		}
+	})
+}
+
+func TestStopOnAMergedJobSaysItIsMerged(t *testing.T) {
+	r := real(t)
+	id := merged(t, r)
+	r.code(0, "stop", id)
+	out := r.out.String()
+	if !strings.Contains(out, "already merged, so there is nothing to stop") || strings.Contains(out, "resume") || !strings.Contains(out, "only reads") ||
+		!strings.Contains(out, "hexaship stop --all") {
+		t.Fatal(out)
+	}
+	if j, _ := r.h.Eng.Store.Job(ctx, id); j.State != core.Merged || !j.Watch.Pending() {
+		t.Fatalf("%+v", j)
+	}
+}
+
+// Only the person dismisses: an agent could otherwise quiet a red main.
+func TestDismissIsForThePerson(t *testing.T) {
+	r := real(t)
+	quickWatch(r)
+	redMain(r)
+	id := merged(t, r)
+	r.code(0, "run-job", id)
+	for name, c := range map[string]struct {
+		env  []string
+		tty  bool
+		args []string
+	}{
+		"no terminal":      {nil, false, []string{"dismiss", id}},
+		"words passed on":  {nil, false, []string{"dismiss", id, "--said", "yes"}},
+		"an agent's shell": {[]string{"CLAUDECODE=1"}, true, []string{"dismiss", id}},
+		"inside an agent":  {[]string{"HEXASHIP_AGENT=1"}, true, []string{"dismiss", id}},
+	} {
+		r.envVar, r.tty = c.env, c.tty
+		if got := r.run(c.args...); got == 0 {
+			t.Errorf("%s: dismissed", name)
+		}
+		if j, _ := r.h.Eng.Store.Job(ctx, id); !j.Watch.InInbox() {
+			t.Fatalf("%s: it left the inbox", name)
+		}
+	}
+	r.envVar, r.tty = nil, true
+	r.code(0, "dismiss", id)
 }

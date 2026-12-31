@@ -99,8 +99,8 @@ func TestMergeStartsAWatchOnTheMergeCommit(t *testing.T) {
 	if !w.Pending() || w.InInbox() || c.paused != 0 || h.GH.LandedCalls != 0 {
 		t.Fatal("merging starts the watch; it does not run it")
 	}
-	if !strings.Contains(w.Line(t0), "Watching") {
-		t.Fatal(w.Line(t0))
+	if !strings.Contains(w.Line("j1", t0), "Watching") {
+		t.Fatal(w.Line("j1", t0))
 	}
 }
 
@@ -127,11 +127,12 @@ func TestWatchAllGreenForTheWholeWindow(t *testing.T) {
 	if !w.Done || w.Attention || w.InInbox() || !strings.HasPrefix(w.Result, "Watched 30 minutes, all green.") || !strings.Contains(w.Result, "Last health answer: 200 OK at") {
 		t.Fatalf("%+v", w)
 	}
-	if got := w.Line(c.Now()); got != w.Result {
+	if got := w.Line("j1", c.Now()); got != w.Result {
 		t.Fatalf("the job page says %q", got)
 	}
-	// every 30 seconds, from the merge to the end of the window, the last read at the very end
-	if h.GH.LandedCalls != 61 || probes.Load() != 61 || !c.Now().Equal(t0.Add(30*time.Minute)) {
+	// The health URL every 30 seconds to the end of the window. Main every 30 seconds for the first 5 minutes (10 reads), then
+	// every minute (25 reads, 5:30 to 29:30), and once more at the very end.
+	if h.GH.LandedCalls != 36 || probes.Load() != 61 || !c.Now().Equal(t0.Add(30*time.Minute)) {
 		t.Fatalf("%d reads, %d probes, ended %s", h.GH.LandedCalls, probes.Load(), c.Now())
 	}
 	for _, sha := range h.GH.LandedSHAs {
@@ -146,7 +147,7 @@ func TestWatchAllGreenForTheWholeWindow(t *testing.T) {
 		t.Fatalf("merged %v closed %v", h.GH.Merged, h.GH.Closed)
 	}
 	// Following a watch that is over does nothing more.
-	if follow(t, h, j.ID); h.GH.LandedCalls != 61 {
+	if follow(t, h, j.ID); h.GH.LandedCalls != 36 {
 		t.Fatal("read again after the end")
 	}
 }
@@ -348,7 +349,7 @@ func TestWatchSurvivesARestartWithinTheWindow(t *testing.T) {
 	h := enginetest.New(t)
 	c := watched(h)
 	h.GH.Landed = func(n int) ([]core.Seen, error) {
-		if n == 40 { // red after the restart
+		if n == 20 { // red after the restart
 			return []core.Seen{{Kind: core.SeenDeployment, Name: "production", State: core.SeenFailed, Link: "https://x.test/d/1"}}, nil
 		}
 		return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenOK}}, nil
@@ -365,7 +366,7 @@ func TestWatchSurvivesARestartWithinTheWindow(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	saved, _ := h.Store.Job(ctx, j.ID)
-	if !saved.Watch.Pending() || saved.Watch.Reads != 20 || saved.Watch.Polled.IsZero() || saved.Watch.Result != "" {
+	if !saved.Watch.Pending() || saved.Watch.Reads != 15 || saved.Watch.Polled.IsZero() || saved.Watch.Result != "" {
 		t.Fatalf("saved: %+v", saved.Watch)
 	}
 	release, err := h.Store.Claim(ctx, j.ID)
@@ -380,7 +381,7 @@ func TestWatchSurvivesARestartWithinTheWindow(t *testing.T) {
 	if !j.Watch.Done || !j.Watch.Ends.Equal(t0.Add(30*time.Minute)) || !j.Watch.InInbox() || len(j.Watch.Failed) != 1 || !strings.Contains(j.Watch.Result, "https://x.test/d/1") {
 		t.Fatalf("%+v", j.Watch)
 	}
-	if h.GH.LandedCalls > 61 || h.GH.LandedCalls < 59 {
+	if h.GH.LandedCalls > 36 || h.GH.LandedCalls < 34 {
 		t.Fatalf("%d reads: the window is one window", h.GH.LandedCalls)
 	}
 }
@@ -508,7 +509,7 @@ func TestWatchWindowIsTheSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := follow(t, h, mergedJob(t, h).ID)
-	if !strings.HasPrefix(j.Watch.Result, "Watched 10 minutes, all green.") || !c.Now().Equal(t0.Add(10*time.Minute)) || h.GH.LandedCalls != 21 {
+	if !strings.HasPrefix(j.Watch.Result, "Watched 10 minutes, all green.") || !c.Now().Equal(t0.Add(10*time.Minute)) || h.GH.LandedCalls != 16 {
 		t.Fatalf("%q %s %d", j.Watch.Result, c.Now(), h.GH.LandedCalls)
 	}
 }
@@ -544,7 +545,7 @@ func TestWatchedHealthURLShowsNoQuery(t *testing.T) {
 		}
 		said = said || strings.Contains(e.Text, "https://app.example.test/up?...")
 	}
-	if !said || strings.Contains(j.Watch.Line(t0), "s3cret") || strings.Contains(j.Watch.Result, "s3cret") {
+	if !said || strings.Contains(j.Watch.Line("j1", t0), "s3cret") || strings.Contains(j.Watch.Result, "s3cret") {
 		t.Fatalf("%+v", j.Watch)
 	}
 	for _, s := range j.Watch.Failed {
@@ -632,5 +633,177 @@ func TestDismissTakesItOutOfTheInboxUntilSomethingNewGoesRed(t *testing.T) {
 	}
 	if _, err := h.Eng.Dismiss(ctx, "nope", "you"); err == nil {
 		t.Fatal("no such job")
+	}
+}
+
+// Red at minute 1 and dismissed at minute 5: the end of the window, with nothing new, does not ask again.
+func TestWatchEndDoesNotReRaiseWhatWasDismissed(t *testing.T) {
+	h := enginetest.New(t)
+	c := watched(h)
+	h.GH.Landed = func(n int) ([]core.Seen, error) {
+		return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenFailed, Link: "https://x.test/r/1", Detail: "failure"}}, nil
+	}
+	j := mergedJob(t, h)
+	c.after = func(n int) error {
+		if n == 10 { // 5 minutes in; red since read 3
+			if _, err := h.Eng.Dismiss(ctx, j.ID, "you"); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}
+	j = follow(t, h, j.ID)
+	if !j.Watch.Done || !strings.Contains(j.Watch.Result, "https://x.test/r/1") || j.Watch.InInbox() || !j.Watch.Dismissed {
+		t.Fatalf("%+v", j.Watch)
+	}
+	// Something not seen before at the end does bring it back.
+	h2 := enginetest.New(t)
+	c2 := watched(h2)
+	h2.GH.Landed = func(n int) ([]core.Seen, error) {
+		seen := []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenFailed, Link: "https://x.test/r/1"}}
+		if n > 30 {
+			seen = append(seen, core.Seen{Kind: core.SeenWorkflow, Name: "deploy", State: core.SeenPending, Link: "https://x.test/r/2"})
+		}
+		return seen, nil
+	}
+	j2 := mergedJob(t, h2)
+	c2.after = func(n int) error {
+		if n == 10 {
+			h2.Eng.Dismiss(ctx, j2.ID, "you")
+		}
+		return nil
+	}
+	if j2 = follow(t, h2, j2.ID); !j2.Watch.InInbox() || !strings.Contains(j2.Watch.Result, `"deploy" was still running`) {
+		t.Fatalf("%+v", j2.Watch)
+	}
+}
+
+// A run that was cancelled (a newer merge cancels the older one's runs) is no alarm of its own, but it is not green at the end.
+func TestWatchCancelledIsNoAlarmButNotGreenAtTheEnd(t *testing.T) {
+	h := enginetest.New(t)
+	c := watched(h)
+	h.GH.Landed = func(int) ([]core.Seen, error) {
+		return []core.Seen{{Kind: core.SeenWorkflow, Name: "deploy", State: core.SeenCancelled, Link: "https://x.test/r/5", Detail: "cancelled"}}, nil
+	}
+	j := mergedJob(t, h)
+	c.after = func(int) error {
+		if nj, _ := h.Store.Job(ctx, j.ID); nj.Watch.InInbox() {
+			t.Error("in the inbox for a cancelled run before the end")
+		}
+		return nil
+	}
+	j = follow(t, h, j.ID)
+	if len(j.Watch.Failed) != 0 || len(events(t, h, j.ID, "watch")) != 1 || !j.Watch.InInbox() ||
+		!strings.Contains(j.Watch.Result, `Workflow "deploy" was cancelled (cancelled): https://x.test/r/5`) || strings.Contains(j.Watch.Result, "all green.") {
+		t.Fatalf("%+v", j.Watch)
+	}
+}
+
+// After the first five minutes main is read once a minute; the health URL is still asked every 30 seconds.
+func TestWatchReadsMainLessOftenAfterTheFirstMinutes(t *testing.T) {
+	h := enginetest.New(t)
+	c := watched(h)
+	var readAt []time.Time
+	redFrom := t0.Add(12 * time.Minute)
+	h.GH.Landed = func(int) ([]core.Seen, error) {
+		readAt = append(readAt, c.Now())
+		if !c.Now().Before(redFrom) {
+			return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenFailed, Link: "https://x.test/r/1"}}, nil
+		}
+		return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenOK}}, nil
+	}
+	var seenAt time.Time
+	j := mergedJob(t, h)
+	c.after = func(int) error {
+		if nj, _ := h.Store.Job(ctx, j.ID); nj.Watch.InInbox() && seenAt.IsZero() {
+			seenAt = c.Now().Add(-30 * time.Second) // the pause moved the clock after the read
+		}
+		return nil
+	}
+	follow(t, h, j.ID)
+	for i := 1; i < len(readAt); i++ {
+		gap := readAt[i].Sub(readAt[i-1])
+		early := readAt[i].Sub(t0) <= 5*time.Minute
+		if early && gap != 30*time.Second || !early && readAt[i].Sub(t0) < 30*time.Minute && gap != time.Minute && gap != 30*time.Second {
+			t.Fatalf("read %d at %s, %s after the one before", i, readAt[i].Sub(t0), gap)
+		}
+	}
+	if gap := readAt[len(readAt)-1].Sub(t0); gap != 30*time.Minute {
+		t.Fatalf("the last read is at the end of the window, not %s", gap)
+	}
+	if late := seenAt.Sub(redFrom); late < 0 || late > time.Minute {
+		t.Fatalf("a failure that began at 12:00 was seen %s later", late)
+	}
+}
+
+// Taking the health URL away, or changing it, during the window counts from the next look.
+func TestWatchFollowsTheHealthURLAsItIsNow(t *testing.T) {
+	h := enginetest.New(t)
+	c := watched(h)
+	core.SaveHealthURL("acme/app", "https://one.example.test/up")
+	var asked []string
+	h.Eng.Probe = func(_ context.Context, url string) health.Answer {
+		asked = append(asked, url)
+		return health.Answer{Status: 200, OK: true, Words: "200 OK"}
+	}
+	c.after = func(n int) error {
+		switch n {
+		case 5:
+			core.SaveHealthURL("acme/app", "https://two.example.test/up")
+		case 20:
+			core.SaveHealthURL("acme/app", "")
+		}
+		return nil
+	}
+	j := follow(t, h, mergedJob(t, h).ID)
+	if asked[0] != "https://one.example.test/up" || asked[5] != "https://two.example.test/up" || len(asked) != 20 {
+		t.Fatalf("%d asked: %v", len(asked), asked)
+	}
+	if r := j.Watch.Result; !strings.Contains(r, "The health URL was taken away during the watch, so health was not watched to the end.") ||
+		strings.Contains(r, "No health URL set") || j.Watch.Health != "" {
+		t.Fatal(r)
+	}
+	for _, s := range j.Watch.Seen {
+		if s.Kind == core.SeenHealth {
+			t.Fatal("a health entry for a URL that was taken away")
+		}
+	}
+}
+
+func TestWatchHealthURLAddedDuringTheWindowIsAsked(t *testing.T) {
+	h := enginetest.New(t)
+	c := watched(h)
+	var asked int
+	h.Eng.Probe = func(context.Context, string) health.Answer {
+		asked++
+		return health.Answer{Status: 200, OK: true, Words: "200 OK"}
+	}
+	c.after = func(n int) error {
+		if n == 10 {
+			core.SaveHealthURL("acme/app", "https://app.example.test/up")
+		}
+		return nil
+	}
+	j := follow(t, h, mergedJob(t, h).ID)
+	if asked != 51 || !strings.Contains(j.Watch.Result, "Last health answer: 200 OK") {
+		t.Fatalf("%d %s", asked, j.Watch.Result)
+	}
+}
+
+// Only two misses in a row count: one at the very last look leaves the result green.
+func TestWatchOneMissedHealthAnswerAtTheLastReadIsStillGreen(t *testing.T) {
+	h := enginetest.New(t)
+	watched(h)
+	core.SaveHealthURL("acme/app", "https://app.example.test/up")
+	var n int
+	h.Eng.Probe = func(context.Context, string) health.Answer {
+		if n++; n == 61 {
+			return health.Answer{Status: 502, Words: "502 Bad Gateway"}
+		}
+		return health.Answer{Status: 200, OK: true, Words: "200 OK"}
+	}
+	j := follow(t, h, mergedJob(t, h).ID)
+	if j.Watch.InInbox() || !strings.HasPrefix(j.Watch.Result, "Watched 30 minutes, all green.") {
+		t.Fatalf("%+v", j.Watch)
 	}
 }

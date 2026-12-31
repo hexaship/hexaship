@@ -398,7 +398,9 @@ func (a *App) wait(ctx context.Context, id string, jsonOut bool) (int, error) {
 		return 1, err
 	}
 	if err == nil {
-		a.startWatch(j) // not here: this terminal is not held for the minutes the watch takes
+		if serr := a.startWatch(j); serr != nil { // not here: this terminal is not held for the minutes the watch takes
+			fmt.Fprintf(a.Err, "Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.\n", serr, j.ID)
+		}
 	}
 	v := a.view(ctx, j)
 	if jsonOut {
@@ -455,15 +457,31 @@ func (a *App) runJob(ctx context.Context) (int, error) {
 }
 
 // startWatch has the job's own background process watch a merge that was just made: the window takes minutes, and the
-// command that merged it does not wait for them. A failure to start is said on stderr; the watch is picked up again by
-// `hexaship watch`, the dashboard and `hexaship resume <id>`.
-func (a *App) startWatch(j *core.Job) {
+// command that merged it does not wait for them. A failure to start is returned; the watch is picked up again by
+// `hexaship watch`, the dashboard, `hexaship inbox` and `hexaship resume <id>`.
+func (a *App) startWatch(j *core.Job) error {
 	if j == nil || j.State != core.Merged || !j.Watch.Pending() {
-		return
+		return nil
 	}
-	if err := a.start(context.Background(), j.ID); err != nil {
-		fmt.Fprintf(a.Err, "Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.\n", err, j.ID)
+	return a.start(context.Background(), j.ID)
+}
+
+// watchSaid is the line a merge ends with about its watch: what is watched, that it could not be started, or why there is none.
+func (a *App) watchSaid(j *core.Job) string {
+	switch {
+	case j.Watch.Pending():
+		if err := a.startWatch(j); err != nil {
+			return fmt.Sprintf("Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.", err, j.ID)
+		}
+		what := "CI and deploys"
+		if j.Watch.Health != "" {
+			what = "CI, deploys and health"
+		}
+		return fmt.Sprintf("Hexaship goes on watching main's %s for %d minutes. If something goes red it is in `hexaship inbox`.", what, j.Watch.Minutes)
+	case j.Watch == nil && core.ReadSettings().WatchMinutes() > 0:
+		return "Main is not being watched: GitHub did not say which commit the merge made. Look at its CI and deploys yourself."
 	}
+	return ""
 }
 
 // resumeWatches starts the watch again for merged jobs whose window is open and that no process holds: a restart within the
@@ -497,6 +515,7 @@ func (a *App) control(ctx context.Context, cmd string, jsonOut bool, why, note, 
 		if err := a.Eng.ResumeAll(ctx, by); err != nil {
 			return 1, err
 		}
+		a.resumeWatches(ctx) // the stop switch paused every watch; those whose window is still open go on
 		return a.done(jsonOut, "", "Work is allowed again. Run `hexaship resume <id>` for a job you stopped, or `hexaship status`.", "hexaship status")
 	}
 	id, err := a.idArg(cmd)
@@ -524,6 +543,14 @@ func (a *App) control(ctx context.Context, cmd string, jsonOut bool, why, note, 
 		j, err = a.Eng.Resume(ctx, id)
 	case "stop":
 		j, err = a.Eng.Stop(ctx, id)
+		if err == nil && j.State == core.Merged {
+			// Nothing of a merged job can be stopped, and its watch only reads: it ends by itself.
+			msg := "Job " + id + " is already merged, so there is nothing to stop."
+			if j.Watch.Pending() {
+				msg += " Its watch of main only reads and ends at " + j.Watch.Ends.Local().Format("15:04") + "; `hexaship stop --all` pauses it, and `hexaship settings merge-watch off` keeps later merges from being watched."
+			}
+			return a.done(jsonOut, id, msg, "")
+		}
 		if err == nil {
 			return a.done(jsonOut, id, "Job "+id+" is stopped. Run `hexaship resume "+id+"` to continue it.", "hexaship resume "+id)
 		}
@@ -638,13 +665,12 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 		return a.done(jsonOut, id, "Allowed. Job "+id+" is checked once more, then pushed; you will be asked again before it merges.", "hexaship inbox")
 	}
 	code, err := a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
-	if nj.Watch.Pending() { // with --json on stderr, like the steps: stdout stays the answer alone
-		a.startWatch(nj)
+	if said := a.watchSaid(nj); said != "" { // with --json on stderr, like the steps: stdout stays the answer alone
 		w := a.Out
 		if jsonOut {
 			w = a.Err
 		}
-		fmt.Fprintf(w, "Hexaship goes on watching main's CI, deploys and health for %d minutes. If something goes red it is in `hexaship inbox`.\n", nj.Watch.Minutes)
+		fmt.Fprintln(w, said)
 	}
 	return code, err
 }

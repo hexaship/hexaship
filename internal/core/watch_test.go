@@ -94,18 +94,18 @@ func TestMergeWatchLine(t *testing.T) {
 		t.Fatal("open, then over")
 	}
 	w.Failed = []Seen{{Kind: SeenWorkflow, Name: "deploy", State: SeenFailed, Link: "https://x.test/r/1", Detail: "failure"}}
-	if got := w.Line(now); !strings.Contains(got, `Workflow "deploy" failed (failure): https://x.test/r/1.`) {
+	if got := w.Line("k7m2", now); !strings.Contains(got, `Workflow "deploy" failed (failure): https://x.test/r/1.`) {
 		t.Fatal(got)
 	}
 	w.Done, w.Result, w.Attention = true, "Watched 30 minutes: red.", true
-	if w.Line(now) != "Watched 30 minutes: red." || w.Pending() || !w.InInbox() {
+	if w.Line("k7m2", now) != "Watched 30 minutes: red." || w.Pending() || !w.InInbox() {
 		t.Fatal("done")
 	}
 	w.Dismissed = true
 	if w.InInbox() {
 		t.Fatal("dismissed")
 	}
-	if (*MergeWatch)(nil).Line(now) != "" || (*MergeWatch)(nil).InInbox() || (*MergeWatch)(nil).Pending() {
+	if (*MergeWatch)(nil).Line("k7m2", now) != "" || (*MergeWatch)(nil).InInbox() || (*MergeWatch)(nil).Pending() {
 		t.Fatal("no watch says nothing")
 	}
 	if got := (Seen{Kind: SeenHealth, Name: "url", State: SeenFailed, Link: "http://a.test/up", Detail: "no answer"}).Text(); got != "The health URL stopped answering (no answer): http://a.test/up" {
@@ -124,5 +124,27 @@ func TestHealthShown(t *testing.T) {
 		if got := HealthShown(in); got != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
+	}
+}
+
+// A window that is over with no result written says so and what to run, not "Watching" for ever.
+func TestMergeWatchLineAfterItsWindow(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	w := &MergeWatch{Started: now, Ends: now.Add(30 * time.Minute)}
+	if got := w.Line("k7m2", now.Add(29*time.Minute)); !strings.HasPrefix(got, "Watching main's CI") {
+		t.Fatal(got)
+	}
+	for _, late := range []time.Duration{30 * time.Minute, 5 * time.Hour} {
+		got := w.Line("k7m2", now.Add(late))
+		if strings.Contains(got, "Watching") || !strings.Contains(got, "window ended at") || !strings.Contains(got, "`hexaship resume k7m2`") {
+			t.Fatalf("%v: %s", late, got)
+		}
+	}
+	w.Failed = []Seen{{Kind: SeenWorkflow, Name: "ci", State: SeenFailed}}
+	if got := w.Line("k7m2", now.Add(time.Hour)); !strings.Contains(got, "hexaship resume k7m2") || strings.Contains(got, "Already red") {
+		t.Fatal(got)
+	}
+	if got := (Seen{Kind: SeenWorkflow, Name: "deploy", State: SeenCancelled, Link: "https://x.test/r/2"}).Text(); got != `Workflow "deploy" was cancelled: https://x.test/r/2` {
+		t.Fatal(got)
 	}
 }

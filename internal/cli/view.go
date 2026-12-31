@@ -91,7 +91,7 @@ func (a *App) view(ctx context.Context, j *core.Job) JobView {
 	}
 	v.Next = next(j, v.Interrupted, v.Checks, len(v.PersonOnly) > 0)
 	if j.Watch != nil {
-		v.Watch, v.Attention = j.Watch.Line(time.Now()), j.Watch.InInbox()
+		v.Watch, v.Attention = j.Watch.Line(j.ID, a.clock()), j.Watch.InInbox()
 		if v.Attention {
 			v.Reason, v.Next = v.Watch, "hexaship dismiss "+j.ID
 		}
@@ -244,6 +244,7 @@ func aFew(n int, do func(i int)) {
 }
 
 func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
+	a.resumeWatches(ctx)
 	vs, err := a.views(ctx)
 	if err != nil {
 		return 1, err
@@ -301,6 +302,7 @@ func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
 }
 
 func (a *App) inbox(ctx context.Context, jsonOut bool) (int, error) {
+	a.resumeWatches(ctx) // a watch a restart cut off goes on, so what is shown here is being looked after
 	vs, err := a.views(ctx)
 	if err != nil {
 		return 1, err
@@ -333,6 +335,7 @@ func (a *App) show(ctx context.Context, jsonOut bool) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	a.resumeWatches(ctx)
 	j, err := a.Eng.Store.Job(ctx, id)
 	if err != nil {
 		return 1, fmt.Errorf("No job %s. Run `hexaship status` to see the ids.", id)
@@ -431,6 +434,9 @@ func (a *App) show(ctx context.Context, jsonOut bool) (int, error) {
 	fmt.Fprintf(w, "Job %s: %s\nState: %s\n", j.ID, v.Title, v.stateText())
 	if v.Reason != "" {
 		fmt.Fprintf(w, "  %s\n", v.Reason)
+	}
+	if v.Watch != "" && v.Watch != v.Reason {
+		fmt.Fprintf(w, "  %s\n", v.Watch)
 	}
 	fmt.Fprintf(w, "\nRequest:\n  %s\n", strings.ReplaceAll(j.Request, "\n", "\n  "))
 	for i, ans := range j.Answers {
@@ -1099,4 +1105,12 @@ const commitProfile = `git add .hexaship.json && git commit -m "Add .hexaship.js
 func (a *App) uncommitted(ctx context.Context) bool {
 	changed, err := gitOutput(ctx, a.Cwd, "status", "--porcelain", "--", ".hexaship.json")
 	return err != nil || changed != ""
+}
+
+// clock is the time the engine goes by.
+func (a *App) clock() time.Time {
+	if a.Eng.Now != nil {
+		return a.Eng.Now()
+	}
+	return time.Now()
 }

@@ -17,7 +17,11 @@ import (
 )
 
 const (
-	watchEvery = 30 * time.Second // how often main is read and the health URL asked
+	watchEvery = 30 * time.Second // how often the health URL is asked, and main is read during the first minutes
+	// After watchFast, main is read once a minute: the health URL is still asked every 30 seconds, but GitHub's API is not
+	// asked as often, and a failed check seldom turns up late. The last read is at the end of the window, whatever the pace.
+	watchFast = 5 * time.Minute
+	watchSlow = time.Minute
 	// healthMisses is how many probes in a row must fail before the app counts as not answering.
 	healthMisses = 2
 	watchEvent   = "watch"
@@ -121,13 +125,22 @@ func (e *Engine) Follow(ctx context.Context, id string) (*core.Job, error) {
 // dismissed the entry meanwhile.
 func (e *Engine) watchRead(ctx context.Context, j *core.Job) (*core.Job, error) {
 	now := e.now()
-	read, rerr := e.GitHub.CommitState(ctx, j.Remote, j.Watch.Commit)
-	if ctx.Err() != nil {
-		return j, ctx.Err()
+	w0 := j.Watch
+	// main is read every poll at first, then once a minute, and always at the end of the window and on the first look after a restart
+	readMain := now.Sub(w0.Started) < watchFast || now.Sub(w0.ReadAt) >= watchSlow-e.watchPoll()/2 || !now.Before(w0.Ends)
+	var read []core.Seen
+	var rerr error
+	if readMain {
+		read, rerr = e.GitHub.CommitState(ctx, j.Remote, w0.Commit)
+		if ctx.Err() != nil {
+			return j, ctx.Err()
+		}
 	}
+	// The repo's health URL as it is now, so that changing or removing it during the window counts from the next look.
+	url := core.ReadSettings().HealthURL(j.Remote)
 	var answer *health.Answer
-	if j.Watch.Health != "" {
-		a := e.probe(ctx, j.Watch.Health)
+	if url != "" {
+		a := e.probe(ctx, url)
 		if ctx.Err() != nil {
 			return j, ctx.Err()
 		}
@@ -141,8 +154,17 @@ func (e *Engine) watchRead(ctx context.Context, j *core.Job) (*core.Job, error) 
 		}
 		w := *j.Watch // changed as a copy: the saved one is replaced whole
 		w.Polled = now
-		if rerr == nil { // otherwise the last words stand
-			w.Seen, w.Reads = carry(w.Seen, read, w.Health != ""), w.Reads+1
+		if readMain {
+			w.ReadAt = now
+			if rerr == nil { // otherwise the last words stand
+				w.Seen, w.Reads = carry(w.Seen, read), w.Reads+1
+			}
+		}
+		if url != w.Health {
+			w.Misses = 0
+			w.Seen = withoutHealth(w.Seen)
+			w.HealthGone = url == "" && w.Health != "" || url == "" && w.HealthGone
+			w.Health = url
 		}
 		if answer != nil {
 			w.Answer = fmt.Sprintf("%s at %s", answer.Words, now.Local().Format("15:04"))
@@ -159,7 +181,7 @@ func (e *Engine) watchRead(ctx context.Context, j *core.Job) (*core.Job, error) 
 			default:
 				h.State, h.Detail = core.SeenPending, answer.Words
 			}
-			w.Seen = withHealth(w.Seen, h)
+			w.Seen = append(withoutHealth(w.Seen), h)
 		}
 		for _, s := range w.Seen {
 			if s.State == core.SeenFailed && !slices.ContainsFunc(w.Failed, func(f core.Seen) bool { return f.Key() == s.Key() }) {
@@ -182,8 +204,9 @@ func (e *Engine) watchRead(ctx context.Context, j *core.Job) (*core.Job, error) 
 	return nj, nil
 }
 
-// carry is what a read says, with what an earlier read said about a source this one could not read.
-func carry(before, now []core.Seen, hasHealth bool) []core.Seen {
+// carry is what a read says, with what an earlier read said about a source this one could not read. The health URL's own
+// entry is kept as it was: it comes from the probe, not from GitHub.
+func carry(before, now []core.Seen) []core.Seen {
 	unread := map[string]bool{}
 	for _, s := range now {
 		if s.State == core.SeenUnread {
@@ -192,7 +215,7 @@ func carry(before, now []core.Seen, hasHealth bool) []core.Seen {
 	}
 	var out []core.Seen
 	for _, s := range before {
-		if unread[s.Kind] && s.State != core.SeenUnread && s.Kind != core.SeenHealth {
+		if s.Kind == core.SeenHealth || unread[s.Kind] && s.State != core.SeenUnread {
 			out = append(out, s)
 		}
 	}
@@ -202,18 +225,11 @@ func carry(before, now []core.Seen, hasHealth bool) []core.Seen {
 		}
 		out = append(out, s)
 	}
-	if hasHealth { // kept by withHealth
-		for _, s := range before {
-			if s.Kind == core.SeenHealth {
-				out = append(out, s)
-			}
-		}
-	}
 	return out
 }
 
-func withHealth(seen []core.Seen, h core.Seen) []core.Seen {
-	return append(slices.DeleteFunc(slices.Clone(seen), func(s core.Seen) bool { return s.Kind == core.SeenHealth }), h)
+func withoutHealth(seen []core.Seen) []core.Seen {
+	return slices.DeleteFunc(slices.Clone(seen), func(s core.Seen) bool { return s.Kind == core.SeenHealth })
 }
 
 // wentRed is what a person reads when something newly failed: what, with the link, and the last health answer.
@@ -242,7 +258,11 @@ func (e *Engine) watchEnd(ctx context.Context, j *core.Job, missed bool) (*core.
 		var attention bool
 		w.Result, attention = result(w, missed)
 		if attention {
-			w.Attention, w.Dismissed = true, false
+			// What was already told and dismissed stays dismissed; only something new brings the job back.
+			if slices.ContainsFunc(w.Seen, func(s core.Seen) bool { return notGreen(s) && find(w.Failed, s) == nil }) {
+				w.Dismissed = false
+			}
+			w.Attention = true
 		}
 		j.Watch, text = &w, w.Result
 		return nil
@@ -258,12 +278,14 @@ func (e *Engine) watchEnd(ctx context.Context, j *core.Job, missed bool) (*core.
 func result(w core.MergeWatch, missed bool) (string, bool) {
 	var notOK []core.Seen
 	for _, s := range w.Seen {
-		if s.State != core.SeenOK {
+		if notGreen(s) {
 			notOK = append(notOK, s)
 		}
 	}
 	healthLine := ""
 	switch {
+	case w.HealthGone:
+		healthLine = " The health URL was taken away during the watch, so health was not watched to the end."
 	case w.Health == "":
 		healthLine = " No health URL set, so only CI and deploys were watched."
 	case w.Answer != "":
@@ -305,6 +327,12 @@ func result(w core.MergeWatch, missed bool) (string, bool) {
 	return fmt.Sprintf("Watched %d minutes. Not all green: ", w.Minutes) + strings.Join(parts, " ") + healthLine, true
 }
 
+// notGreen says whether a thing at the end of the watch counts against it. One missed answer of the health URL does not: only
+// two in a row do, and then it is failed.
+func notGreen(s core.Seen) bool {
+	return s.State != core.SeenOK && !(s.Kind == core.SeenHealth && s.State == core.SeenPending)
+}
+
 func texts(v []core.Seen) []string {
 	out := make([]string, 0, len(v))
 	for _, s := range v {
@@ -329,16 +357,10 @@ func find(seen []core.Seen, like core.Seen) *core.Seen {
 
 // Dismiss is the person saying they have seen what a watch found: the job leaves the inbox. A new red thing brings it back.
 func (e *Engine) Dismiss(ctx context.Context, id, by string) (*core.Job, error) {
-	j, err := e.Store.Job(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !j.Watch.InInbox() {
-		return j, plain(nil, "Nothing to dismiss: job %s has no watch result waiting for you. Run `hexaship inbox`.", id)
-	}
+	nothing := plain(nil, "Nothing to dismiss: job %s has no watch result waiting for you. Run `hexaship inbox`.", id)
 	nj, err := e.Store.Update(ctx, id, func(j *core.Job) error {
-		if j.Watch == nil {
-			return core.ErrNotFound
+		if !j.Watch.InInbox() { // asked inside the transaction: it may have been dismissed since it was read
+			return nothing
 		}
 		w := *j.Watch
 		w.Dismissed = true
@@ -346,7 +368,11 @@ func (e *Engine) Dismiss(ctx context.Context, id, by string) (*core.Job, error) 
 		return nil
 	})
 	if err != nil {
-		return j, err
+		if errors.Is(err, nothing) {
+			j, _ := e.Store.Job(ctx, id)
+			return j, err
+		}
+		return nil, err
 	}
 	e.note(ctx, id, watchEvent, "Dismissed by "+by+".")
 	return nj, nil

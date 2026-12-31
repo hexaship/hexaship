@@ -12,6 +12,9 @@ const (
 	SeenFailed  = "failed"
 	SeenPending = "pending"
 	SeenUnread  = "unread"
+	// SeenCancelled is a run that was cancelled. It is not red at once (a newer merge cancels the older one's runs when a repo
+	// asks for that), but it is not green either: it is told at the end.
+	SeenCancelled = "cancelled"
 )
 
 // What a Seen is of.
@@ -41,7 +44,7 @@ func (s Seen) Text() string {
 	if what == "" {
 		what = "Something"
 	}
-	t := fmt.Sprintf("%s %q %s", what, s.Name, map[string]string{SeenFailed: "failed", SeenPending: "was still running when the watch ended", SeenUnread: "could not be read"}[s.State])
+	t := fmt.Sprintf("%s %q %s", what, s.Name, map[string]string{SeenFailed: "failed", SeenPending: "was still running when the watch ended", SeenUnread: "could not be read", SeenCancelled: "was cancelled"}[s.State])
 	if s.Kind == SeenHealth {
 		t = "The health URL stopped answering"
 		if s.State == SeenPending {
@@ -69,10 +72,13 @@ type MergeWatch struct {
 	// Seen is what was read last, by Key. Failed is every red thing seen so far, by Key, with what it said when it turned red.
 	Seen   []Seen    `json:"seen,omitempty"`
 	Failed []Seen    `json:"failed,omitempty"`
-	Answer string    `json:"answer,omitempty"` // the last health answer in words, with the time
-	Misses int       `json:"misses,omitempty"` // health probes in a row that failed
-	Polled time.Time `json:"polled,omitempty"` // when main was last read; zero until it was
-	Reads  int       `json:"reads,omitempty"`  // how many reads of main worked
+	Answer string    `json:"answer,omitempty"`  // the last health answer in words, with the time
+	Misses int       `json:"misses,omitempty"`  // health probes in a row that failed
+	Polled time.Time `json:"polled,omitempty"`  // when the watch last looked (main or the health URL); zero until it did
+	ReadAt time.Time `json:"read_at,omitempty"` // when main was last read, which is less often than the health URL is asked
+	Reads  int       `json:"reads,omitempty"`   // how many reads of main worked
+	// HealthGone is set when the repo's health URL was taken away during the window: health was not watched to the end.
+	HealthGone bool `json:"health_gone,omitempty"`
 	// Done is set once the final result is written. Result is that sentence. Attention is set when the person is to look:
 	// something was red, or something was not green at the end. Dismissed is the person saying they have.
 	Done      bool   `json:"done,omitempty"`
@@ -90,13 +96,16 @@ func (w *MergeWatch) Pending() bool { return w != nil && !w.Done }
 // InInbox says whether the person is to be shown this watch: something is red or not green and they have not dismissed it.
 func (w *MergeWatch) InInbox() bool { return w != nil && w.Attention && !w.Dismissed }
 
-// Line is the watch as one plain line for the job page: what it is doing, or what it found.
-func (w *MergeWatch) Line(now time.Time) string {
+// Line is the watch as one plain line for the job page: what it is doing, or what it found. A watch whose window is over with
+// no result written (nothing was running at its end) says so and what to run.
+func (w *MergeWatch) Line(id string, now time.Time) string {
 	switch {
 	case w == nil:
 		return ""
 	case w.Done:
 		return w.Result
+	case !now.Before(w.Ends):
+		return "The watch window ended at " + w.Ends.Local().Format("15:04") + " and no result was written, because Hexaship was not running. Run `hexaship resume " + id + "` to write it."
 	case len(w.Failed) > 0:
 		return "Watching until " + w.Ends.Local().Format("15:04") + ". Already red: " + strings.Join(texts(w.Failed), " ")
 	}

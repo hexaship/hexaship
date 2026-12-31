@@ -22,7 +22,7 @@ var mergeLines = []string{
 }
 
 // What a merge says after "Merged.": the watch of main that goes on in the background.
-const watchSaid = "Hexaship goes on watching main's CI, deploys and health for 30 minutes. If something goes red it is in `hexaship inbox`.\n"
+const watchSaid = "Hexaship goes on watching main's CI and deploys for 30 minutes. If something goes red it is in `hexaship inbox`.\n"
 
 func TestApprovePrintsItsSteps(t *testing.T) {
 	want := strings.Join(mergeLines, "\n") + "\nMerged. Job j1 is done.\n" + watchSaid

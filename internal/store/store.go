@@ -156,7 +156,8 @@ func scanJob(r scanner) (*core.Job, error) {
 	if watch != "" {
 		j.Watch = new(core.MergeWatch)
 		if err := json.Unmarshal([]byte(watch), j.Watch); err != nil {
-			return nil, fmt.Errorf("job %s: %w", j.ID, err)
+			// One unreadable watch must not make every job unreadable: the job is shown without it, and says so.
+			j.Watch = &core.MergeWatch{Done: true, Result: "The saved record of this merge's watch could not be read, so main was not followed. Look at its CI and deploys yourself."}
 		}
 	}
 	j.Created, j.Updated = time.Unix(0, created), time.Unix(0, updated)

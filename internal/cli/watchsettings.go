@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -79,8 +78,9 @@ func (a *App) healthSetting(ctx context.Context, jsonOut bool) (int, error) {
 		}
 		return a.showHealth(jsonOut, s.Watch.Health)
 	}
-	if a.agentInside() {
-		return 1, errors.New("This is for a person: the health URL is an address Hexaship asks after every merge. This command is running inside a Hexaship agent, so it was refused.")
+	// An address Hexaship asks after every merge: the person's to choose, like a host a build may reach.
+	if _, err := a.personHere("Setting the health URL"); err != nil {
+		return 1, err
 	}
 	if repo == "" {
 		var err error

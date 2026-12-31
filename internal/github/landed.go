@@ -247,7 +247,8 @@ func commitStatuses(ctx context.Context, base, sha string) ([]found, error) {
 }
 
 // concluded is the state of a check run or a workflow run. A run that did not finish is pending; one that finished without
-// success, skipped or neutral is red, a cancelled one included.
+// success, skipped or neutral is red. A cancelled one is its own state: a repo that cancels the runs of an older merge when a
+// newer one lands would otherwise raise an alarm for each. It is told at the end, as not green.
 func concluded(status, conclusion string) string {
 	if status != "completed" {
 		return core.SeenPending
@@ -255,6 +256,8 @@ func concluded(status, conclusion string) string {
 	switch conclusion {
 	case "success", "skipped", "neutral":
 		return core.SeenOK
+	case "cancelled":
+		return core.SeenCancelled
 	}
 	return core.SeenFailed
 }

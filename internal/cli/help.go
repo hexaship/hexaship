@@ -325,16 +325,14 @@ Examples:
   hexaship approve k7mq 3f9c2ab1
   hexaship approve k7mq 3f9c2ab1 --said "yes, merge it"
 `},
-	"dismiss": {"Dismiss what the watch after a merge found", `Usage: hexaship dismiss <id> [--said "their words"]
+	"dismiss": {"Dismiss what the watch after a merge found", `Usage: hexaship dismiss <id>
 
 After a merge Hexaship made, it watches main's CI runs, deploys and the repo's health URL for a while (see hexaship
 settings merge-watch and hexaship settings health-url). When something goes red, or is not green when the watch ends,
 the job stays in hexaship inbox with what was found. Dismiss says you have seen it. A new red thing brings it back.
 
-Anyone may run it; it changes nothing on GitHub. The history of the job says who dismissed it.
-
-Options:
-  --said "their words"  accepted, and written in the history
+Only the person, at a terminal or in the dashboard: an agent could otherwise quiet a red main, so words passed on
+are not enough. It changes nothing on GitHub, and the job's history says who dismissed it.
 
 Example:
   hexaship dismiss k7mq

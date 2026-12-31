@@ -86,7 +86,7 @@ func TestCommitStateRecordedWorkflowsAndChecks(t *testing.T) {
 }
 
 func TestCommitStateKeepsChecksOfOtherApps(t *testing.T) {
-	// With no workflow run listed, the recorded jobs are all there is, and the cancelled one is red.
+	// With no workflow run listed, the recorded jobs are all there is. The cancelled one is not red: it is told at the end.
 	landed(t, map[string]string{"runs.json": "runs-empty.json", "check-runs.json": "check-runs-recorded.json",
 		"deployments.json": "deployments-empty.json", "status.json": "status-empty.json"})
 	seen, err := New().CommitState(context.Background(), "o/n", landedSHA)
@@ -97,7 +97,7 @@ func TestCommitStateKeepsChecksOfOtherApps(t *testing.T) {
 	if len(seen) != 5 || m["check/test"].State != core.SeenOK {
 		t.Fatalf("%+v", seen)
 	}
-	if mac := m["check/macos"]; mac.State != core.SeenFailed || mac.Detail != "cancelled" || !strings.Contains(mac.Link, "/job/163397465885") {
+	if mac := m["check/macos"]; mac.State != core.SeenCancelled || mac.Detail != "cancelled" || !strings.Contains(mac.Link, "/job/163397465885") {
 		t.Errorf("%+v", mac)
 	}
 }
