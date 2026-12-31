@@ -333,7 +333,6 @@ func (r *runner) run(ctx context.Context) int {
 	if p.Test != "" {
 		r.stage(ctx, "tests", &r.res.Tests, p.Test)
 	}
-	r.migrations(ctx)
 	list := cs.Scenarios
 	if len(list) == 0 && p.Start != "" {
 		// No scenarios: at least prove the app starts and answers without a server error (see "starts" in run.cjs).
@@ -342,6 +341,8 @@ func (r *runner) run(ctx context.Context) int {
 	if len(list) > 0 {
 		r.scenarios(ctx, list)
 	}
+	// After the app was used: what a migrate command leaves in the change's folder must not reach the app that was started.
+	r.migrations(ctx)
 	if r.res.Failed == 0 && r.res.NotTested == 0 && r.res.Passed == 0 {
 		r.line("not_tested", "everything", "nothing was tested")
 	}
