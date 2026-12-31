@@ -35,7 +35,7 @@ const (
 
 // Bookkeeping says whether an event only tells the engine where a job stands ("Approve for me", and what it wrote itself). It is never part of a job's story.
 func Bookkeeping(kind string) bool {
-	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == profileEvent || kind == sensitiveEvent || kind == sentBackEvent || kind == stepEvent
+	return kind == checkEvent || kind == clearedEvent || kind == headEvent || kind == settingsEvent || kind == "checknote" || kind == "checksdone" || kind == receiptEvent || kind == modelEvent || kind == profileEvent || kind == sensitiveEvent || kind == sentBackEvent || kind == stepEvent || kind == askedHostsEvent
 }
 
 // Hidden says whether `show` leaves an event out of a job's history.
@@ -170,7 +170,7 @@ func (e *Engine) leftToYou(ctx context.Context, j *core.Job, prof core.Profile, 
 	// Every check the repo has must have run on exactly this version and passed.
 	r, err := check.ReadResult(e.checksDir(j.ID))
 	if err != nil || r.Head == "" || r.Head != res.Head || r.Failed != 0 || r.NotTested != 0 ||
-		prof.Build != "" && r.Build != "passed" || prof.Test != "" && r.Tests != "passed" || prof.Start != "" && r.Passed == 0 ||
+		prof.Build != "" && r.Build != "passed" || prof.Test != "" && r.Tests != "passed" || prof.Migrate != "" && r.Migrate != "passed" || prof.Start != "" && r.Passed == 0 ||
 		slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status != "passed" }) {
 		return "there is no complete, passing check result for this version"
 	}

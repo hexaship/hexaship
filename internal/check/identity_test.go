@@ -34,7 +34,7 @@ func TestCheckBoxesCannotReachHexashipsIdentity(t *testing.T) {
 	checks := json.RawMessage(`{"scenarios":[{"name":"the app box is clean","steps":[{"do":"open","path":"/"},{"do":"see","text":"CLEAN"},{"do":"not_see","text":"LEAK"}]}]}`)
 	run := func(p core.Profile, checks json.RawMessage) (int, string, Result) {
 		dir := t.TempDir()
-		if _, err := Prepare(dir, p, checks, "hexaship"); err != nil {
+		if _, err := Prepare(dir, p, checks, "hexaship", core.Needs{}); err != nil {
 			t.Fatal(err)
 		}
 		var out strings.Builder

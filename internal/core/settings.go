@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,11 +19,14 @@ type Settings struct {
 	Jobs struct {
 		MaxRunning int `json:"max_running"`
 	} `json:"jobs"`
-	Box struct { // the agents' boxes; the check boxes keep their own sizes
+	Box struct { // the agents' boxes; see Check for the check boxes'
 		CPUs           int `json:"cpus"`
 		MemoryMB       int `json:"memory_mb"`
 		TimeoutMinutes int `json:"timeout_minutes"`
 	} `json:"box"`
+	Check struct { // the boxes that build and test a change
+		MemoryMB int `json:"memory_mb"` // 0: worked out from the repository (package boxsize)
+	} `json:"check"`
 	Models struct {
 		Claude string `json:"claude"`
 		Codex  string `json:"codex"`
@@ -31,6 +35,62 @@ type Settings struct {
 	Roles        *Roles       `json:"roles"`
 	ApproveForMe ApproveForMe `json:"approve_for_me"`
 	Memory       Memory       `json:"memory"`
+	Watch        Watch        `json:"watch"`
+}
+
+// Watch is the follow-up of a merge Hexaship made: for how long main's CI, deploys and health are watched, and each repo's
+// health URL. It is in config.json, outside every repo, so no change and no repo can point the watch somewhere else.
+type Watch struct {
+	// Minutes is the window; nil is the default, and 0 switches the watch off. It is read with Settings.WatchMinutes.
+	Minutes *int `json:"minutes,omitempty"`
+	// Health is the URL to ask whether the app still answers, by "owner/repo". A repo with none is watched for CI and deploys only.
+	Health map[string]string `json:"health,omitempty"`
+}
+
+// WatchMinutes is how long a merge is watched: 30 unless config.json says otherwise, 0 for not at all.
+func (s Settings) WatchMinutes() int {
+	if s.Watch.Minutes == nil {
+		return limitWatch.Default
+	}
+	return *s.Watch.Minutes
+}
+
+// HealthURL is the health URL set for the repo ("owner/repo"), "" when there is none.
+func (s Settings) HealthURL(remote string) string { return s.Watch.Health[remote] }
+
+// MaxHealthURL is the longest health URL there can be.
+const MaxHealthURL = 2000
+
+// HealthShown is a health URL as it is written in the job's history, the inbox and the dashboard: without its query and
+// fragment, where an address often keeps a secret. A person who set it has the whole of it in config.json.
+func HealthShown(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	cut := u.RawQuery != "" || u.Fragment != ""
+	u.RawQuery, u.Fragment, u.ForceQuery = "", "", false
+	if cut {
+		return u.String() + "?..."
+	}
+	return u.String()
+}
+
+// CheckHealthURL says what is wrong with a health URL, nil when it is fine: http or https, a host, no sign-in in the address.
+func CheckHealthURL(raw string) error {
+	if raw != strings.TrimSpace(raw) || raw == "" || len(raw) > MaxHealthURL || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return errors.New("the health URL must be one plain address of at most 2000 characters")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || u.Hostname() == "":
+		return errors.New("the health URL is not an address")
+	case u.Scheme != "http" && u.Scheme != "https":
+		return errors.New("the health URL must start with http:// or https://")
+	case u.User != nil:
+		return errors.New("the health URL must not hold a user name or password: Hexaship sends no credentials")
+	}
+	return nil
 }
 
 // AgentChoice is which coding tool runs jobs, chosen in `hexaship setup`. Empty means no choice: the builder is claude when it is
@@ -157,12 +217,21 @@ var (
 	limitCPUs    = Limit{"box.cpus", 2, 1, 64}
 	limitMemory  = Limit{"box.memory_mb", 4096, 512, 262144}
 	limitTimeout = Limit{"box.timeout_minutes", 15, 1, 240}
+	// 0 is a value of its own: no watch after a merge. Missing means 30, which is why the setting is a pointer.
+	limitWatch = Limit{"watch.minutes", 30, 0, 240}
+	// Default 0: no number of the person's; 0 may be saved too, to go back to that.
+	limitCheckMemory = Limit{"check.memory_mb", 0, 512, 262144}
 )
 
 // Limits lists every number config.json can hold. Reading and saving both go by it.
-func Limits() []Limit { return []Limit{limitJobs, limitCPUs, limitMemory, limitTimeout} }
+func Limits() []Limit {
+	return []Limit{limitJobs, limitCPUs, limitMemory, limitTimeout, limitCheckMemory, limitWatch}
+}
 
 func (l Limit) check(v int) error {
+	if v == 0 && l.Default == 0 {
+		return nil
+	}
 	if v < l.Low || v > l.High {
 		return fmt.Errorf("%s is %d, it must be from %d to %d", l.Key, v, l.Low, l.High)
 	}
@@ -205,6 +274,27 @@ func readSettings() (Settings, error) {
 	bound(limitCPUs, &s.Box.CPUs)
 	bound(limitMemory, &s.Box.MemoryMB)
 	bound(limitTimeout, &s.Box.TimeoutMinutes)
+	bound(limitCheckMemory, &s.Check.MemoryMB)
+	if m := s.Watch.Minutes; m != nil {
+		if bad := limitWatch.check(*m); bad != nil {
+			if err == nil {
+				err = bad
+			}
+			s.Watch.Minutes = nil
+		}
+	}
+	for repo, u := range s.Watch.Health {
+		bad := CheckHealthURL(u)
+		if !GoodRepoName(repo) {
+			bad = fmt.Errorf("watch.health has %q, which is not owner/repo", repo)
+		}
+		if bad != nil {
+			if err == nil {
+				err = fmt.Errorf("watch.health.%s: %w", repo, bad)
+			}
+			delete(s.Watch.Health, repo)
+		}
+	}
 	if bad := s.Agents.Check(); bad != nil {
 		if err == nil {
 			err = bad
@@ -373,6 +463,69 @@ func SaveAgents(a AgentChoice) error {
 		return fmt.Errorf("%s is not a JSON object; fix it first, so nothing in it is lost", path)
 	}
 	if all["agents"], err = json.Marshal(a); err != nil {
+		return errors.New("could not write the settings")
+	}
+	out, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return errors.New("could not write the settings")
+	}
+	tmp, err := os.CreateTemp(Home(), "config.json.*")
+	if err != nil {
+		return errors.New("could not write the settings")
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.Write(append(out, '\n'))
+	if cerr := tmp.Close(); werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+		return errors.New("could not write the settings")
+	}
+	return nil
+}
+
+// SaveHealthURL sets the health URL of one repo ("owner/repo"), or takes it away when u is empty, and keeps every other
+// setting. Nothing is written unless it is good.
+func SaveHealthURL(remote, u string) error {
+	if !GoodRepoName(remote) {
+		return errors.New("name the repo as owner/repo")
+	}
+	if u != "" {
+		if err := CheckHealthURL(u); err != nil {
+			return err
+		}
+	}
+	release, err := LockSettings()
+	if err != nil {
+		return err
+	}
+	defer release()
+	path := filepath.Join(Home(), "config.json")
+	all := map[string]json.RawMessage{}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("could not read %s", path)
+	case json.Unmarshal(b, &all) != nil || all == nil:
+		return fmt.Errorf("%s is not a JSON object; fix it first, so nothing in it is lost", path)
+	}
+	section := map[string]json.RawMessage{}
+	if raw, ok := all["watch"]; ok && (json.Unmarshal(raw, &section) != nil || section == nil) {
+		return fmt.Errorf(`"watch" in %s is not a JSON object; fix it first`, path)
+	}
+	health := map[string]string{}
+	if raw, ok := section["health"]; ok && (json.Unmarshal(raw, &health) != nil || health == nil) {
+		return fmt.Errorf(`"watch.health" in %s is not a JSON object of addresses; fix it first`, path)
+	}
+	if u == "" {
+		delete(health, remote)
+	} else {
+		health[remote] = u
+	}
+	if len(health) == 0 {
+		delete(section, "health")
+	} else if section["health"], err = json.Marshal(health); err != nil {
+		return errors.New("could not write the settings")
+	}
+	if all["watch"], err = json.Marshal(section); err != nil {
 		return errors.New("could not write the settings")
 	}
 	out, err := json.MarshalIndent(all, "", "  ")

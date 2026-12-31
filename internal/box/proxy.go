@@ -45,6 +45,9 @@ type proxy struct {
 	srv   *http.Server
 	hosts map[string]bool
 	relay http.Handler // answers plain requests made to the proxy itself; nil: there are none
+	// fetch are the hosts a person allowed for the box's repo. They are never tunnelled to: see hosts.go.
+	fetch  map[string]bool
+	blocks *Blocks // what the box asked for and did not get; nil: not noted
 
 	goSlots  slots
 	regSlots registrySlots
@@ -68,7 +71,7 @@ func proxyBase() string {
 	return os.TempDir()
 }
 
-func startProxy(hosts []string, relay http.Handler) (*proxy, error) {
+func startProxy(hosts, fetch []string, relay http.Handler, blocks *Blocks) (*proxy, error) {
 	dir, err := os.MkdirTemp(proxyBase(), Owned(proxyPrefix)+"*")
 	if err != nil {
 		return nil, err
@@ -78,7 +81,10 @@ func startProxy(hosts []string, relay http.Handler) (*proxy, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	p := &proxy{dir: dir, ln: ln, hosts: map[string]bool{}, relay: relay}
+	p := &proxy{dir: dir, ln: ln, hosts: map[string]bool{}, relay: relay, fetch: map[string]bool{}, blocks: blocks}
+	for _, h := range fetch {
+		p.fetch[h] = true
+	}
 	for _, h := range append(append([]string(nil), hosts...), extraHosts...) {
 		p.hosts[strings.ToLower(h)] = true
 	}
@@ -107,12 +113,19 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serveRegistry(&p.regSlots, w, r)
 		return
 	}
+	if hostRequest(r) { // hosts a person allowed for this repo, see hosts.go
+		p.serveHost(w, r)
+		return
+	}
 	// A request made to the proxy itself (no scheme or host in it) is for the relay. A request to be forwarded has both.
 	if p.relay != nil && r.Method != http.MethodConnect && r.URL.Scheme == "" && r.URL.Host == "" {
 		p.relay.ServeHTTP(w, r)
 		return
 	}
 	if r.Method != http.MethodConnect {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead { // nothing else would be fetched after a yes
+			p.blocks.note(strings.ToLower(r.URL.Hostname()), r.Method, r.URL.EscapedPath())
+		}
 		http.Error(w, "only CONNECT is allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -124,6 +137,9 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if !p.hosts[host] || port != "443" {
 		debugf("refused %s", r.Host)
+		if port == "443" && !p.hosts[host] {
+			p.blocks.note(host, "", "")
+		}
 		http.Error(w, r.Host+" is not on the allow-list", http.StatusForbidden)
 		return
 	}

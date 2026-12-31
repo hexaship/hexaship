@@ -180,6 +180,22 @@ func TestInitWithABrokenSavedFile(t *testing.T) {
 	s.code(1, "init", "--json")
 }
 
+// init and doctor show the memory of the build and test box and where it comes from, from the main branch.
+func TestDoctorAndInitShowTheMemoryOfTheCheckBox(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.ExportFn = func(dir string) error { return os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x"), 0o600) }
+	for _, cmd := range []string{"init", "doctor"} {
+		if got, _ := s.json(cmd, "--json")["check_memory"].(string); !strings.Contains(got, ": Go, 1 file") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	core.SaveSettings(map[string]int{"check.memory_mb": 12288}, nil)
+	s.run("doctor")
+	if got := s.out.String(); !strings.Contains(strings.Join(strings.Fields(got), " "), "Check memory 12 GB: set by you, check.memory_mb") {
+		t.Error(got)
+	}
+}
+
 // doctor reads main beside its other checks, and a read that hangs is given up on without holding them.
 func TestDoctorReadsMainBesideItsOtherChecks(t *testing.T) {
 	s := newSetupRig(t)
@@ -235,4 +251,43 @@ type brokenBase struct{ engine.Workspace }
 
 func (brokenBase) ReadBase(context.Context, string, string, string) ([]byte, error) {
 	return nil, errors.New("git ls-remote: could not resolve host")
+}
+
+// init says which file each command came from, and which packages of a monorepo are covered.
+func TestInitSaysWhereTheCommandsCameFrom(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.Profile = ""
+	s.h.Plan.Sources = map[string]string{"build": ".github/workflows/ci.yml", "test": "package.json"}
+	s.h.Plan.Packages = []core.Package{{Name: "@acme/api", Dir: "apps/api"}, {Name: "@acme/web", Dir: "apps/web"}}
+	m := s.json("init", "--json")
+	got, _ := json.Marshal([]any{m["sources"], m["packages"]})
+	if want := `[{"build":".github/workflows/ci.yml","test":"package.json"},[{"dir":"apps/api","name":"@acme/api"},{"dir":"apps/web","name":"@acme/web"}]]`; string(got) != want {
+		t.Fatalf("%s", got)
+	}
+	path, _ := core.LocalProfilePath("acme/app")
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "apps/api") || strings.Contains(string(b), "ci.yml") {
+		t.Fatalf("the sources are shown, not saved: %s", b)
+	}
+	// What is saved was not proposed now: nothing to say.
+	if m = s.json("init", "--json"); m["sources"] != nil || m["packages"] != nil {
+		t.Fatalf("%v", m)
+	}
+	os.Remove(path)
+	s.code(0, "init")
+	for _, want := range []string{"build   from .github/workflows/ci.yml", "tests   from package.json", "each to be built and tested: apps/api, apps/web"} {
+		if !strings.Contains(s.out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, s.out)
+		}
+	}
+}
+
+// With no tests, the line says so: it is not a file a command came from.
+func TestInitSaysThereAreNoTests(t *testing.T) {
+	s := newSetupRig(t)
+	s.h.Work.Profile = ""
+	s.h.Plan.Sources = map[string]string{"test": "no tests found: CI's install and build (.github/workflows/ci.yml) are not run"}
+	s.code(0, "init")
+	if got := s.out.String(); !strings.Contains(got, "tests   no tests found: CI's install and build (.github/workflows/ci.yml) are not run") {
+		t.Fatal(got)
+	}
 }

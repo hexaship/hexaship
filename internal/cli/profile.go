@@ -15,6 +15,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/github"
+	"github.com/hexaship/hexaship/internal/learn"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -52,7 +53,9 @@ func (a *App) repoChecks(ctx context.Context) (r repoChecks, err error) {
 // there, or why nothing could be told. All empty when there are none.
 type inUse struct {
 	remote, which, note string
-	broken              bool // the file on this computer cannot be used
+	broken              bool   // the file on this computer cannot be used
+	memory              string // the memory of the build and test box, and where the number came from
+	checks              repoChecks
 }
 
 // profileInUse reads the default branch, under its own limit like each of doctor's checks: even if something it started will
@@ -70,9 +73,9 @@ func (a *App) profileInUse(ctx context.Context) inUse {
 			u = inUse{which: "local: " + local.Path, note: local.Error(), broken: true}
 		case err != nil || r.Raw == nil:
 		case r.Local != "":
-			u = inUse{remote: r.remote, which: "local: " + r.Local}
+			u = inUse{remote: r.remote, which: "local: " + r.Local, checks: r}
 		default:
-			u = inUse{remote: r.remote, which: "main"}
+			u = inUse{remote: r.remote, which: "main", checks: r}
 			if r.Ignored != "" {
 				u.note = r.base + " has " + core.ProfileFile + ", so the settings in " + r.Ignored + " are ignored."
 			}
@@ -118,8 +121,9 @@ func savedLine(base string, already bool) string {
 type localSaved struct {
 	path      string
 	raw       []byte
-	written   bool // saved now; otherwise it was there
-	fromDraft bool // the person said yes to the file in their folder
+	written   bool          // saved now; otherwise it was there
+	fromDraft bool          // the person said yes to the file in their folder
+	proposed  core.Proposal // what was read from the repo, when one was proposed now
 	notes     []string
 }
 
@@ -161,8 +165,8 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 	if err != nil {
 		return s, noProposal(err)
 	}
-	b, _ := jsonIndent(p)
-	s.raw = []byte(string(b) + "\n")
+	b, _ := jsonIndent(p.Profile)
+	s.raw, s.proposed = []byte(string(b)+"\n"), p
 	if draft != nil {
 		if canAsk {
 			fmt.Fprintf(a.Out, "\nProposed from %s:\n%s\nThe %s in this folder, which is in no commit:\n%s\n", r.base, s.raw, core.ProfileFile, draft)
@@ -184,6 +188,29 @@ func (a *App) saveLocal(ctx context.Context, r repoChecks, tools []Tool, canAsk 
 	}
 	s.written = true
 	return s, nil
+}
+
+// showSources says, under a new proposal, which file each command came from, and in a monorepo which packages a change is
+// built and tested in. The person checks it before anything is used.
+func (a *App) showSources(p core.Proposal) {
+	line := func(s string) { a.noteLine("  "+s, s) }
+	for _, k := range []struct{ key, label string }{{learn.Install, "install"}, {learn.Build, "build"}, {learn.Test, "tests"}, {learn.Migrate, "migrate"}, {learn.Rollback, "rollback"}} {
+		switch from := dropControls(p.Sources[k.key]); {
+		case from == "":
+		case strings.HasPrefix(from, learn.NoTestsFound): // not a file the command came from
+			line(fmt.Sprintf("%-7s %s", k.label, from))
+		default:
+			line(fmt.Sprintf("%-7s from %s", k.label, from))
+		}
+	}
+	if len(p.Packages) == 0 {
+		return
+	}
+	var dirs []string
+	for _, m := range p.Packages {
+		dirs = append(dirs, dropControls(m.Dir))
+	}
+	line("Packages in this repo, each to be built and tested: " + strings.Join(dirs, ", "))
 }
 
 // folderDraft is the .hexaship.json at the top of the checkout while the default branch has none. draft is set only when it

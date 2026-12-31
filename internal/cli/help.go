@@ -18,11 +18,11 @@ type group struct {
 
 // groups follows how a developer works. A new command goes in one of them, or in hidden.
 var groups = []group{
-	{"Get started", []string{"setup", "init", "doctor"}},
+	{"Get started", []string{"setup", "init", "doctor", "try"}},
 	{"Build", []string{"plan", "build", "status", "show", "retry", "stop", "resume"}},
-	{"Review", []string{"inbox", "answer", "approve", "reject", "decisions"}},
+	{"Review", []string{"inbox", "answer", "approve", "reject", "dismiss", "decisions"}},
 	{"Pull requests", []string{"check", "prs", "watch", "decide"}},
-	{"Tools", []string{"dashboard", "settings", "memory", "mcp"}},
+	{"Tools", []string{"dashboard", "settings", "allow-host", "memory", "mcp"}},
 }
 
 // hidden are older names that still work, and what Hexaship runs for itself. The global help does not list them.
@@ -83,6 +83,7 @@ var helps = map[string]commandHelp{
 	"check": {"Verify your branch or a pull request", `Usage: hexaship check [--no-post]
        hexaship check <pr-number> [--no-post]
        hexaship check --branch <name> [--no-post]
+       hexaship check --since <date>
 
 Tests and reviews one version and prints a receipt: what passed, what failed, and what nobody checked. With no
 argument it checks the branch you are on, as GitHub has it, so push first. The build and tests run in locked boxes with
@@ -93,15 +94,24 @@ the next check rewrites. It is written as the GitHub login you chose (` + "`hexa
 Inside a Hexaship agent, or when the check could not finish, nothing is posted. Only branches of this repo are
 checked, not forks.
 
+With --since it checks everything merged into the main branch from that date on: the main branch as it is now, against
+how it was before that date, as one change, with the check settings it had then. One receipt names the pull requests
+covered, what passed, what failed, what was not checked and the risk. It is only printed: nothing is merged, pushed or
+posted to GitHub. A pull request that should be in it and could not be checked makes it fail. More than 100 merged pull
+requests are refused: choose a later date. A large range may be too big to review, and then it does not pass.
+Where the range starts is placed by commit dates and by the commits of those pull requests, so a commit pushed straight
+to the main branch with a date before yours may not be checked.
+
 Options:
   --branch <name>  check this branch on GitHub instead of the one you are on
+  --since <date>   check everything merged since a date (2026-12-01) or a time (2026-12-01T09:00:00+08:00)
   --no-post        only print the receipt
 
 It exits 0 when what was checked passed, 1 when it did not or could not be checked.
 
 Examples:
-  hexaship check
   hexaship check 12 --no-post
+  hexaship check --since 2026-12-01
 `},
 	"setup": {"Set up this computer and your repo", `Usage: hexaship setup [--build-image]
 
@@ -164,6 +174,22 @@ Options:
 Examples:
   hexaship doctor
   hexaship doctor --repo --suggest
+`},
+	"try": {"Build and test your main branch once, in a box", `Usage: hexaship try
+
+Runs the check settings on your main branch, as GitHub has it: build, tests and a start of the app, each in a locked
+box, the way a change will be checked. It says what passed, what failed and what was not checked. Nothing is sent to
+GitHub, and your checkout is not touched. It takes a few minutes, longer the first time.
+
+` + "`hexaship setup` and `hexaship init`" + ` offer this once your check settings are saved; only your typed yes runs it.
+The end of what a failed step printed is kept in ~/.hexaship/try/<owner>/<repo> until the next run.
+
+Running it is your yes: it asks nothing, because it writes nothing to GitHub. Only the offer waits for a typed yes.
+It exits 0 when the tests passed and everything else that is set up did too, 1 otherwise. A test command whose output
+does not show that any test ran is not checked, not passed.
+
+Example:
+  hexaship try
 `},
 	"plan": {"Turn a goal into milestones and issues", `Usage: hexaship plan "<goal>" [--with claude|codex]
        hexaship plan show <id>
@@ -299,6 +325,18 @@ Examples:
   hexaship approve k7mq 3f9c2ab1
   hexaship approve k7mq 3f9c2ab1 --said "yes, merge it"
 `},
+	"dismiss": {"Dismiss what the watch after a merge found", `Usage: hexaship dismiss <id>
+
+After a merge Hexaship made, it watches main's CI runs, deploys and the repo's health URL for a while (see hexaship
+settings merge-watch and hexaship settings health-url). When something goes red, or is not green when the watch ends,
+the job stays in hexaship inbox with what was found. Dismiss says you have seen it. A new red thing brings it back.
+
+Only the person, at a terminal or in the dashboard: an agent could otherwise quiet a red main, so words passed on
+are not enough. It changes nothing on GitHub, and the job's history says who dismissed it.
+
+Example:
+  hexaship dismiss k7mq
+`},
 	"reject": {"Close a job's pull request", `Usage: hexaship reject <id> [--why "..."]
 
 Closes the job's pull request, deletes the branch Hexaship made for it on GitHub, and stops
@@ -368,6 +406,7 @@ Examples:
   hexaship dashboard --port 7411
 `},
 	"settings": {"Choose who runs your jobs and what Hexaship may do without asking", `Usage: hexaship settings roles
+       hexaship settings check.memory_mb [<MB>|auto]
        hexaship settings approve-for-me [on|off] [--said "their words"]
        hexaship settings approvals [on|off] [--said "their words"]
 
@@ -379,6 +418,9 @@ roles            who plans, who builds and who reviews, each a tool (Claude or C
                  Hexaship release. "Latest Sonnet" and "Latest Opus" can be chosen instead; they follow
                  Claude Code's newest. Each receipt names the model that ran.
 
+check.memory_mb  the memory of the box that builds and tests a change, in MB. auto (the start) works it out from
+                 each repository; hexaship doctor shows the number.
+
 approve-for-me   merge a job without asking you when nothing is left to look at. Only you can switch it on, at a
                  terminal, by typing yes: --said is not enough. Anyone may switch it off.
 ` + approvalsText + `
@@ -388,6 +430,33 @@ Options:
 Examples:
   hexaship settings approve-for-me off
   hexaship settings approvals
+`},
+	"allow-host": {"Let a repo's builds download from one more host", `Usage: hexaship allow-host [<host>]
+       hexaship allow-host --remove <host>
+
+A box has no internet. Hexaship fetches package files for it, and nothing else unless you allow a host. A build or
+test that needs another host fails, and the job asks you. Only the boxes that build and test get an allowed host,
+never an agent's. Without a host it lists what is allowed for the repo of the folder you are in.
+
+Allowing a host: Hexaship downloads files from it for that repository's builds, and the only thing from the box it
+sends there is each file's address: no headers, no query, no body, and only GET and HEAD. Anyone who can change the
+repository's build can then make it download from that host, and put words of their own in those addresses. It is one
+exact name, port 443.
+
+A yes may not be enough: the build has to fetch a file at http://127.0.0.1:3128/_host/<host>/<path>, set in
+.hexaship.json on the default branch or this computer's settings. A tool with no setting for its download address
+still fails.
+
+Only you can allow one, at a terminal by typing yes, or in the dashboard: --said is not enough, and an agent is
+refused. Anyone may take one back.
+
+Options:
+  --remove     take a host back
+  --job <id>   for the repo of that job, instead of this folder's
+
+Examples:
+  hexaship allow-host files.example.org
+  hexaship allow-host --remove files.example.org
 `},
 	"memory": {"See and switch the notes kept for each project", `Usage: hexaship memory
        hexaship memory on|off [--all]

@@ -122,6 +122,8 @@ type registryFetch struct {
 	// links, when set, points the addresses of files in the answer at Hexaship, for a client that would fetch them as they
 	// are and cannot reach the registry.
 	links func([]byte) []byte
+	// follow, when set, decides about redirects instead of redirect.
+	follow func(*http.Request, []*http.Request) error
 }
 
 var npmTarballRe = regexp.MustCompile(`("tarball"\s*:\s*")https://registry\.npmjs\.org/`)
@@ -268,6 +270,11 @@ func serveRegistry(s *registrySlots, w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	serveFetch(s, w, r, f)
+}
+
+// serveFetch gets one file for a box: the request carries nothing of the box's but what f names, and the size is limited.
+func serveFetch(s *registrySlots, w http.ResponseWriter, r *http.Request, f registryFetch) {
 	what := f.url.Host + f.url.Path
 	free, ok := s.all.take(r.Context(), registryAtOnce)
 	if !ok {
@@ -286,8 +293,15 @@ func serveRegistry(s *registrySlots, w http.ResponseWriter, r *http.Request) {
 	if f.max == registryMaxFile { // a package is passed on exactly as it is kept, so its checksum holds
 		req.Header.Set("Accept-Encoding", "identity")
 	}
-	client := &http.Client{Transport: registryTransport, CheckRedirect: f.redirect, Timeout: registrySlowest}
+	if f.follow == nil {
+		f.follow = f.redirect
+	}
+	client := &http.Client{Transport: registryTransport, CheckRedirect: f.follow, Timeout: registrySlowest}
 	res, err := client.Do(req)
+	if errors.Is(err, errSentElsewhere) {
+		http.Error(w, "cannot fetch "+what+": "+errSentElsewhere.Error(), http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		debugf("package %s: %v", what, err)
 		http.Error(w, "cannot fetch "+what, http.StatusBadGateway)

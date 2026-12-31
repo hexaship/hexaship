@@ -21,8 +21,11 @@ var mergeLines = []string{
 	"  Removing the job's working copy",
 }
 
+// What a merge says after "Merged.": the watch of main that goes on in the background.
+const watchSaid = "Hexaship goes on watching main's CI and deploys for 30 minutes. If something goes red it is in `hexaship inbox`.\n"
+
 func TestApprovePrintsItsSteps(t *testing.T) {
-	want := strings.Join(mergeLines, "\n") + "\nMerged. Job j1 is done.\n"
+	want := strings.Join(mergeLines, "\n") + "\nMerged. Job j1 is done.\n" + watchSaid
 	for name, c := range map[string]struct {
 		tty  bool
 		args []string
@@ -51,7 +54,7 @@ func TestApproveJSONKeepsStepsOffStdout(t *testing.T) {
 	if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || got.ID != id || !strings.HasPrefix(got.Message, "Merged.") {
 		t.Fatalf("%v: %q", err, r.out)
 	}
-	if errb := r.errb.String(); errb != strings.Join(mergeLines, "\n")+"\n" {
+	if errb := r.errb.String(); errb != strings.Join(mergeLines, "\n")+"\n"+watchSaid {
 		t.Fatalf("stderr: %q", errb)
 	}
 }

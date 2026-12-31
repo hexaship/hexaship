@@ -15,6 +15,7 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/box/boxtest"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 // The slow proof reads the sample app's six versions and their checks from where the person keeps them.
@@ -47,7 +48,7 @@ func setupBrowser(t *testing.T) {
 func inDir(t *testing.T, cwd string, p core.Profile, checks string) (int, string, Result, string) {
 	t.Helper()
 	d := t.TempDir()
-	if _, err := Prepare(d, p, json.RawMessage(checks), "/bin/false"); err != nil {
+	if _, err := Prepare(d, p, json.RawMessage(checks), "/bin/false", core.Needs{}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -61,7 +62,7 @@ func inDir(t *testing.T, cwd string, p core.Profile, checks string) (int, string
 
 func TestPrepare(t *testing.T) {
 	d := filepath.Join(t.TempDir(), "c")
-	s, err := Prepare(d, core.Profile{Build: "x"}, nil, "/opt/it's/hexaship")
+	s, err := Prepare(d, core.Profile{Build: "x"}, nil, "/opt/it's/hexaship", core.Needs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +297,7 @@ func TestCacheNotCarriedOver(t *testing.T) {
 	w := t.TempDir()
 	d := t.TempDir()
 	run := func(test string) int {
-		if _, err := Prepare(d, core.Profile{Test: test}, nil, "x"); err != nil {
+		if _, err := Prepare(d, core.Profile{Test: test}, nil, "x", core.Needs{}); err != nil {
 			t.Fatal(err)
 		}
 		return runIn(context.Background(), d, w, &bytes.Buffer{})
@@ -336,5 +337,19 @@ func TestStartOnlyProvesTheAppStarts(t *testing.T) {
 				t.Fatalf("%+v", r)
 			}
 		})
+	}
+}
+
+// A build in a real box that asks for a host nobody allowed fails, and the result names the host and the step.
+func TestARealBuildNotesABlockedHost(t *testing.T) {
+	setupBrowser(t)
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	p := core.Profile{Repo: "acme/app", Build: `python3 -c 'import urllib.request as u; u.urlopen("https://files.acme.dev/a", timeout=20)'`}
+	code, out, r, _ := inDir(t, t.TempDir(), p, "")
+	if code != 1 || r.Build != "failed" || len(r.BlockedHosts) != 1 || r.BlockedHosts[0].Host != "files.acme.dev" || r.BlockedHosts[0].Step != "build" {
+		t.Fatalf("code %d, %+v\n%s", code, r, out)
+	}
+	if r.Why == nil || r.Why.Cause != explain.Host || !strings.Contains(r.Why.Text, "asked for files.acme.dev") {
+		t.Fatalf("the reason does not come from the proxy's record: %+v", r.Why)
 	}
 }

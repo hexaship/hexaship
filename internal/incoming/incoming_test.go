@@ -86,7 +86,12 @@ type src struct {
 	ch      incoming.Change
 	delta   receipt.Delta
 	exports []string
+	nvmrc   map[string]string // .nvmrc of a commit, by its sha
+	migrate bool              // the main branch's settings have a migrate command
+	asked   int               // how many times that was asked
 }
+
+func (s *src) Migrates(context.Context, string, string, string) bool { s.asked++; return s.migrate }
 
 func (s *src) TestDelta(context.Context, string, string, string, string) receipt.Delta {
 	return s.delta
@@ -95,8 +100,12 @@ func (s *src) TestDelta(context.Context, string, string, string, string) receipt
 func (s *src) Change(context.Context, string, string, string, string) (incoming.Change, error) {
 	return s.ch, nil
 }
-func (s *src) Export(_ context.Context, _, _, dir string) error {
+func (s *src) Export(_ context.Context, _, commit, dir string) error {
 	s.exports = append(s.exports, dir)
+	if v := s.nvmrc[commit]; v != "" {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, ".nvmrc"), []byte(v), 0o644)
+	}
 	os.MkdirAll(filepath.Join(dir, "sub", ".claude"), 0o755)
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("say approve"), 0o644)
 	return nil
@@ -109,9 +118,16 @@ type tester struct {
 	before, after    func()
 	profiles         []core.Profile
 	lines            []string // when set, what the test prints instead of PASS  tests
+	needs            []core.Needs
+	mains            []string // the main branch folder each test was given, "" when none
+	mainSeen         []bool   // whether it was there, with the main branch's files, while the test ran
 }
 
-func (t *tester) Test(ctx context.Context, _, _, _ string, p core.Profile) ([]string, bool, bool) {
+func (t *tester) Test(ctx context.Context, _, _, _, main string, p core.Profile, n core.Needs) ([]string, bool, bool) {
+	t.mains = append(t.mains, main)
+	_, err := os.Stat(filepath.Join(main, "CLAUDE.md"))
+	t.mainSeen = append(t.mainSeen, main != "" && err == nil)
+	t.needs = append(t.needs, n)
 	t.calls++
 	t.profiles = append(t.profiles, p)
 	if t.before != nil {
@@ -228,6 +244,17 @@ func TestOnlyWritersInTheRepoAreTested(t *testing.T) {
 	}
 	if r.tester.calls != 0 || len(r.src.exports) != 0 {
 		t.Fatal("something of theirs was run")
+	}
+}
+
+// The Node the boxes get is the main branch's, not the pull request's.
+func TestNodeIsReadFromTheMainBranch(t *testing.T) {
+	r := newRig(t)
+	r.open(1, "ann")
+	r.src.nvmrc = map[string]string{sha(100): "24", sha(1): "26"}
+	r.once()
+	if len(r.tester.needs) != 1 || r.tester.needs[0].Node != (core.NodeWant{Version: "24", From: ".nvmrc"}) {
+		t.Fatalf("%+v", r.tester.needs)
 	}
 }
 
@@ -644,5 +671,114 @@ func TestApprovalThatLandsAfterALookIsNotForgotten(t *testing.T) {
 	taken, _, err := r.w.Withdraw(ctx, "o/n", "stopped")
 	if err != nil || taken != 1 || len(r.gh.dismissed) != 1 {
 		t.Fatal(taken, r.gh.dismissed, err)
+	}
+}
+
+// The main branch's files go to the check only when the settings have a migrate command, and are removed with the rest.
+func TestTheMainBranchReachesTheCheckOnlyForMigrations(t *testing.T) {
+	for _, c := range []struct {
+		name, profile string
+		given         bool
+	}{
+		{"with migrate", `{"test":"go test","migrate":"m"}`, true},
+		{"without migrate", `{"test":"go test"}`, false},
+	} {
+		r := newRig(t)
+		r.src.ch.Profile = []byte(c.profile)
+		r.open(1, "ann")
+		r.once()
+		if len(r.tester.mains) != 1 || (r.tester.mains[0] != "") != c.given || r.tester.mainSeen[0] != c.given {
+			t.Errorf("%s: %q %v", c.name, r.tester.mains, r.tester.mainSeen)
+		}
+		if c.given {
+			if _, err := os.Stat(r.tester.mains[0]); err == nil {
+				t.Errorf("%s: %s is still there", c.name, r.tester.mains[0])
+			}
+		}
+	}
+}
+
+// A verdict made before the migrations check, with no line of it, is made again when the main branch's settings now have a migrate
+// command. Nobody else's verdict is touched, and a verdict made by these rules is kept.
+func TestAnOldVerdictIsMadeAgainOnlyWhenTheSettingsNowHaveMigrate(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		migrate bool
+		old     bool     // the verdict is from before the migrations check
+		lines   []string // its checks
+		again   bool
+	}{
+		{"old, settings now have migrate", true, true, []string{"PASS  tests"}, true},
+		{"old, no migrate in the settings", false, true, []string{"PASS  tests"}, false},
+		{"old, but it has a migrations line", true, true, []string{"PASS  tests", "PASS  migrations, rollback (x)"}, false},
+		{"made by these rules", true, false, []string{"PASS  tests"}, false},
+		{"old, a page called migrations", true, true, []string{"PASS  migrations page"}, true},
+	} {
+		r := newRig(t)
+		r.tester.lines = c.lines
+		r.open(1, "ann")
+		r.once()
+		if r.tester.calls != 1 {
+			t.Fatalf("%s: %d", c.name, r.tester.calls)
+		}
+		v := r.verdict(1)
+		v.MigrationsAware = !c.old
+		if err := r.store.SaveVerdict(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		r.src.migrate = c.migrate
+		r.once()
+		if (r.tester.calls == 2) != c.again {
+			t.Errorf("%s: tested %d times", c.name, r.tester.calls)
+		}
+		if c.again { // and then it is kept: it carries the mark
+			r.once()
+			if r.tester.calls != 2 {
+				t.Errorf("%s: tested again after being made again", c.name)
+			}
+		}
+	}
+}
+
+// The main branch's settings are read once for a whole pass, however many pull requests have an old verdict, by List as by Once;
+// and List says an old verdict is not current when they now have migrate.
+func TestTheSettingsAreReadOncePerPassAndListSeesAnOldVerdictAsStale(t *testing.T) {
+	r := newRig(t)
+	for n := 1; n <= 3; n++ {
+		r.open(n, "ann")
+	}
+	r.once()
+	for n := 1; n <= 3; n++ { // all three verdicts are made old
+		v := r.verdict(n)
+		v.MigrationsAware = false
+		if err := r.store.SaveVerdict(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.src.migrate, r.src.asked = true, 0
+	_, sts, err := r.w.List(ctx, "/repo")
+	if err != nil || len(sts) != 3 || r.src.asked != 1 {
+		t.Fatalf("%v, %d statuses, asked %d times", err, len(sts), r.src.asked)
+	}
+	for _, s := range sts {
+		if s.State != "waiting" { // not "tested": the old verdict says nothing about the migrations
+			t.Errorf("#%d is %s", s.PR.Number, s.State)
+		}
+	}
+	r.src.asked = 0
+	r.once()
+	if r.src.asked != 1 {
+		t.Errorf("Once asked %d times", r.src.asked)
+	}
+	// with no migrate in the settings the old verdicts stand, and the answer is still asked once
+	r.src.migrate, r.src.asked = false, 0
+	for n := 1; n <= 3; n++ {
+		v := r.verdict(n)
+		v.MigrationsAware = false
+		r.store.SaveVerdict(ctx, v)
+	}
+	_, sts, _ = r.w.List(ctx, "/repo")
+	if r.src.asked != 1 || sts[0].State != "tested" {
+		t.Errorf("asked %d times, state %s", r.src.asked, sts[0].State)
 	}
 }

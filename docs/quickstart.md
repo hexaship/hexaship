@@ -10,7 +10,7 @@ You need:
 
 - A GitHub account.
 - A repo on GitHub that you can push to. It needs at least one commit on its main branch.
-- A project in that repo that is a web app or has tests. The containers hold Go, Node and Python.
+- A project in that repo that is a web app or has tests. The containers hold Go, Node and Python; a repository that asks for [another Node version](settings.md#the-node-version) gets it.
 - A Claude subscription (for Claude Code) or a ChatGPT account (for Codex).
 - About 10 GB of free disk. The container image is about a 1.2 GB download and about 2.8 GB on disk, more while it is built here if you build it yourself.
 
@@ -72,6 +72,8 @@ It does four things and skips what is already done:
 3. **GitHub login.** `own` is your `gh` login: pull requests are by you. `app` is a GitHub App of your own: pull requests are by the App, so your yes counts as the review. A login you chose before is checked on this repo. [Step A8](#a8-choose-how-hexaship-signs-in-to-github) compares them.
 4. **Check.** It gets the container image. A ready-made one is downloaded from `ghcr.io/hexaship/hexaship-box` when one is published for your version, with no sign-in: the package is public. If it cannot be downloaded, a line says why and setup asks `Build it here instead (about 15 minutes)? [y/N]`. It never builds without your yes: on no it stops and says what to run next. `hexaship setup --build-image` builds without asking. Then an agent reads your main branch and proposes the check settings (`.hexaship.json`). If main has none, they are saved on this computer.
 
+Once the check settings are saved, setup offers a [test drive](#try-the-settings-once): type `yes` to run it, or press Enter to skip it.
+
 You should see `✓ Ready in` and how long it took, any commands to run first under `First, run:`, then how to use Hexaship from your agent and from the command line. If it says `Not ready. Next:` instead, the first step under it is what still stands in the way of a job, for example installing the GitHub App on this repo.
 
 If not: fix what it says and run `hexaship setup` again. To save the token yourself instead, do it as in [step A7](#a7-save-the-claude-token).
@@ -88,7 +90,27 @@ The first job's pull request adds the file as `.hexaship.json`. Review it with t
 
 If `.hexaship.json` is already on your main branch, that one is used. `hexaship doctor` says which is in use.
 
-The settings are proposed from your main branch. A `.hexaship.json` you have in the folder and have not committed is used only if you say yes when `init` shows it to you at a terminal.
+The settings are proposed from your main branch, and `init` says where each command came from, for example `build   from .github/workflows/ci.yml`:
+
+- What your CI runs comes first: the install, build and test steps of the GitHub Actions workflows that run on pull requests, else on push (not a push of a tag). Lint, deploy, release and image steps are left out, and so are end-to-end and integration test scripts.
+- Where CI does not say, `package.json` scripts, `turbo.json` and the `Makefile` do. The lockfile says whether npm, pnpm, yarn or bun installs.
+- In a monorepo (pnpm, npm or yarn workspaces, `go.work`, a Cargo workspace) every package is built and tested. A filter to one app is dropped unless your CI reaches the other packages another way. The packages are listed with the proposal.
+- A command CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repo, because a box has the files and no git history. The source line says so.
+- If your app has a start command and the agent's build leaves out CI's, CI's is put before it, and both are named as the source. For an app that starts from its source (no build command), CI's build goes in front of the tests instead: the build runs as part of the tests line, so a build failure shows as a test failure. With no tests it is left out, so that a build is never reported as tests that passed.
+
+This is read line by line, not run, so check it before you use it. A command that only GitHub can fill in (`${{ ... }}`) is not taken. A `.hexaship.json` you have in the folder and have not committed is used only if you say yes when `init` shows it to you at a terminal.
+
+### Try the settings once
+
+```sh
+hexaship try
+```
+
+It takes your main branch as GitHub has it, with the settings jobs will use, and builds it, runs the tests and starts the app in locked boxes: the way a change is checked. It takes a few minutes, longer the first time. Nothing is sent to GitHub and your checkout is not touched. `setup` and `init` offer the same once the settings are saved; only your typed `yes` runs it, and nobody is asked when there is no person at a terminal.
+
+You should see one line each for `Build`, `Tests` and `App start` (passed, failed or not checked), then what was not looked at. A missing command is `not checked`, never `passed`, and so is a test command whose output does not show that any test ran. Only the start of the app is tried, not its pages: each job writes checks for its own change.
+
+If something failed: it failed on your main branch, before any change. The line under it says where the end of what it printed is kept (`~/.hexaship/try/<owner>/<repo>`, until the next run). Fix the branch or the settings, then run `hexaship try` again.
 
 ## 4. Start your first job
 
@@ -167,7 +189,25 @@ The receipt says what passed, what failed, what only a person can judge, and wha
 
 If the version has an open pull request into the main branch, the receipt is also posted there as one comment, rewritten on the next check, as the login you chose with `hexaship init --github own|app`. `--no-post` only prints it, `--json` prints it as JSON. Nothing is approved or merged, and forks are not checked.
 
+### Check everything merged since a date
+
+```sh
+hexaship check --since 2026-12-01
+hexaship check --since 2026-12-01T09:00:00+08:00
+```
+
+This checks your main branch as it is now against how it was just before that date, as one change: one clean copy in locked boxes, one review of the whole difference. You get one receipt: the pull requests covered, each with the risks in its own files, what passed, what failed, the risk of the combined change, and what was not checked. A date starts at midnight on your computer.
+
+- The check settings and rules are the ones the main branch had before the date, never those of the changes being checked.
+- The range starts at the newest commit on main with nothing behind it dated on or after your date, and nothing that belongs to the pull requests listed. A commit's date is written by its author, so a commit pushed straight to main with an earlier date may fall before that point and not be checked. The receipt says so.
+- A pull request that a later change says it reverted is left out only when its files are as they were before the date. Otherwise it stays covered, marked "said to be reverted", with its risks.
+- A pull request merged into another branch that never reached main is listed under not checked. One that is on main but could not be placed, or has so many commits that GitHub does not list them all (250), makes the check fail.
+- It is only printed (`--json` for JSON). Nothing is approved, merged, pushed or posted.
+- With nothing merged since the date it says so and exits 0. More than 100 merged pull requests are refused. A difference too big to review in full does not pass: choose a later date.
+
 ## 7. When something fails
+
+A build or test that fails says why in a sentence or two, with what to do, on the check's `FAIL` line, in `hexaship show <id>` and on the dashboard. When the cause is memory, disk, a host the box cannot reach, another Node or Go version, the box image or podman, it says so. Where the only sign is something the build printed, it says "the output mentions" it, so you can tell it from what Hexaship saw itself. A cause it does not know is not guessed at: you get the exit code. A failure with under 1 GB of disk free, or a box that could not be made when nothing else failed, is left to you and is not sent back to the builder. The end of the command's output is kept in `~/.hexaship/checks/<id>/build.log` or `tests.log`.
 
 | You see | Do |
 |---|---|

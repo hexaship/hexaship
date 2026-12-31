@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/learn"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -391,5 +392,241 @@ func TestPlanPromptCarriesThePlannersSoul(t *testing.T) {
 	}
 	if p := planPrompt(&core.Job{Request: "add it"}); !strings.Contains(p, "standing instructions for the planner (Thorough)") || !strings.Contains(p, "Read widely.") {
 		t.Fatal(p)
+	}
+}
+
+// commitFiles puts files on the origin's main branch.
+func commitFiles(t *testing.T, clone string, list map[string]string) {
+	t.Helper()
+	gitRun(t, clone, "checkout", "-q", "a.txt")
+	for name, body := range list {
+		os.MkdirAll(filepath.Dir(filepath.Join(clone, name)), 0o755)
+		os.WriteFile(filepath.Join(clone, name), []byte(body), 0o644)
+		gitRun(t, clone, "add", name)
+	}
+	gitRun(t, clone, "commit", "-q", "-m", "more")
+	gitRun(t, clone, "push", "-q", "origin", "HEAD:main")
+}
+
+func monorepo(ciBuild string) map[string]string {
+	return map[string]string{
+		"package.json":                   `{"scripts":{"build":"turbo run build","test":"turbo run test"}}`,
+		"pnpm-lock.yaml":                 "lockfileVersion: '9.0'\n",
+		"pnpm-workspace.yaml":            "packages:\n  - apps/*\n  - packages/*\n",
+		"turbo.json":                     `{"tasks":{"build":{},"test":{}}}`,
+		"apps/web/package.json":          `{"name":"@acme/web","scripts":{"build":"next build","test":"vitest run"}}`,
+		"apps/api/package.json":          `{"name":"@acme/api","scripts":{"build":"tsc","test":"vitest run"}}`,
+		"packages/renderer/package.json": `{"name":"@acme/renderer","scripts":{"build":"tsc"}}`,
+		".github/workflows/ci.yml": "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: pnpm install --frozen-lockfile\n" +
+			"      - run: " + ciBuild + "\n      - run: pnpm test\n",
+	}
+}
+
+func answer(build, test string) core.AgentResult {
+	b, _ := json.Marshal(map[string]any{"build": build, "start": "", "test": test, "env": []any{}})
+	return core.AgentResult{JSON: b}
+}
+
+func TestProfileHoldsAMonorepoToEveryPackage(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build --filter=@acme/web"))
+	const install = "pnpm install --frozen-lockfile"
+	narrow, whole := answer(install+" && pnpm turbo run build --filter=@acme/web", "pnpm test"), answer(install+" && pnpm turbo run build", "pnpm test")
+
+	// One app is rejected and asked again.
+	f := &fake{replies: []core.AgentResult{narrow, whole}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != install+" && pnpm turbo run build" || p.Test != "pnpm test" || len(f.reqs) != 2 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, want := range []string{`"run": "pnpm turbo run build"`, `"from": ".github/workflows/ci.yml"`, "apps/api", "packages/renderer"} {
+		if !strings.Contains(f.reqs[0].Prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+	if p.Sources["build"] != ".github/workflows/ci.yml" || p.Sources["test"] != ".github/workflows/ci.yml" || p.Sources["install"] == "" || len(p.Packages) != 3 {
+		t.Fatalf("%v %v", p.Sources, p.Packages)
+	}
+
+	// Twice the same: with no app to start, the host puts in what CI runs.
+	f = &fake{replies: []core.AgentResult{narrow, narrow}}
+	if p, err = New(f).Profile(context.Background(), clone, "main", "claude"); err != nil || p.Build != install+" && pnpm turbo run build" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if !strings.Contains(f.reqs[1].Prompt, "was rejected: the CI pipeline runs `pnpm turbo run build`") {
+		t.Error(f.reqs[1].Prompt)
+	}
+
+	// With no CI to put in, a filter that leaves packages out is never taken.
+	gitRun(t, clone, "rm", "-q", ".github/workflows/ci.yml")
+	commitFiles(t, clone, nil)
+	web := core.AgentResult{JSON: json.RawMessage(`{"build":"pnpm --filter web build && cp -r apps/web/.next {out}","start":"next start","test":"pnpm test","env":[]}`)}
+	f = &fake{replies: []core.AgentResult{web, web}}
+	if _, err = New(f).Profile(context.Background(), clone, "main", "claude"); err == nil || !strings.Contains(err.Error(), "leaves out @acme/") {
+		t.Fatal(err)
+	}
+}
+
+func TestProfileTakesTheTestsCIRuns(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, map[string]string{"go.mod": "module example/app\n",
+		".github/workflows/ci.yml": "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: go test ./...\n"})
+	f := &fake{replies: []core.AgentResult{answer("", "go test ./pkg"), answer("", "go test ./pkg")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Test != "go test ./..." || p.Sources["test"] != ".github/workflows/ci.yml" || len(p.Packages) != 0 {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// Plain SQL migrations are found in the files by the host, whatever the agent answers; each command says where it came from.
+func TestProfileProposesCommandsForPlainSQLMigrations(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, map[string]string{"db/migrations/0001_a.up.sql": "select 1;\n", "db/migrations/0001_a.down.sql": "select 1;\n",
+		"db/migrations/0002_b.up.sql": "select 1;\n", "db/migrations/0002_b.down.sql": "select 1;\n"})
+	f := &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Migrate != "hexaship-sql migrate db/migrations" || p.Rollback != "hexaship-sql rollback db/migrations" ||
+		!strings.Contains(p.Sources["migrate"], "db/migrations") || !strings.Contains(p.Sources["rollback"], ".down.sql") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// the agent is not told, so it cannot decide them
+	if strings.Contains(f.reqs[0].Prompt, "hexaship-sql") {
+		t.Error(f.reqs[0].Prompt)
+	}
+	// a down file missing: migrate only, and the source says why
+	commitFiles(t, clone, map[string]string{"db/migrations/0003_c.up.sql": "select 1;\n"})
+	f = &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	p, err = New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Migrate == "" || p.Rollback != "" || !strings.Contains(p.Sources["rollback"], "not every .up.sql") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// no migrations: nothing is proposed
+	clone, _ = repo(t)
+	f = &fake{replies: []core.AgentResult{{JSON: json.RawMessage(`{"build":"","start":"","test":"make test","env":[]}`)}}}
+	if p, err = New(f).Profile(context.Background(), clone, "", "claude"); err != nil || p.Migrate != "" || p.Rollback != "" || p.Sources["migrate"] != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// An affected-only filter has nothing to go by in a box: it is taken out, never a reason to fail init.
+func TestProfileWidensAffectedOnly(t *testing.T) {
+	const install = "pnpm install --frozen-lockfile"
+	for ci, build := range map[string]string{
+		"pnpm turbo run build --filter=...[origin/main]": "pnpm turbo run build --filter=...[origin/main]",
+		"pnpm turbo run build --filter=[HEAD^1]":         "pnpm turbo run build --filter=[HEAD^1]",
+		"pnpm turbo run build --affected":                "pnpm turbo run build --affected",
+		"pnpm nx affected -t build":                      "pnpm exec nx affected -t build",
+	} {
+		clone, _ := repo(t)
+		commitFiles(t, clone, monorepo(ci))
+		b, _ := json.Marshal(map[string]any{"build": install + " && " + build + " && cp -r x {out}", "start": "node x", "test": "pnpm test", "env": []any{}})
+		f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil {
+			t.Errorf("%s: %v", ci, err)
+			continue
+		}
+		if strings.ContainsAny(p.Build, "[") || strings.Contains(p.Build, "affected") || !strings.Contains(p.Sources["build"], "the box has no git history") {
+			t.Errorf("%s: %q %v", ci, p.Build, p.Sources)
+		}
+	}
+}
+
+func TestProfilePutsCIsBuildBeforeTheAgents(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build"))
+	const install = "pnpm install --frozen-lockfile"
+	b := json.RawMessage(`{"build":"pnpm install --frozen-lockfile && npx next build && cp -r .next {out}","start":"next start","test":"pnpm test","env":[]}`)
+	f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	want := install + " && pnpm turbo run build && " + install + " && npx next build && cp -r .next {out}"
+	if err != nil || p.Build != want {
+		t.Fatalf("%q %v", p.Build, err)
+	}
+	if got := p.Sources["build"]; got != ".github/workflows/ci.yml and "+learn.FromAgent {
+		t.Fatal(got)
+	}
+}
+
+// With no CI to go by, a compiler run at the top of a monorepo is asked again.
+func TestProfileRejectsACompilerByHandInAMonorepo(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	delete(list, ".github/workflows/ci.yml")
+	commitFiles(t, clone, list)
+	f := &fake{replies: []core.AgentResult{answer("npx next build", "pnpm test"), answer("pnpm run build", "pnpm test")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != "pnpm run build" || len(f.reqs) != 2 || !strings.Contains(f.reqs[1].Prompt, "leaves out @acme/") {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// An app that starts from its source has no build command: one would have to fill {out}, or the app starts in an empty
+// folder. What CI builds goes in front of the tests.
+func TestProfileBuildsBeforeTheTestsForAnAppThatRunsFromSource(t *testing.T) {
+	clone, _ := repo(t)
+	commitFiles(t, clone, monorepo("pnpm turbo run build"))
+	const install = "pnpm install --frozen-lockfile"
+	const ci = ".github/workflows/ci.yml"
+	answer := func(test string) core.AgentResult {
+		b, _ := json.Marshal(map[string]any{"build": "", "start": "node apps/api/server.js", "test": test, "env": []any{}})
+		return core.AgentResult{JSON: b}
+	}
+	want := install + " && pnpm turbo run build && pnpm test"
+	// Dropped twice: the host puts it in. Given in the tests at once: taken as it is.
+	for _, replies := range [][]core.AgentResult{{answer("pnpm test"), answer("pnpm test")}, {answer(want)}} {
+		f := &fake{replies: replies}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil || p.Build != "" || p.Test != want || len(f.reqs) != len(replies) {
+			t.Fatalf("%+v %v", p, err)
+		}
+		if got := p.Sources["build"]; got != ci+" (the app starts from its source: the build runs as part of the tests line, so a build failure shows as a test failure)" {
+			t.Fatal(got)
+		}
+		if p.Sources["test"] != ci || p.Sources["install"] != ci {
+			t.Fatal(p.Sources)
+		}
+		if len(replies) > 1 && !strings.Contains(f.reqs[1].Prompt, "put it, as written, in test before the tests, leaving build empty") {
+			t.Error(f.reqs[1].Prompt)
+		}
+	}
+}
+
+// The person sees when the agent's own command was changed.
+func TestProfileSaysAnAgentsFilterWasTakenOut(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	delete(list, ".github/workflows/ci.yml")
+	commitFiles(t, clone, list)
+	f := &fake{replies: []core.AgentResult{answer("pnpm turbo run build --affected", "pnpm test")}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Build != "pnpm turbo run build" || !strings.Contains(p.Sources["build"], "affected-only filter taken out") || strings.Contains(p.Sources["test"], "affected") {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// With no tests anywhere, a build is not made into a test line: the check would say tests passed when none ran.
+func TestProfileMakesNoTestsOutOfABuild(t *testing.T) {
+	clone, _ := repo(t)
+	list := monorepo("x")
+	list[".github/workflows/ci.yml"] = "on: pull_request\njobs:\n  ci:\n    steps:\n      - run: pnpm install --frozen-lockfile\n      - run: pnpm turbo run build\n"
+	commitFiles(t, clone, list)
+	for _, test := range []string{"", "pnpm install --frozen-lockfile && pnpm turbo run build"} {
+		b, _ := json.Marshal(map[string]any{"build": "", "start": "node apps/api/server.js", "test": test, "env": []any{}})
+		f := &fake{replies: []core.AgentResult{{JSON: b}}}
+		p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+		if err != nil || p.Build != "" || p.Test != "" || len(f.reqs) != 1 || len(p.Sources) != 1 {
+			t.Errorf("%q: %+v %v", test, p, err)
+		}
+		if got := p.Sources["test"]; got != "no tests found: CI's install and build (.github/workflows/ci.yml) are not run" {
+			t.Error(got)
+		}
+	}
+	// A test of the agent's own is one: the build goes in front, and CI's is never called the agent's.
+	b := json.RawMessage(`{"build":"","start":"node apps/api/server.js","test":"node check.js","env":[]}`)
+	f := &fake{replies: []core.AgentResult{{JSON: b}, {JSON: b}}}
+	p, err := New(f).Profile(context.Background(), clone, "main", "claude")
+	if err != nil || p.Test != "pnpm install --frozen-lockfile && pnpm turbo run build && node check.js" || !strings.HasPrefix(p.Sources["build"], ".github/workflows/ci.yml (") {
+		t.Fatalf("%+v %v", p, err)
 	}
 }

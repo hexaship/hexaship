@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.2
+
+For Linux (amd64, arm64) and Mac (Apple silicon). Released through the release gate (docs/releasing.md); its report for this commit is attached to the release.
+
+### New
+
+- **Test drive.** Once your check settings are saved, `hexaship setup` and `hexaship init` offer to build, test and start your main branch once in a box, the way a change will be checked. It runs only if you type yes, sends nothing to GitHub, and says what passed, what failed and what was not checked. Run it any time with `hexaship try`.
+- **Commands from your CI.** `hexaship init` takes the install, build and test commands from your repository's GitHub Actions workflows, and says which file each came from. Without CI it reads `package.json`, `turbo.json` and the `Makefile`, and the lockfile says which package manager installs.
+- **Memory that fits the repository.** The box that builds and tests gets a limit worked out from what the repository is built with and how big it is, within what your computer has free. `hexaship doctor` shows the number and why; `hexaship settings check.memory_mb` or the dashboard sets your own. No repository gets less than the old fixed 4 GB, unless you set less.
+- **A failed box says why.** When a build or test fails, or a box cannot be made, you get what went wrong and what to do in a sentence or two: memory, disk, a host the box cannot reach, another Node or Go version, a missing image, podman not ready. It says where the output is. What your build printed is only ever called what "the output mentions", never Hexaship's advice. A cause it does not know is not guessed at.
+- **A blocked host is asked about.** When a build or test needs a host Hexaship does not fetch from, the job says which host, what tried to reach it and what allowing it means. Only you can allow it, with `hexaship allow-host <host>` at a terminal or on the job's page in the dashboard, for that repository only; `--remove` takes it back. Hexaship then downloads its files for the boxes that build and test, never an agent's, with no connection from the box to the host. A yes may not be enough: the build has to ask for them at Hexaship's local address, and a tool with no setting for that still fails (docs/settings.md, "Downloads from another host").
+- **Database migrations on a fresh database.** With a `migrate` command (and a `rollback`) in the check settings, a change is checked against a throwaway Postgres inside the check box: main's migrations, the change's on top, the change's again (it must change nothing), a rollback and migrate again (the same schema must come back), then main's tests on the migrated database. Each step is a line of the receipt; with no migrate command the receipt says migrations were not checked. For plain SQL (`*.up.sql` and `*.down.sql`), `hexaship init` proposes the commands. Prisma is next (docs/settings.md, "Database migrations").
+- **Check everything merged since a date.** `hexaship check --since 2026-12-01` checks all of it as one change and prints one receipt: the pull requests covered, what passed, what failed, what was not checked and the risk. It merges, pushes and posts nothing.
+- **Watch main after a merge.** For 30 minutes after a merge Hexaship made, it reads main's CI runs, deploy workflows, deployments and commit statuses for the merge commit, and asks a health URL you set per repo. All green: the job says "Watched 30 minutes, all green." Something red, still running or unreadable: the job stays in `hexaship inbox` with what it found and a link, until `hexaship dismiss <id>`. Read-only, and it survives a restart. `hexaship settings merge-watch` and `health-url`, or the dashboard. A cancelled run is told at the end, not as an alarm. A pull request someone else merges is not watched yet.
+
+### Fixed
+
+- In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
+- A command your CI runs only for what changed (`turbo --affected`, `--filter=...[origin/main]`, `nx affected`) is run for the whole repository: a box has no git history to tell what changed. The source line says so.
+- When there is a start command and the proposed build leaves out what CI builds, CI's build goes before it; for an app that starts from its source, it goes before the tests; with no tests, it is left out, so a build is never reported as tests that passed.
+- A box that could not be made (no room on disk, the image gone) counts as not tested, and is not sent back to the builder as a failure of the change. Nor is a build or test that fails with under 1 GB of disk free.
+- A repository that asks for another Node version (`.nvmrc`, `.node-version` or `engines.node` on the main branch) gets it: your computer downloads the official release once, checks it against a fixed sha256 and lets the boxes read it. A version Hexaship has no download for stops the checks with a message that says what to change. An exact version that is not to be had runs on a newer one of the same major, and the check says which.
+- A build or test killed for lack of memory says so, with the setting to change, and is not sent back to the builder.
+- Tests can no longer touch the repository they are run from: git's repository variables (`GIT_DIR` and the rest, as set under `git rebase -x` or a hook) and your global git config are cleared before any test runs. Hexaship's git commands on your own repository, and its fetches, now use a `GIT_CONFIG_GLOBAL` you set; before, they ignored it.
+
 ## 0.1.1
 
 For Linux (amd64, arm64) and Mac (Apple silicon). Released through the new release gate (docs/releasing.md); its report for this commit is attached to the release.

@@ -8,7 +8,8 @@
 // small allow-list proxy that runs inside this process (see proxy.go), reached as 127.0.0.1:3128 through socat in the image.
 // The proxy tunnels only to the listed host names on port 443, checks the TLS server name, and refuses private addresses, so
 // the container cannot reach localhost services, the LAN or any other site. npm, PyPI and crates.io take uploads, so there is
-// no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). An
+// no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). A
+// host a person allowed for the repo is fetched the same way, for build and test boxes only (hosts.go). An
 // agent's box also gets a Relay on the same address: the only way to its AI provider.
 //
 // Known limits: what a box asks for is itself sent out (a package name reaches the registry); the kernel is shared with the host (rootless, seccomp and dropped capabilities are the
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 // DefaultImage is built from build/box/Containerfile.
@@ -73,14 +75,19 @@ type Mount struct {
 }
 
 type Spec struct {
-	Image    string // default DefaultImage
-	Mounts   []Mount
-	Dir      string // working folder inside the box
-	Env      map[string]string
-	Cmd      []string
-	Net      Net
-	Relay    http.Handler  // served to the box at RelayAddr; needs NetAgent
-	NetOf    string        // join the network of this running box instead (shares its localhost); Net is then ignored
+	Image  string // default DefaultImage
+	Mounts []Mount
+	Dir    string // working folder inside the box
+	Env    map[string]string
+	Cmd    []string
+	Net    Net
+	Relay  http.Handler // served to the box at RelayAddr; needs NetAgent
+	NetOf  string       // join the network of this running box instead (shares its localhost); Net is then ignored
+	// Repo, "owner/name", gives a NetPackages box the files of the hosts a person allowed for that repo (hosts.go). Any
+	// other box, an agent's above all, gets none whatever this says.
+	Repo string
+	// Blocks, when set, is told what the box asked for and did not get.
+	Blocks   *Blocks
 	Name     string        // container name; random when empty
 	Timeout  time.Duration // how long the box may run, counted from when it is made
 	MemoryMB int
@@ -88,6 +95,8 @@ type Spec struct {
 	// OnTimeout, when set, is called when Command's box is removed because its Timeout ran out. A call is over by the time the
 	// command's Wait returns.
 	OnTimeout func()
+	// Keep leaves Command's box in place after its program ends, so that OOMKilled can ask about it; cleanup removes it.
+	Keep bool
 }
 
 // createLimit is how long making a box may take, apart from the box's own Timeout: the first box of an image waits while
@@ -117,12 +126,15 @@ func randHex(n int) string {
 }
 
 // underHomeOK reports whether rel, a path inside Hexaship's Home, is exactly one of a job's own folders: a work folder, an
-// agent session folder or a check folder. Never its config, database or keys.
-func underHomeOK(rel string) bool {
+// agent session folder or a check folder. Or, only to read, a downloaded runtime (package runtimes), which every box of this
+// computer shares and none may change. Never its config, database or keys.
+func underHomeOK(rel string, write bool) bool {
 	p := strings.Split(rel, "/")
 	switch p[0] {
 	case "work", "agent", "checks":
 		return len(p) >= 2
+	case "runtimes":
+		return len(p) == 2 && !write
 	}
 	return false
 }
@@ -252,7 +264,7 @@ func checkMount(m Mount) (string, error) {
 		if onMac() {
 			rel = strings.ToLower(rel)
 		}
-		if !underHomeOK(rel) {
+		if !underHomeOK(rel, m.Write) {
 			return "", fmt.Errorf("box: %s is not one of a job's own folders", m.Host)
 		}
 	} else if inside(home, h) {
@@ -426,7 +438,11 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		// Joining another box's network needs its user namespace too, or the kernel refuses to mount /sys.
 		network, userns = "container:"+s.NetOf, "--userns=container:"+s.NetOf
 	case s.Net != NetNone:
-		px, err := startProxy(hostsFor(s.Net), s.Relay)
+		var allowed []string
+		if s.Net == NetPackages { // build and test boxes only: an agent reads text anyone may have written, and gets no new way out
+			allowed = allowedFor(s.Repo)
+		}
+		px, err := startProxy(hostsFor(s.Net), allowed, s.Relay, s.Blocks)
 		if err != nil {
 			return fail(err)
 		}
@@ -540,8 +556,22 @@ func makeBox(ctx context.Context, name string, args []string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return fmt.Errorf("box: podman create: %s", out)
+	return &NotMade{Step: "create", Said: out}
 }
+
+// NotMade is podman failing to make or start a box: nothing ran in it. Said is what podman said, nothing a box printed.
+type NotMade struct{ Step, Said string }
+
+// Error is plain words and what to do for the causes known, and podman's own line; else all of what podman said.
+func (e *NotMade) Error() string {
+	if _, text, ok := explain.PodmanSaid(e.Said); ok {
+		return text + " podman said: " + explain.Quote(e.Said)
+	}
+	return "box: podman " + e.Step + ": " + e.Said
+}
+
+// PodmanOutput is what podman said, for package explain.
+func (e *NotMade) PodmanOutput() string { return e.Said }
 
 // Prepare does ahead of the first job the one slow thing podman does the first time it makes a box from the image: it
 // re-owns the whole image for the person's user (minutes on a small machine) and keeps that copy with the image for every
@@ -563,7 +593,7 @@ func prepare(ctx context.Context, image string) error {
 // Command returns a command that runs the box in the foreground: the caller wires stdin, stdout and stderr and starts it.
 // The exit code is the program's own. When ctx ends the container is removed. Call cleanup after Wait.
 func Command(ctx context.Context, s Spec) (*exec.Cmd, func(), error) {
-	p, err := create(ctx, s, true, true)
+	p, err := create(ctx, s, !s.Keep, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -597,7 +627,7 @@ func Start(ctx context.Context, s Spec) (*Box, error) {
 	}
 	if out, err := podman(p.ctx, "start", p.name); err != nil {
 		p.cleanup()
-		return nil, fmt.Errorf("box: podman start: %s", out)
+		return nil, &NotMade{Step: "start", Said: out}
 	}
 	return &Box{Name: p.name, cleanup: p.cleanup}, nil
 }

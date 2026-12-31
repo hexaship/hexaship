@@ -241,6 +241,8 @@ func (e *Engine) Resume(ctx context.Context, id string) (*core.Job, error) {
 	case j.State == core.Stopped, needsYou(j, core.NeedConnection), needsYou(j, core.NeedHelp):
 	case j.State == core.Planning, j.State == core.Building, j.State == core.Checking, j.State == core.Merging:
 		return j, nil // Advance continues it
+	case j.State == core.Merged && j.Watch.Pending():
+		return j, nil // Follow continues the watch of the merge
 	default:
 		return j, plain(nil, "Nothing to resume. Run `hexaship inbox` to see what waits for you.")
 	}
@@ -594,7 +596,8 @@ func (e *Engine) finish(ctx context.Context, j *core.Job) (*core.Job, error) {
 	if e.relayed(ctx, j) {
 		done += " " + relayedSays
 	}
-	err = e.set(ctx, j.ID, core.Merged, "", done, func(j *core.Job) { j.WorkDir = "" })
+	watch := e.beginWatch(ctx, j) // read right after the merge, so it is the merge's own commit
+	err = e.set(ctx, j.ID, core.Merged, "", done, func(j *core.Job) { j.WorkDir, j.Watch = "", watch })
 	nj, _ := e.Store.Job(ctx, j.ID)
 	return nj, err
 }

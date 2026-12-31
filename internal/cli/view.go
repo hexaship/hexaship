@@ -46,6 +46,10 @@ type JobView struct {
 	Checks string `json:"checks,omitempty"`
 	// PersonOnly names what in this job only a real person may approve (a terminal or the dashboard); empty otherwise.
 	PersonOnly []string `json:"person_only,omitempty"`
+	// Watch is what the watch after a merge is doing or found, as one plain line; set only on a job Hexaship merged. Attention
+	// says the person is to look: something was red or not green, and they have not dismissed it. The job is in the inbox then.
+	Watch     string `json:"watch,omitempty"`
+	Attention bool   `json:"watch_attention,omitempty"`
 }
 
 func title(j *core.Job) string {
@@ -86,6 +90,14 @@ func (a *App) view(ctx context.Context, j *core.Job) JobView {
 		}
 	}
 	v.Next = next(j, v.Interrupted, v.Checks, len(v.PersonOnly) > 0)
+	if j.Watch != nil {
+		v.Watch, v.Attention = j.Watch.Line(j.ID, a.clock()), j.Watch.InInbox()
+		if v.Attention {
+			v.Reason = v.Watch
+			// Only the person dismisses: whoever reads this may be an agent, which tells them.
+			v.Next = "Tell the person what the watch found. Only they can dismiss it, at their own terminal or in the dashboard: hexaship dismiss " + j.ID
+		}
+	}
 	if older { // no yes is asked for on what has to be checked again
 		v.Next = "hexaship retry " + j.ID
 	}
@@ -188,7 +200,9 @@ func (v JobView) text() string {
 	if v.PRURL != "" && v.State == "needs_you" {
 		b.WriteString("  Pull request: " + v.PRURL + "\n")
 	}
-	if v.Next != "" {
+	if v.Attention {
+		b.WriteString("  " + v.Next + "\n")
+	} else if v.Next != "" {
 		if v.Need == "approval" || v.Need == string(core.NeedPush) {
 			switch {
 			case v.Next == waitNext:
@@ -234,6 +248,7 @@ func aFew(n int, do func(i int)) {
 }
 
 func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
+	a.resumeWatches(ctx)
 	vs, err := a.views(ctx)
 	if err != nil {
 		return 1, err
@@ -275,6 +290,9 @@ func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
 		if v.Queued {
 			line += "  " + v.Reason
 		}
+		if v.Attention {
+			line += "  merged, but the watch found something: hexaship inbox"
+		}
 		if w := map[string]string{engine.ChecksRunning: "waiting for GitHub checks", engine.ChecksFailed: "GitHub checks failed",
 			engine.ChecksUnread: "GitHub checks could not be read", engine.ChecksMoved: "changed since it was checked"}[v.Checks]; w != "" {
 			line += "  " + w
@@ -288,13 +306,14 @@ func (a *App) status(ctx context.Context, jsonOut bool) (int, error) {
 }
 
 func (a *App) inbox(ctx context.Context, jsonOut bool) (int, error) {
+	a.resumeWatches(ctx) // a watch a restart cut off goes on, so what is shown here is being looked after
 	vs, err := a.views(ctx)
 	if err != nil {
 		return 1, err
 	}
 	var mine []JobView
 	for _, v := range vs {
-		if v.State == string(core.NeedsYou) {
+		if v.State == string(core.NeedsYou) || v.Attention { // a merge whose watch found something stays until it is dismissed
 			mine = append(mine, v)
 		}
 	}
@@ -320,6 +339,7 @@ func (a *App) show(ctx context.Context, jsonOut bool) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	a.resumeWatches(ctx)
 	j, err := a.Eng.Store.Job(ctx, id)
 	if err != nil {
 		return 1, fmt.Errorf("No job %s. Run `hexaship status` to see the ids.", id)
@@ -418,6 +438,9 @@ func (a *App) show(ctx context.Context, jsonOut bool) (int, error) {
 	fmt.Fprintf(w, "Job %s: %s\nState: %s\n", j.ID, v.Title, v.stateText())
 	if v.Reason != "" {
 		fmt.Fprintf(w, "  %s\n", v.Reason)
+	}
+	if v.Watch != "" && v.Watch != v.Reason {
+		fmt.Fprintf(w, "  %s\n", v.Watch)
 	}
 	fmt.Fprintf(w, "\nRequest:\n  %s\n", strings.ReplaceAll(j.Request, "\n", "\n  "))
 	for i, ans := range j.Answers {
@@ -659,7 +682,10 @@ func (a *App) doctor(ctx context.Context, jsonOut, install, verbose bool) (int, 
 	}
 	var used inUse
 	var looking sync.WaitGroup
-	looking.Go(func() { used = a.profileInUse(ctx) }) // beside the other checks, not after them
+	looking.Go(func() { // beside the other checks, not after them
+		used = a.profileInUse(ctx)
+		used.memory = a.checkMemory(ctx, used.checks)
+	})
 	tools, hub := a.look(ctx)
 	looking.Wait()
 	if !install && a.OldImage != nil && slices.ContainsFunc(tools, func(t Tool) bool { return t.Name == containersCheck && t.OK }) {
@@ -701,6 +727,9 @@ func (a *App) sayDoctor(ctx context.Context, jsonOut, verbose bool, tools []Tool
 		}
 		if used.note != "" {
 			out["profile_note"] = used.note
+		}
+		if used.memory != "" {
+			out["check_memory"] = used.memory
 		}
 		if a.imageNote != "" {
 			out["image_note"] = a.imageNote
@@ -942,6 +971,7 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		return 1, cannotTell(checksErr)
 	}
 	var saved localSaved
+	var learned core.Proposal // where a new proposal's commands were read from
 	proposal, written := string(existing), false
 	if local {
 		var err error
@@ -949,6 +979,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 			return 1, err
 		}
 		path, proposal, written, a.localProfile = saved.path, string(saved.raw), saved.written, true
+		if written && !saved.fromDraft {
+			learned = saved.proposed
+		}
 	} else if len(existing) == 0 {
 		have, err := a.readyTools(ctx, tools)
 		if err != nil {
@@ -958,13 +991,14 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		if err != nil {
 			return 1, noProposal(err)
 		}
-		b, _ := jsonIndent(p)
-		proposal = string(b) + "\n"
+		b, _ := jsonIndent(p.Profile)
+		proposal, learned = string(b)+"\n", p
 		if err := os.WriteFile(path, []byte(proposal), 0o644); err != nil {
 			return 1, err
 		}
 		written = true
 	}
+	memory := a.checkMemory(ctx, checks)
 	if jsonOut {
 		out := map[string]any{"tools": nonNil(tools), "github": gh.Message, "github_login": login, "install_url": installURL,
 			"app_imported": imported,
@@ -973,9 +1007,18 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		if local || !a.uncommitted(ctx) { // nothing to commit: kept on this computer, or committed and unchanged
 			out["next"] = firstBuild
 		}
+		if len(learned.Sources) > 0 {
+			out["sources"] = learned.Sources
+		}
+		if len(learned.Packages) > 0 {
+			out["packages"] = learned.Packages
+		}
 		if local {
 			out["profile_source"] = "local"
 			out["message"] = strings.Join(append([]string{savedLine(checks.base, !written)}, saved.notes...), " ")
+		}
+		if memory != "" {
+			out["check_memory"] = memory
 		}
 		a.printJSON(out)
 		return 0, nil
@@ -1003,7 +1046,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 		} else {
 			a.showProposal("\n"+title+":", proposal)
 		}
+		a.showSources(learned)
 		a.row(passed, "Check settings", savedLine(checks.base, !written))
+		a.sayMemory(memory)
 		if a.ui == nil || !a.inSetup {
 			a.noteLine("  File: "+path+" (test values only in env, never secrets: it goes into your repo).", "File: "+path+" (test values only in env, never secrets: it goes into your repo).")
 		}
@@ -1011,6 +1056,9 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 			a.marked(amber, n)
 		}
 		if !a.inSetup {
+			if err := a.offerInitDrive(ctx, tools, checks); err != nil {
+				return 1, err
+			}
 			a.ending(tools, gh, firstBuild)
 		}
 		return 0, nil
@@ -1022,10 +1070,24 @@ func (a *App) init(ctx context.Context, jsonOut bool, appEnv, login, said string
 	} else {
 		a.showProposal("\n.hexaship.json already exists, left as it is:", proposal)
 	}
+	a.showSources(learned)
+	a.sayMemory(memory)
 	if !a.inSetup {
+		if err := a.offerInitDrive(ctx, tools, checks); err != nil {
+			return 1, err
+		}
 		a.initNext(ctx, tools, gh)
 	}
 	return 0, nil
+}
+
+// offerInitDrive is init's offer of a test drive. With containers not working there is nothing to try yet, and init's
+// last line already says what to fix.
+func (a *App) offerInitDrive(ctx context.Context, tools []Tool, checks repoChecks) error {
+	if slices.ContainsFunc(tools, func(t Tool) bool { return t.Name == containersCheck && !t.OK }) {
+		return nil
+	}
+	return a.offerDrive(ctx, checks.remote, checks.base)
 }
 
 // initNext ends init for a profile that is in the folder: commit it, else build.
@@ -1047,4 +1109,12 @@ const commitProfile = `git add .hexaship.json && git commit -m "Add .hexaship.js
 func (a *App) uncommitted(ctx context.Context) bool {
 	changed, err := gitOutput(ctx, a.Cwd, "status", "--porcelain", "--", ".hexaship.json")
 	return err != nil || changed != ""
+}
+
+// clock is the time the engine goes by.
+func (a *App) clock() time.Time {
+	if a.Eng.Now != nil {
+		return a.Eng.Now()
+	}
+	return time.Now()
 }

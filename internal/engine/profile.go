@@ -45,6 +45,7 @@ func (e *Engine) profile(ctx context.Context, j *core.Job) (p core.Profile, c co
 	if err := json.Unmarshal(c.Raw, &p); err != nil { // main's: this computer's is read before it is chosen
 		return p, c, "", err
 	}
+	p.Repo = j.Remote                  // the check boxes get the hosts a person allowed for it
 	if p.Start == "" && p.Test == "" { // nothing could show that a change works
 		why = noWayToTest
 		if c.Local != "" {

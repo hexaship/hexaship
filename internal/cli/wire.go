@@ -48,6 +48,7 @@ func Wire() (*App, error) {
 	a := &App{Out: plainWriter{os.Stdout}, Err: plainWriter{os.Stderr}, In: os.Stdin, Env: os.Environ(), Cwd: cwd, Version: buildVersion(),
 		TTY: isTerminal(os.Stdin), OutTTY: isTerminal(os.Stdout), ErrTTY: isTerminal(os.Stderr), Spawn: DefaultSpawn,
 		RunCheck: check.Run, Install: box.InstallImage, OldImage: box.OldImage, Prepare: box.Prepare, Results: results, RepoTests: repocheck.InBox(self),
+		RepoDrive:      repocheck.DriveInBox(self),
 		Scorecard:      &repocheck.Scorecard{},
 		MachineStopped: box.MachineStopped, StartMachine: box.StartMachine,
 		Doctor:      func() []Tool { return doctor(checks(agents)) },
@@ -186,6 +187,13 @@ func results(id, head string) (lines []string, shots string) {
 			lines = append(lines, w+"  "+p[0])
 		}
 	}
+	for _, m := range r.Migrations {
+		l := word[m.Status] + "  " + m.Name
+		if m.Reason != "" {
+			l += ": " + m.Reason
+		}
+		lines = append(lines, l)
+	}
 	for _, s := range r.Scenarios {
 		l := word[s.Status] + "  " + s.Name
 		if s.Reason != "" {
@@ -250,8 +258,8 @@ func (workspace) ReadCommit(ctx context.Context, dir, commit, name string) ([]by
 
 type checker struct{}
 
-func (checker) Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (string, error) {
-	return check.Prepare(dir, p, checks, hexaship)
+func (checker) Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (string, error) {
+	return check.Prepare(dir, p, checks, hexaship, needs)
 }
 
 // repoNext is what to do when GitHub's answer for this repo is not Ready: the command that makes the missing choice, or the

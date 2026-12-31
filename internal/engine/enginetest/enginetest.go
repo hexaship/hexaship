@@ -184,7 +184,7 @@ func (s *Store) Claim(_ context.Context, id string) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.claims[id] {
-		return nil, errors.New("claimed")
+		return nil, core.ErrClaimed
 	}
 	s.claims[id] = true
 	return func() { s.mu.Lock(); delete(s.claims, id); s.mu.Unlock() }, nil
@@ -280,12 +280,15 @@ func (a *Agents) Requests() []core.AgentRequest {
 }
 
 type Planner struct {
-	mu          sync.Mutex
-	PlanFn      func(ctx context.Context, j *core.Job) (core.Plan, error)
-	ChecksFn    func(ctx context.Context, j *core.Job) (json.RawMessage, error)
-	Notes       []string   // returned with the checks, as dropped checks
-	PlanJobs    []core.Job // copies of every job handed to Plan or ChecksWithNotes
-	ProfileFn   func(ctx context.Context, repoDir, tool string) (core.Profile, error)
+	mu        sync.Mutex
+	PlanFn    func(ctx context.Context, j *core.Job) (core.Plan, error)
+	ChecksFn  func(ctx context.Context, j *core.Job) (json.RawMessage, error)
+	Notes     []string   // returned with the checks, as dropped checks
+	PlanJobs  []core.Job // copies of every job handed to Plan or ChecksWithNotes
+	ProfileFn func(ctx context.Context, repoDir, tool string) (core.Profile, error)
+	// Sources and Packages are what was read from the repo's files, shown with the proposal.
+	Sources     map[string]string
+	Packages    []core.Package
 	ProfileBase []string // the base each Profile call was asked for
 	PlanCalls   int
 	ChecksCalls int
@@ -323,14 +326,15 @@ func (p *Planner) Jobs() []core.Job {
 	return append([]core.Job(nil), p.PlanJobs...)
 }
 
-func (p *Planner) Profile(ctx context.Context, repoDir, base, tool string) (core.Profile, error) {
+func (p *Planner) Profile(ctx context.Context, repoDir, base, tool string) (core.Proposal, error) {
 	p.mu.Lock()
 	p.ProfileBase = append(p.ProfileBase, base)
 	p.mu.Unlock()
 	if p.ProfileFn != nil {
-		return p.ProfileFn(ctx, repoDir, tool)
+		pr, err := p.ProfileFn(ctx, repoDir, tool)
+		return core.Proposal{Profile: pr, Sources: p.Sources, Packages: p.Packages}, err
 	}
-	return core.Profile{Build: "make", Start: "make run", Test: "make test"}, nil
+	return core.Proposal{Profile: core.Profile{Build: "make", Start: "make run", Test: "make test"}, Sources: p.Sources, Packages: p.Packages}, nil
 }
 
 // ---- workspace and checker
@@ -472,12 +476,14 @@ type Check struct {
 	mu       sync.Mutex // parallel jobs prepare at the same time (TestJobLimit)
 	Err      error
 	Profiles []core.Profile // the settings each check was prepared with; read once the jobs are done
+	Needs    []core.Needs   // what each was told the boxes need
 }
 
-func (c *Check) Prepare(dir string, p core.Profile, _ json.RawMessage, _ string) (string, error) {
+func (c *Check) Prepare(dir string, p core.Profile, _ json.RawMessage, _ string, needs core.Needs) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Profiles = append(c.Profiles, p)
+	c.Needs = append(c.Needs, needs)
 	return dir + "/check.sh", c.Err
 }
 
@@ -599,6 +605,46 @@ type GitHub struct {
 	FailedNames []string          // with NotPassing and Failed: the names that failed (default "test")
 	CheckText   map[string]string // what each failed check said (FailedCheckText)
 	OnCheckText func()            // runs inside FailedCheckText
+
+	// After a merge: the commit it made (default MergeSHAOf the head), and what main's CI and deploys say at each read. Landed is
+	// asked with the number of the read, from 1; with none, every read is green.
+	MergeSHA          string
+	MergeCommitErr    error
+	MergeCommitMisses int // the first reads of the merge commit that fail, as when GitHub is a moment late
+	Landed            func(call int) ([]core.Seen, error)
+	LandedCalls       int
+	LandedSHAs        []string
+}
+
+// MergeSHAOf is the merge commit the fake makes for a pull request head.
+func MergeSHAOf(head string) string { return fmt.Sprintf("%040x", []byte("merge-of-"+head)) }
+
+func (g *GitHub) MergeCommit(context.Context, string, int) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.MergeCommitMisses > 0 {
+		g.MergeCommitMisses--
+		return "", errors.New("GitHub has not said yet")
+	}
+	if g.MergeCommitErr != nil {
+		return "", g.MergeCommitErr
+	}
+	if g.MergeSHA != "" {
+		return g.MergeSHA, nil
+	}
+	return MergeSHAOf(g.Head), nil
+}
+
+func (g *GitHub) CommitState(_ context.Context, _, sha string) ([]core.Seen, error) {
+	g.mu.Lock()
+	g.LandedCalls++
+	n, fn := g.LandedCalls, g.Landed
+	g.LandedSHAs = append(g.LandedSHAs, sha)
+	g.mu.Unlock()
+	if fn == nil {
+		return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenOK}}, nil
+	}
+	return fn(n)
 }
 
 func (g *GitHub) RequiredChecks(context.Context, string, string) ([]string, bool) {

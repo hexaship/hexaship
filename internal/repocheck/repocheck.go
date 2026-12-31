@@ -119,6 +119,7 @@ type Checker struct {
 	Source   Source
 	Agents   core.Agents
 	Tests    TestRunner   // runs the test command in a check box; nil: tests cannot be run here
+	Drive    DriveRunner  // builds, tests and starts the app in a check box, for TestDrive
 	Progress func(string) // may be nil
 	Jobs     Jobs         // the job slots and the stop switch
 	// Scorecard runs OpenSSF Scorecard; nil: it is not run.
@@ -199,25 +200,55 @@ func settings(files fs.FS, remote, base string) inUse {
 
 // Check looks at the repo of the checkout in repoDir. It refuses while everything is stopped or another check runs, and
 // ends with core.ErrHalted when everything is stopped while it runs.
-func (c Checker) Check(ctx context.Context, repoDir string, o Options) (*Report, error) {
+func (c Checker) Check(ctx context.Context, repoDir string, o Options) (r *Report, err error) {
+	err = c.held(ctx, "repo check", func(ctx context.Context) error {
+		r, err = c.check(ctx, repoDir, o)
+		return err
+	})
+	if errors.Is(err, core.ErrHalted) {
+		r = nil
+	}
+	return r, err
+}
+
+// held runs do the way a job is held: not while everything is stopped, alone on this computer, within a time limit, and
+// cancelled by the stop switch. what is the run's name in the words a person reads.
+func (c Checker) held(ctx context.Context, what string, do func(context.Context) error) error {
 	if h, err := c.Jobs.Halted(ctx); h || err != nil {
-		return nil, core.ErrHalted
+		return core.ErrHalted
 	}
 	release, err := alone()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, checkTime)
 	defer cancel()
 	ctx, done := c.untilStopped(ctx)
 	defer done()
-	r, err := c.check(ctx, repoDir, o)
+	err = do(ctx)
 	// Asked once more: a stop that came between two looks counts too.
 	if h, herr := c.Jobs.Halted(context.WithoutCancel(ctx)); h || herr != nil || errors.Is(context.Cause(ctx), core.ErrHalted) {
-		return nil, fmt.Errorf("The repo check was stopped, and nothing was changed. %w", core.ErrHalted)
+		return fmt.Errorf("The %s was stopped, and nothing was changed. %w", what, core.ErrHalted)
 	}
-	return r, err
+	return err
+}
+
+// export puts a plain copy of the branch as GitHub has it in a folder of its own, which done removes.
+func (c Checker) export(ctx context.Context, repoDir, remote, base string) (dir, sha string, done func(), err error) {
+	work := filepath.Join(core.Home(), "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return "", "", nil, err
+	}
+	var b [6]byte
+	rand.Read(b[:])
+	dir = filepath.Join(work, "repo-"+hex.EncodeToString(b[:]))
+	done = func() { os.RemoveAll(dir) }
+	if sha, err = c.Source.Export(ctx, repoDir, base, dir); err != nil {
+		done()
+		return "", "", nil, fmt.Errorf("Could not read %s of %s: %w", base, remote, err)
+	}
+	return dir, sha, done, nil
 }
 
 func (c Checker) check(ctx context.Context, repoDir string, o Options) (*Report, error) {
@@ -230,19 +261,12 @@ func (c Checker) check(ctx context.Context, repoDir string, o Options) (*Report,
 	if err != nil {
 		return nil, fmt.Errorf("%s (%w)", core.NotARepo(), err)
 	}
-	work := filepath.Join(core.Home(), "work")
-	if err := os.MkdirAll(work, 0o700); err != nil {
+	say("Reading " + base + " from GitHub.")
+	dir, sha, done, err := c.export(ctx, repoDir, remote, base)
+	if err != nil {
 		return nil, err
 	}
-	var b [6]byte
-	rand.Read(b[:])
-	dir := filepath.Join(work, "repo-"+hex.EncodeToString(b[:]))
-	defer os.RemoveAll(dir)
-	say("Reading " + base + " from GitHub.")
-	sha, err := c.Source.Export(ctx, repoDir, base, dir)
-	if err != nil {
-		return nil, fmt.Errorf("Could not read %s of %s: %w", base, remote, err)
-	}
+	defer done()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -250,6 +274,7 @@ func (c Checker) check(ctx context.Context, repoDir string, o Options) (*Report,
 	defer root.Close()
 	files := root.FS()
 	set := settings(files, remote, base)
+	set.Profile.Repo = remote // its boxes get the hosts a person allowed for it
 	r := &Report{Repo: remote, Base: base, SHA: sha, Settings: set.source, File: set.file}
 	if set.ignored != "" {
 		r.Notes = append(r.Notes, base+" has "+core.ProfileFile+", so the settings in "+set.ignored+" are ignored.")

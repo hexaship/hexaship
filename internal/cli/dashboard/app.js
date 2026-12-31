@@ -214,7 +214,7 @@ const groups = [["waiting", "Waiting for you"], ["running", "Running"], ["merged
 function groupOf(job) {
 	if (job.interrupted) return "waiting";
 	if (job.queued) return "running";
-	if (job.state === "needs_you") return "waiting";
+	if (job.state === "needs_you" || job.watch_attention) return "waiting"; // a merge whose watch found something stays here until dismissed
 	if (job.state === "merged") return "merged";
 	if (job.state === "stopped" || job.state === "failed") return "stopped";
 	return "running";
@@ -244,7 +244,8 @@ function look(job) {
 	else if (job.state === "needs_you" && job.need === "connection") set("Needs a connection", "wait", plainly(job.reason), "Resume");
 	else if (job.state === "needs_you") set("Needs your help", "wait", plainly(job.reason), "Retry");
 	else if (runningNames[job.state]) set(runningNames[job.state], "run", job.reason, "");
-	else if (job.state === "merged") set("Merged", "ok", job.yes ? "Merged with your yes" : "Merged", "");
+	else if (job.state === "merged" && job.watch_attention) set("Merged, not all green", "wait", plainly(job.watch), "Look");
+	else if (job.state === "merged") set("Merged", "ok", job.watch || (job.yes ? "Merged with your yes" : "Merged"), "");
 	else if (job.state === "failed") set("Failed", "err", plainly(job.reason), "Retry");
 	else if (job.rejected) set("Rejected", "", "You rejected it", "");
 	else set("Stopped", "", "You stopped it; it can carry on where it was", "Resume");
@@ -426,6 +427,7 @@ function tell(m, job, last) {
 		if (t.startsWith("checking: The main branch moved")) return line("wait", "Main moved, so it is checked again");
 		return null;
 	}
+	if (m.kind === "watch") return line(/^Watched \d+ minutes, all green|^Dismissed/.test(t) ? "ok" : "err", t);
 	return line("", t);
 }
 
@@ -871,6 +873,8 @@ function mergeBox(d, x, mode) {
 	box.append(...summaryRows(d, x));
 	if (mode === "push" && job.reason) box.append(el("div", "mhead", el("b", "", "Why it asks"), el("p", "pre", plainly(job.reason))));
 	if (mode === "done") {
+		if (job.watch) box.append(el("div", "mact", el("p", "label", "After the merge"), el("p", job.watch_attention ? "said err" : "said", plainly(job.watch)),
+			job.watch_attention ? el("div", "btns", button("Dismiss", "primary", () => act(post(job.id, "dismiss"), {}, []))) : null));
 		if (x.yes) box.append(el("div", "mact", el("p", "label", "Your yes"), el("p", "said", x.yes.words ? "\u201c" + x.yes.words + "\u201d" : "Said at your terminal."),
 			x.yes.relayed ? el("p", "hint", "Relayed: an agent or script passed it on.") : null,
 			el("p", "hint", "For version ", el("span", "mono", short(x.yes.version)), ", " + when(x.yes.at) + ".")));
@@ -908,6 +912,20 @@ function sidebar(d, x) {
 	return side;
 }
 
+// hostsCard allows a host the build asked for, or takes one back. Pressing the button is the person's yes: what it means
+// is written above it.
+function hostsCard(d) {
+	const h = d.hosts, id = d.job.id;
+	if (!h) return null;
+	const asked = h.asked.map((a) => el("div", "stack",
+		el("p", "", "The build asked for ", el("span", "mono", a.host), ". ", a.means),
+		el("div", "btns", sure("Allow " + a.host, "Press again to allow " + a.host, "", id + ":allow:" + a.host,
+			() => act(post(id, "allow-host"), { text: a.host })))));
+	const allowed = h.allowed.map((host) => el("div", "btns", el("span", "mono", host),
+		button("Take back", "", () => act(post(id, "remove-host"), { text: host }))));
+	return card("Downloads allowed for " + h.repo, "", el("div", "pad stack", ...asked, ...allowed));
+}
+
 function jobView(d) {
 	const job = d.job, x = d.extra, mode = modeOf(job, x);
 	const back = el("a", "back", icon("back", 13), "Jobs");
@@ -919,7 +937,7 @@ function jobView(d) {
 	else body = conversation(d, x, mode);
 	const page = el("div", "prpage", back, prHead(d, x, mode), prTabs(d, x));
 	if (d.halted) page.append(haltedCard());
-	page.append(el("div", "prcols", el("div", "prmain", body), sidebar(d, x)));
+	page.append(el("div", "prcols", el("div", "prmain", body, hostsCard(d)), sidebar(d, x)));
 	return page;
 }
 
@@ -928,8 +946,10 @@ function jobView(d) {
 const settingText = {
 	"jobs.max_running": ["Jobs at once", "How many jobs plan, build or check at the same time. Others wait for a free slot.", ""],
 	"box.cpus": ["CPUs", "For each planner, builder and reviewer box.", ""],
-	"box.memory_mb": ["Memory", "For each agent box. Check boxes keep their own fixed sizes.", "MB"],
+	"box.memory_mb": ["Memory", "For each agent box.", "MB"],
 	"box.timeout_minutes": ["Time limit", "The longest one run in an agent box may take.", "min"],
+	"watch.minutes": ["Watch after a merge", "How long Hexaship watches main's CI runs, deploys and health URL after a merge it made, and tells you if something goes red. 0 switches the watch off.", "min"],
+	"check.memory_mb": ["Build and test memory", "For the box that builds and tests a change. 0 works it out from each repository; hexaship doctor shows the number.", "MB"],
 };
 
 const guarantees = [
@@ -953,11 +973,17 @@ const logins = [
 
 // changes is what differs from the saved settings.
 function changes(d) {
-	const out = { numbers: {}, models: {}, login: "" };
+	const out = { numbers: {}, models: {}, login: "", health: {} };
 	for (const l of d.limits) {
 		const v = drafts["set:" + l.key];
 		if (v !== undefined && v !== String(d.numbers[l.key])) out.numbers[l.key] = v;
 	}
+	for (const repo of Object.keys(d.health || {})) {
+		const v = drafts["health:" + repo];
+		if (v !== undefined && v.trim() !== d.health[repo]) out.health[repo] = v.trim();
+	}
+	const newRepo = (drafts["health-new:repo"] || "").trim(), newUrl = (drafts["health-new:url"] || "").trim();
+	if (newRepo || newUrl) out.health[newRepo] = newUrl;
 	for (const tool of ["claude", "codex"]) {
 		const v = drafts["set:" + tool];
 		if (v !== undefined && v.trim() !== d.models[tool]) out.models[tool] = v.trim();
@@ -1120,7 +1146,7 @@ function rolesCard(d) {
 	return card("Who does the work", "roles", body);
 }
 
-const count = (c) => Object.keys(c.numbers).length + Object.keys(c.models).length + (c.login ? 1 : 0) + (c.roles ? 1 : 0);
+const count = (c) => Object.keys(c.numbers).length + Object.keys(c.models).length + Object.keys(c.health).length + (c.login ? 1 : 0) + (c.roles ? 1 : 0);
 
 async function save(d) {
 	const c = changes(d);
@@ -1128,12 +1154,24 @@ async function save(d) {
 	for (const l of d.limits) {
 		if (!(l.key in c.numbers)) continue;
 		const n = Number(c.numbers[l.key]);
-		if (c.numbers[l.key] === "" || !Number.isInteger(n) || n < l.min || n > l.max) {
+		if (c.numbers[l.key] === "" || !Number.isInteger(n) || (n !== l.default && n < l.min) || n > l.max) {
 			say("err", "Not saved: " + l.key + " must be a whole number from " + l.min + " to " + l.max + ".");
 			scrollTo(0, 0);
 			return;
 		}
 		numbers[l.key] = n;
+	}
+	for (const [repo, url] of Object.entries(c.health)) {
+		if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+			say("err", "Not saved: name the repo of the health URL as owner/repo.");
+			scrollTo(0, 0);
+			return;
+		}
+		if (url && !/^https?:\/\/[^\s@/]+(\/\S*)?$/.test(url)) {
+			say("err", "Not saved: the health URL for " + repo + " must start with http:// or https:// and hold no user name or password.");
+			scrollTo(0, 0);
+			return;
+		}
 	}
 	if (c.login && !(drafts["set:words"] || "").trim()) {
 		say("err", "Not saved: changing the login is your call, so say it in your own words.");
@@ -1156,12 +1194,12 @@ async function save(d) {
 	draw(true);
 	try {
 		let message = "";
-		if (Object.keys(numbers).length || Object.keys(c.models).length || c.roles) {
-			const body = { numbers, models: c.models };
+		if (Object.keys(numbers).length || Object.keys(c.models).length || Object.keys(c.health).length || c.roles) {
+			const body = { numbers, models: c.models, health: c.health };
 			if (c.roles) body.roles = c.roles;
 			message = (await send("/api/settings", body)).message;
 			for (const key of [...Object.keys(numbers), ...Object.keys(c.models)]) delete drafts["set:" + key];
-			for (const key of Object.keys(drafts)) if (key.startsWith("role:")) delete drafts[key];
+			for (const key of Object.keys(drafts)) if (key.startsWith("role:") || key.startsWith("health:") || key.startsWith("health-new:")) delete drafts[key];
 		}
 		if (c.login) {
 			const got = await send("/api/login", { login: c.login, text: drafts["set:words"] });
@@ -1200,6 +1238,25 @@ function approveForMeCard(a) {
 	return card("Approve for me", el("span", "pill", dot(a.on ? "ok" : ""), a.on ? "On" : "Off"), body);
 }
 
+// The watch after a merge: its length, and each repo's health URL. Hexaship asks the address with one plain GET every 30
+// seconds, with no cookies or credentials, and keeps only the status (API: POST /api/settings `health`).
+function watchCard(d, number, state) {
+	const rows = Object.keys(d.health || {}).sort().map((repo) => {
+		const box = field("input", "health:" + repo, "No health URL");
+		box.setAttribute("aria-label", "Health URL of " + repo);
+		if (drafts["health:" + repo] === undefined) box.value = d.health[repo];
+		return el("div", "field", el("div", "", el("b", "", repo), el("p", "range", el("span", "mono", "watch.health"), " \u00b7 empty takes it away")), box);
+	});
+	const repo = field("input", "health-new:repo", "owner/repo"), url = field("input", "health-new:url", "https://your-app.example/health");
+	repo.setAttribute("aria-label", "Repo for a new health URL");
+	url.setAttribute("aria-label", "New health URL");
+	return card("After a merge", state,
+		...d.limits.filter((l) => l.key.startsWith("watch.")).map(number),
+		el("div", "pad stack", el("h3", "", "Health URL"),
+			el("p", "hint", "Per repo. Without one, only CI and deploys are watched. Two answers in a row that fail or are not 2xx or 3xx go to your inbox. A redirect counts as an answer and is not followed."),
+			...rows, el("div", "field", el("div", "", el("b", "", "Add one"), el("p", "range", el("span", "mono", "watch.health"))), el("div", "stack", repo, url))));
+}
+
 function settingsView(d) {
 	const sub = el("p", "sub", "For this computer, kept outside every repo in ", el("span", "mono", d.file), ".");
 	const page = el("div", "", el("div", "head", el("div", "", el("h1", "", "Settings"), sub)));
@@ -1214,16 +1271,18 @@ function settingsView(d) {
 		const [name, what, unit] = settingText[l.key];
 		const box = field("input", "set:" + l.key);
 		box.type = "number";
-		box.min = l.min;
+		box.min = Math.min(l.min, l.default); // a default of 0 means "worked out", and may be typed
 		box.max = l.max;
 		box.setAttribute("aria-label", name);
 		if (drafts["set:" + l.key] === undefined) box.value = d.numbers[l.key];
-		const range = el("p", "range", el("span", "mono", l.key), " \u00b7 " + l.min.toLocaleString("en-GB") + " to " + l.max.toLocaleString("en-GB") + " \u00b7 default " + l.default.toLocaleString("en-GB"));
+		const range = el("p", "range", el("span", "mono", l.key), " \u00b7 " + l.min.toLocaleString("en-GB") + " to " + l.max.toLocaleString("en-GB") + " \u00b7 default " + (l.default ? l.default.toLocaleString("en-GB") : "0, worked out"));
 		return el("div", "field", el("div", "", el("b", "", name), el("p", "", what), range), el("div", "num", box, el("span", "", unit)));
 	};
 	main.append(approveForMeCard(d.approve_for_me));
 	main.append(card("Jobs", inUse("jobs."), ...d.limits.filter((l) => l.key.startsWith("jobs.")).map(number)));
 	main.append(card("Agent boxes", inUse("box."), ...d.limits.filter((l) => l.key.startsWith("box.")).map(number)));
+	main.append(card("Check boxes", inUse("check."), ...d.limits.filter((l) => l.key.startsWith("check.")).map(number)));
+	main.append(watchCard(d, number, inUse("watch.")));
 	if (d.roles) main.append(rolesCard(d));
 	if (!d.roles) main.append(card("Models", inUse("models."), ...["claude", "codex"].map((tool) => {
 		const box = field("input", "set:" + tool, "The tool's own");

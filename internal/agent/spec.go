@@ -16,6 +16,7 @@ import (
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/relay"
+	"github.com/hexaship/hexaship/internal/runtimes"
 	"github.com/hexaship/hexaship/internal/scrub"
 	"github.com/hexaship/hexaship/internal/work"
 )
@@ -385,6 +386,9 @@ func newSpec(ctx context.Context, o opts) (*prep, error) {
 			spec.Env[k] = v
 		}
 	}
+	if !o.readOnly {
+		useNode(ctx, dir, &spec)
+	}
 	p.spec, p.secret = spec, token
 	p.finish = func(id string) error {
 		if id == "" {
@@ -415,6 +419,21 @@ func newSpec(ctx context.Context, o opts) (*prep, error) {
 		return work.Walk(dir, false)
 	}
 	return p, nil
+}
+
+// useNode gives the builder's box the Node the job's repository asks for, so it can install and test as the checks will. If
+// it cannot be had the box keeps its own, and the checks say why they cannot run.
+func useNode(ctx context.Context, dir string, spec *box.Spec) {
+	rel, _, err := runtimes.Choose(runtimes.Noted(dir))
+	if err != nil || rel == nil {
+		return
+	}
+	node, err := rel.Fetch(ctx)
+	if err != nil {
+		return
+	}
+	spec.Mounts = append(spec.Mounts, box.Mount{Host: node, Path: runtimes.Path})
+	spec.Cmd = append([]string{"sh", "-c", "PATH=" + runtimes.Path + `/bin:$PATH exec "$@"`, "sh"}, spec.Cmd...)
 }
 
 // ensureMountpoint makes sure dir/.git is a folder the box can mount over. Where there should be no .git of ours (a work

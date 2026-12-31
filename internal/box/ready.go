@@ -300,9 +300,9 @@ func InUse(name, prefix string) bool {
 	return ok && dash && ownerAlive(strings.ReplaceAll(id, ".", ":"))
 }
 
-// throwaway names the cache volumes that live for one check run. A run that is killed hard cannot remove its own.
+// throwaway names the volumes that live for one check run (its cache, and the Postgres of its migrations check). A run that is killed hard cannot remove its own.
 // The shorter form is what an earlier version made for each job and never removed.
-var throwaway = regexp.MustCompile(`^hx-[0-9a-f]{12}([0-9a-f]{4})?-(check|seedtmp)$`)
+var throwaway = regexp.MustCompile(`^hx-[0-9a-f]{12}([0-9a-f]{4})?-(check|seedtmp|pg)$`)
 
 // volumeAge is well over the longest check run, so a volume this old that no box uses was left behind.
 const volumeAge = time.Hour

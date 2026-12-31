@@ -18,6 +18,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/health"
 	"github.com/hexaship/hexaship/internal/prtext"
 	"github.com/hexaship/hexaship/internal/receipt"
 	"github.com/hexaship/hexaship/internal/reporules"
@@ -49,7 +50,7 @@ type Workspace interface {
 
 // Checker turns the checks and the profile into one script the gate can run (package check).
 type Checker interface {
-	Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (script string, err error)
+	Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (script string, err error)
 }
 
 // Error is a plain sentence meant for the person.
@@ -104,6 +105,12 @@ type Engine struct {
 
 	ChecksFresh time.Duration // how long one process keeps what Ready heard from GitHub (the dashboard); 0 asks every time
 	checks      checksCache
+
+	// For the watch after a merge (mergewatch.go): how often main and the health URL are read (default 30s), the pause between two
+	// reads, the health probe, all replaced in tests.
+	WatchEvery time.Duration
+	Pause      func(ctx context.Context, d time.Duration) error
+	Probe      func(ctx context.Context, url string) health.Answer
 
 	Poll      time.Duration         // how often a running job looks for stop and halt; default 1s
 	SlotRetry time.Duration         // how often a waiting job looks for a free slot; default 2s
@@ -728,7 +735,9 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 	if note, ok := e.pendingNote(ctx, j.ID); ok || j.SessionID == "" {
 		bj := *j
 		if j.SessionID == "" { // a fresh builder reads the repo's rules once, from the main branch; a resumed session has them and the notes already
-			bj.Rules = reporules.ForPrompt(e.repoRules(ctx, j))
+			rules, needs := e.mainBranch(ctx, j)
+			e.keepNode(ctx, j, needs)
+			bj.Rules = reporules.ForPrompt(rules)
 			bj.Memory = e.notes(ctx, j)
 		}
 		req := core.AgentRequest{Tool: j.Builder, Model: core.RoleModel("builder", j.Builder), Dir: j.WorkDir,
@@ -742,6 +751,9 @@ func (e *Engine) build(ctx context.Context, j *core.Job) error {
 		}
 		e.note(ctx, j.ID, modelEvent, builderSaid+receipt.Named(req.Tool, res.Model))
 		e.note(ctx, j.ID, profileEvent, builderSaid+core.RoleSoul("builder").Name)
+		for _, host := range res.Blocked { // said, not asked: the checks ask when the build or tests need it
+			e.note(ctx, j.ID, "info", "blocked: "+host+" (the builder's box tried to reach it; an agent's box gets package files only)")
+		}
 		if _, err := e.upd(ctx, j.ID, func(j *core.Job) {
 			if res.SessionID != "" {
 				j.SessionID = res.SessionID
@@ -824,7 +836,10 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 	if err != nil {
 		return false, err
 	}
-	script, err := e.Check.Prepare(e.checksDir(j.ID), prof, checks, e.Self)
+	// The repo's rules and what its boxes need, from the main branch, as everything that judges a change is.
+	rules, needs := e.mainBranch(ctx, j)
+	e.keepNode(ctx, j, needs)
+	script, err := e.Check.Prepare(e.checksDir(j.ID), prof, checks, e.Self, needs)
 	if err != nil {
 		return false, err
 	}
@@ -865,7 +880,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		Settings: local, Tidy: tidy,
 		Step:     func(text string) { e.step(ctx, j.ID, text) },
 		SentBack: func(ctx context.Context, head, why string) error { return e.keepSentBack(ctx, j.ID, head, why) },
-		Rules:    e.repoRules(ctx, j), // the reviewer judges the change knowing what the repo asks of it
+		Rules:    rules, // the reviewer judges the change knowing what the repo asks of it
 		Lesson: func(ctx context.Context, findings []core.Finding, failed []string) {
 			e.learnSentBack(ctx, j, findings, failed)
 		},
@@ -882,6 +897,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 		e.note(ctx, j.ID, modelEvent, builderSaid+res.Builder)
 		e.note(ctx, j.ID, profileEvent, builderSaid+res.BuilderProfile)
 	}
+	e.keepAskedHosts(ctx, j.ID, res.AskedHosts)
 	if res.SessionID != "" && res.SessionID != j.SessionID {
 		if _, uerr := e.upd(context.WithoutCancel(ctx), j.ID, func(j *core.Job) { j.SessionID = res.SessionID }); uerr != nil {
 			return false, uerr
@@ -937,7 +953,7 @@ func (e *Engine) check(ctx context.Context, j *core.Job) (mine bool, _ error) {
 			return false, help(r)
 		}
 		if slices.ContainsFunc(res.Findings, func(f core.Finding) bool { return f.Step == core.StepBox }) {
-			return false, help(r + " Once the box has what the check needs (room, a raised limit), run `hexaship retry " + j.ID + "` to check the same version " +
+			return false, help(r + " Once the box has what the check needs (room, a raised limit, a host you allow), run `hexaship retry " + j.ID + "` to check the same version " +
 				"again; if the change itself has to work differently, run `hexaship retry " + j.ID + " --note \"what to change\"`.")
 		}
 		if res.Step != "" {

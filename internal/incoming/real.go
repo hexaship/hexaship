@@ -3,11 +3,14 @@ package incoming
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
@@ -28,18 +31,8 @@ func (Git) dir(remote string) string {
 
 func (g Git) Change(ctx context.Context, repoDir, remote, base, head string) (Change, error) {
 	var c Change
-	url, err := work.OriginURL(ctx, repoDir)
+	dir, err := g.fetch(ctx, repoDir, remote, base, head)
 	if err != nil {
-		return c, err
-	}
-	if r, ok := github.ParseRemote(url); !ok || !strings.EqualFold(r, remote) {
-		return c, errors.New("this folder's origin is not " + remote)
-	}
-	dir := g.dir(remote)
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return c, err
-	}
-	if err := work.FetchCommits(ctx, dir, url, base, head); err != nil {
 		return c, err
 	}
 	if c.UpToDate, err = work.IsAncestor(ctx, dir, base, head); err != nil {
@@ -78,6 +71,103 @@ func (g Git) Change(ctx context.Context, repoDir, remote, base, head string) (Ch
 	}
 	return c, nil
 }
+
+// fetch brings the commits into the bare repository of remote, from the checkout's origin, and returns its folder.
+func (g Git) fetch(ctx context.Context, repoDir, remote string, shas ...string) (string, error) {
+	url, err := work.OriginURL(ctx, repoDir)
+	if err != nil {
+		return "", err
+	}
+	if r, ok := github.ParseRemote(url); !ok || !strings.EqualFold(r, remote) {
+		return "", errors.New("this folder's origin is not " + remote)
+	}
+	dir := g.dir(remote)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", err
+	}
+	return dir, work.FetchCommits(ctx, dir, url, shas...)
+}
+
+// Since reads what reached the branch tip is on since a time, and the rules and settings it had before.
+func (g Git) Since(ctx context.Context, repoDir, remote, tip string, since time.Time, merged map[string]bool) (Span, error) {
+	dir, err := g.fetch(ctx, repoDir, remote, tip)
+	if err != nil {
+		return Span{}, err
+	}
+	return readSpan(ctx, dir, tip, since, merged)
+}
+
+// Migrates says whether the settings of the main branch at tip name a migrate command: its .hexaship.json, else this computer's
+// (core.ResolveProfile, the one rule). When that cannot be told it says yes, so the version is checked again rather than trusted.
+func (g Git) Migrates(ctx context.Context, repoDir, remote, tip string) bool {
+	dir, err := g.fetch(ctx, repoDir, remote, tip)
+	if err != nil {
+		return true
+	}
+	return migratesAt(ctx, dir, remote, tip)
+}
+
+// migratesAt is Migrates on commits already in the git folder dir.
+func migratesAt(ctx context.Context, dir, remote, tip string) bool {
+	raw, err := work.ReadAt(ctx, dir, tip, core.ProfileFile)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		return true
+	}
+	chosen, err := core.ResolveProfile(remote, raw, err == nil)
+	var p core.Profile
+	if err != nil || (chosen.Raw != nil && json.Unmarshal(chosen.Raw, &p) != nil) {
+		return true
+	}
+	return p.Migrate != ""
+}
+
+// Unchanged says whether every one of files is the same at tip as at base, in what Since fetched.
+func (g Git) Unchanged(ctx context.Context, remote, base, tip string, files []string) (bool, error) {
+	return unchanged(ctx, g.dir(remote), base, tip, files)
+}
+
+func unchanged(ctx context.Context, dir, base, tip string, files []string) (bool, error) {
+	changed, _, err := work.DiffFiles(ctx, dir, base, tip)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(files, func(f string) bool { return slices.Contains(changed, f) }), nil
+}
+
+func readSpan(ctx context.Context, dir, tip string, since time.Time, merged map[string]bool) (s Span, err error) {
+	if s.Base, s.Commits, err = work.History(ctx, dir, tip, since, merged); err != nil || s.Base == "" {
+		return s, err
+	}
+	read := func(commit, name string) ([]byte, error) {
+		b, err := work.ReadAt(ctx, dir, commit, name)
+		if errors.Is(err, core.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s on the main branch: %w", name, err)
+		}
+		return append([]byte{}, b...), nil
+	}
+	if s.Rules, err = read(s.Base, risk.RulesFile); err != nil {
+		return s, err
+	}
+	before, err := read(s.Base, ".hexaship.json")
+	if err != nil {
+		return s, err
+	}
+	after, err := read(tip, ".hexaship.json")
+	if err != nil {
+		return s, err
+	}
+	s.ProfileChanged = !bytes.Equal(before, after) || (before == nil) != (after == nil)
+	s.NoProfileBefore = before == nil && after != nil
+	return s, nil
+}
+
+var (
+	_ History      = Git{}
+	_ MergedLister = (*github.Client)(nil)
+)
 
 // TestDelta reads the tests from the version's own fetched commits. Like Change it measures from where the version started,
 // and reads the test command's Makefiles from there.
@@ -123,16 +213,16 @@ func (g Git) Export(ctx context.Context, remote, commit, dir string) error {
 // Checks tests with package check, exactly as a job's own change is checked.
 type Checks struct{ Self string }
 
-func (c Checks) Test(ctx context.Context, name, src, head string, p core.Profile) ([]string, bool, bool) {
+func (c Checks) Test(ctx context.Context, name, src, head, main string, p core.Profile, needs core.Needs) ([]string, bool, bool) {
 	dir := filepath.Join(core.Home(), "checks", name)
 	if err := os.RemoveAll(dir); err != nil {
 		return []string{"NOT TESTED  " + err.Error()}, false, false
 	}
-	if _, err := check.Prepare(dir, p, nil, c.Self); err != nil {
+	if _, err := check.Prepare(dir, p, nil, c.Self, needs); err != nil {
 		return []string{"NOT TESTED  " + err.Error()}, false, false
 	}
 	var out bytes.Buffer
-	res, code := check.RunExport(ctx, dir, src, head, &out)
+	res, code := check.RunExport(ctx, dir, src, head, main, &out)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	passed := code == 0 && res.Failed == 0 && res.NotTested == 0 && res.Passed > 0 && res.Head == head
 	if passed && res.Tests != "passed" { // a build alone does not use the change

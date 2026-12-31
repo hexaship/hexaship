@@ -48,6 +48,29 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+// The check boxes' memory is 0, worked out from the repository, until the person says a number; 0 takes it back.
+func TestCheckMemory(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HEXASHIP_HOME", dir)
+	for _, mb := range []int{8192, 0} {
+		if err := SaveSettings(map[string]int{"check.memory_mb": mb}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadSettings().Check.MemoryMB; got != mb || CheckSettings() != nil {
+			t.Fatal(got, CheckSettings())
+		}
+	}
+	for _, bad := range []int{-1, 511, 262145} {
+		if err := SaveSettings(map[string]int{"check.memory_mb": bad}, nil); err == nil {
+			t.Error("saved", bad)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"check":{"memory_mb":100}}`), 0o600)
+	if ReadSettings().Check.MemoryMB != 0 || CheckSettings() == nil {
+		t.Fatal("a number out of range was taken")
+	}
+}
+
 func TestApproveForMeCountsOnlyOnRecord(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	on := ApproveForMe{On: true, Said: "yes", Date: at.Format(time.RFC3339)}

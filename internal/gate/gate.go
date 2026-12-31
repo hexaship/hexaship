@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -166,6 +167,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 	s.res.Head, s.res.Repo = head, filepath.Join(s.clean, ".git")
 	for try := 0; ; try++ {
 		s.res.Review = ""                       // a new version: no review has read it yet
+		s.res.AskedHosts = nil                  // nor has any check
 		gh, err := s.g.hub.Login(ctx, j.Remote) // a fresh one each time: a long run outlives a login
 		if err != nil {
 			return s.res, err
@@ -257,6 +259,7 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 		if try == tries {
 			return s.stopped(step, reason, all), nil
 		}
+		problems = forBuilder(problems)
 		s.say("Sending %s back to the builder", things(len(withoutLogs(problems))))
 		changed, err := s.fix(ctx, problems)
 		if err != nil {
@@ -273,6 +276,11 @@ func (s *session) run(ctx context.Context) (core.GateResult, error) {
 			s.r.Lesson(ctx, withoutLogs(problems), lessons)
 		}
 	}
+}
+
+// forBuilder leaves out what only the person can act on: a box that could not be made.
+func forBuilder(in []core.Finding) []core.Finding {
+	return slices.DeleteFunc(slices.Clone(in), func(f core.Finding) bool { return f.Step == core.StepNotTested })
 }
 
 func (s *session) sentBack(ctx context.Context, head, why string) error {
@@ -510,6 +518,9 @@ func (s *session) agent(ctx context.Context, req core.AgentRequest) (core.AgentR
 	res, err := s.g.agents.Run(ctx, req)
 	if err != nil {
 		return res, &core.AgentError{Tool: req.Tool, Err: err}
+	}
+	for _, host := range res.Blocked {
+		s.say("blocked: %s (the builder's box tried to reach it; an agent's box gets package files only)", host)
 	}
 	// For the receipt: the review is the one read-only run that answers to a schema; the others are the builder's.
 	if named := receipt.Named(req.Tool, res.Model); req.ReadOnly && len(req.Schema) > 0 {

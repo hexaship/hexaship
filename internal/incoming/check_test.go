@@ -185,3 +185,38 @@ func TestCheckNotCheckedStepsThatDidNotRun(t *testing.T) {
 		}
 	}
 }
+
+// A repo with no migrate command is told "migrations not checked", never passed; one with the check has its lines on the receipt,
+// failed and not run alike, and the app-start line is not taken for answered by them.
+func TestCheckSaysWhenMigrationsWereNotChecked(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  string
+		not   string
+	}{
+		{"none", []string{"PASS  build", "PASS  tests", "PASS  the app starts"}, "database migrations: the check settings name no migrate command; add `migrate` to .hexaship.json on the main branch to check them", ""},
+		// a browser check called "migrations" is a page, not a step of the migrations check
+		{"a page called migrations", []string{"PASS  build", "PASS  tests", "PASS  migrations page lists the files", "FAIL  migrations: it is empty", "PASS  migrations"}, "database migrations: the check settings name no migrate command", ""},
+		{"passed", []string{"PASS  build", "PASS  tests", "PASS  migrations, main's migrate on an empty database (make db)", "PASS  the app starts"}, "", "database migrations"},
+		{"failed", []string{"PASS  build", "FAIL  migrations, rollback (make down): the change's rollback command failed.", "PASS  the app starts"}, "", "database migrations"},
+		{"not run", []string{"PASS  build", "NOT TESTED  migrations, the check: the build failed", "PASS  the app starts"}, "migrations, the check: the build failed", "no migrate command"},
+	} {
+		r, _ := checkRig(t, checkout{branch: "fix", head: sha(1)})
+		r.tester.lines = c.lines
+		got, err := r.w.Check(ctx, ".", incoming.Target{})
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		all := strings.Join(got.NotChecked, "\n")
+		if c.want != "" && !strings.Contains(all, c.want) || c.not != "" && strings.Contains(all, c.not) {
+			t.Errorf("%s: %q", c.name, all)
+		}
+		if strings.Contains(all, "that the app starts") { // a migrations line is not a page, but the app did start
+			t.Errorf("%s: %q", c.name, all)
+		}
+		if c.name == "failed" && len(got.Checks) != 3 {
+			t.Errorf("%s: %+v", c.name, got.Checks)
+		}
+	}
+}

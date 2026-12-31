@@ -67,6 +67,7 @@ type App struct {
 	Prepare      func(ctx context.Context) error // re-owns the built image for this user, once
 	OldImage     func(ctx context.Context) bool  // the image here is an older one: setup installs again, doctor says so
 	RepoTests    repocheck.TestRunner            // runs a repo's own tests for `doctor --repo`
+	RepoDrive    repocheck.DriveRunner           // builds, tests and starts a repo for `try`; nil: setup and init offer none
 	Scorecard    *repocheck.Scorecard            // runs OpenSSF Scorecard for `doctor --repo`; nil: not run
 	ImportApp    func(ctx context.Context, file string) error
 	SetupApp     func(ctx context.Context, open func(url string)) error                 // creates the GitHub App unless one is saved
@@ -315,6 +316,21 @@ func (a *App) agentShell() bool {
 	return false
 }
 
+// sandboxed says a coding agent's sandbox runs the command (Codex sets these): it may not start a background process, and a
+// watch it started could die with it. The watch is left for a command run outside it.
+func (a *App) sandboxed() bool {
+	if a.agentInside() {
+		return true
+	}
+	for _, kv := range a.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "CODEX_SANDBOX") && v != "" && v != "0" {
+			return true
+		}
+	}
+	return false
+}
+
 // atTerminal says a person is typing: stdin is a terminal and no agent's shell started the command.
 func (a *App) atTerminal() bool { return a.TTY && !a.agentShell() }
 
@@ -396,6 +412,11 @@ func (a *App) wait(ctx context.Context, id string, jsonOut bool) (int, error) {
 	if err != nil && j == nil {
 		return 1, err
 	}
+	if err == nil {
+		if serr := a.startWatch(j); serr != nil { // not here: this terminal is not held for the minutes the watch takes
+			fmt.Fprintf(a.Err, "Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.\n", serr, j.ID)
+		}
+	}
 	v := a.view(ctx, j)
 	if jsonOut {
 		a.printJSON(v)
@@ -441,8 +462,50 @@ func (a *App) runJob(ctx context.Context) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	if j.State == core.Merged { // this process is the job's own: it goes on to watch main for the window
+		if j, err = a.Eng.Follow(ctx, id); err != nil {
+			return 1, err
+		}
+	}
 	fmt.Fprintf(a.Out, "stopped at %s\n", describe(j))
 	return 0, nil
+}
+
+// startWatch has the job's own background process watch a merge that was just made: the window takes minutes, and the
+// command that merged it does not wait for them. A failure to start is returned; the watch is picked up again by
+// `hexaship watch`, the dashboard, `hexaship inbox` and `hexaship resume <id>`.
+func (a *App) startWatch(j *core.Job) error {
+	if j == nil || j.State != core.Merged || !j.Watch.Pending() {
+		return nil
+	}
+	return a.start(context.Background(), j.ID)
+}
+
+// watchSaid is the line a merge ends with about its watch: what is watched, that it could not be started, or why there is none.
+func (a *App) watchSaid(j *core.Job) string {
+	switch {
+	case j.Watch.Pending():
+		if err := a.startWatch(j); err != nil {
+			return fmt.Sprintf("Merged, but the watch of main could not be started: %v. Run `hexaship resume %s` to start it.", err, j.ID)
+		}
+		what := "CI and deploys"
+		if j.Watch.Health != "" {
+			what = "CI, deploys and health"
+		}
+		return fmt.Sprintf("Hexaship goes on watching main's %s for %d minutes. If something goes red it is in `hexaship inbox`.", what, j.Watch.Minutes)
+	case j.Watch == nil && core.ReadSettings().WatchMinutes() > 0:
+		return "Main is not being watched: GitHub did not say which commit the merge made. Look at its CI and deploys yourself."
+	}
+	return ""
+}
+
+// resumeWatches starts the watch again for merged jobs whose window is open and that no process holds: a restart within the
+// window loses nothing. The job's own process claims it, so a job is never watched twice.
+func (a *App) resumeWatches(ctx context.Context) {
+	if a.Spawn == nil || a.sandboxed() {
+		return
+	}
+	a.Eng.ResumeWatches(ctx, a.Spawn)
 }
 
 func describe(j *core.Job) string {
@@ -467,6 +530,7 @@ func (a *App) control(ctx context.Context, cmd string, jsonOut bool, why, note, 
 		if err := a.Eng.ResumeAll(ctx, by); err != nil {
 			return 1, err
 		}
+		a.resumeWatches(ctx) // the stop switch paused every watch; those whose window is still open go on
 		return a.done(jsonOut, "", "Work is allowed again. Run `hexaship resume <id>` for a job you stopped, or `hexaship status`.", "hexaship status")
 	}
 	id, err := a.idArg(cmd)
@@ -494,6 +558,14 @@ func (a *App) control(ctx context.Context, cmd string, jsonOut bool, why, note, 
 		j, err = a.Eng.Resume(ctx, id)
 	case "stop":
 		j, err = a.Eng.Stop(ctx, id)
+		if err == nil && j.State == core.Merged {
+			// Nothing of a merged job can be stopped, and its watch only reads: it ends by itself.
+			msg := "Job " + id + " is already merged, so there is nothing to stop."
+			if j.Watch.Pending() {
+				msg += " Its watch of main only reads and ends at " + j.Watch.Ends.Local().Format("15:04") + "; `hexaship stop --all` pauses it, and `hexaship settings merge-watch off` keeps later merges from being watched."
+			}
+			return a.done(jsonOut, id, msg, "")
+		}
 		if err == nil {
 			return a.done(jsonOut, id, "Job "+id+" is stopped. Run `hexaship resume "+id+"` to continue it.", "hexaship resume "+id)
 		}
@@ -607,7 +679,15 @@ func (a *App) approve(ctx context.Context, id string, jsonOut bool, why, said st
 		}
 		return a.done(jsonOut, id, "Allowed. Job "+id+" is checked once more, then pushed; you will be asked again before it merges.", "hexaship inbox")
 	}
-	return a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+	code, err := a.done(jsonOut, id, "Merged. Job "+id+" is done.", "")
+	if said := a.watchSaid(nj); said != "" { // with --json on stderr, like the steps: stdout stays the answer alone
+		w := a.Out
+		if jsonOut {
+			w = a.Err
+		}
+		fmt.Fprintln(w, said)
+	}
+	return code, err
 }
 
 // mergeSteps prints each step of a merge as it starts, with the time since the first: plain lines, the same with or without a

@@ -10,8 +10,10 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -22,7 +24,10 @@ import (
 	"time"
 
 	"github.com/hexaship/hexaship/internal/box"
+	"github.com/hexaship/hexaship/internal/boxsize"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
+	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
 //go:embed run.cjs
@@ -40,6 +45,8 @@ type Scenario struct {
 	Status     string `json:"status"` // passed, failed, not_tested
 	Reason     string `json:"reason"`
 	Screenshot string `json:"screenshot"`
+	// NoBox says nothing ran because a box could not be made: Reason is Hexaship's own, and nothing the change did.
+	NoBox bool `json:"no_box,omitempty"`
 	// Seconds is how long the check ran; 0 when it did not.
 	Seconds float64 `json:"seconds,omitempty"`
 }
@@ -51,10 +58,24 @@ type Result struct {
 	Scenarios []Scenario `json:"scenarios"`
 	Build     string     `json:"build"` // passed, failed, not_tested, none
 	Tests     string     `json:"tests"`
-	Head      string     `json:"head"`
+	// Migrate is the migrations check as a whole: passed, failed, not_tested, or none when the settings have no migrate command
+	// (then it is not a line and not a failure; the receipt says it was not checked). Migrations are its steps.
+	Migrate    string      `json:"migrate,omitempty"`
+	Migrations []Migration `json:"migrations,omitempty"`
+	Head       string      `json:"head"`
 	// TestSeconds is how long the repo's own tests ran.
 	TestSeconds  float64 `json:"test_seconds,omitempty"`
 	BuildSeconds float64 `json:"build_seconds,omitempty"`
+	// OutOfMemory says, when the build or the tests were killed for lack of memory, what to change.
+	OutOfMemory string `json:"out_of_memory,omitempty"`
+	// Blocked says why nothing could be run at all, when no change to the code would mend it: the Node the main branch
+	// asks for cannot be had.
+	Blocked string `json:"blocked,omitempty"`
+	// Why says in plain words what stopped the build or the tests, or kept boxes from running, and what to do (package
+	// explain).
+	Why *explain.Failure `json:"why,omitempty"`
+	// BlockedHosts are the hosts a build or tests that did not pass asked for and were not given (blocked.go).
+	BlockedHosts []Blocked `json:"blocked_hosts,omitempty"`
 }
 
 type step struct {
@@ -62,8 +83,14 @@ type step struct {
 	Steps json.RawMessage `json:"steps"`
 }
 
+// ReadNeeds is what the repository's files ask of the check boxes. files must be a copy of the default branch.
+func ReadNeeds(files fs.FS) core.Needs {
+	return core.Needs{Node: runtimes.ReadNode(files), BoxMemory: boxsize.Propose(files)}
+}
+
 // Prepare writes everything one check run needs into dir and returns the script the gate runs from inside a copy of the change.
-func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string) (string, error) {
+// needs is ReadNeeds of the default branch.
+func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string, needs core.Needs) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -74,10 +101,21 @@ func Prepare(dir string, p core.Profile, checks json.RawMessage, hexaship string
 	if err != nil {
 		return "", err
 	}
+	nj, err := json.Marshal(needs)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "needs.json"), nj, 0o600); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(filepath.Join(dir, "checks.json"), checks, 0o600); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "profile.json"), pj, 0o600); err != nil {
+		return "", err
+	}
+	// Which repo's allowed hosts the boxes get. From the host, never from a file of the change.
+	if err := os.WriteFile(filepath.Join(dir, repoName), []byte(p.Repo), 0o600); err != nil {
 		return "", err
 	}
 	script := filepath.Join(dir, "check.sh")
@@ -110,11 +148,11 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// reason turns command output into one short plain line.
-func (t *tail) reason(what string) string {
+// last is the end of what a command printed, as one short line with nothing in it that could steer a terminal.
+func (t *tail) last() string {
 	var keep []string
 	for _, l := range strings.Split(string(t.b), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
+		if l = strings.TrimSpace(explain.Clean(l)); l != "" {
 			keep = append(keep, l)
 		}
 	}
@@ -123,20 +161,34 @@ func (t *tail) reason(what string) string {
 	}
 	s := strings.Join(keep, " | ")
 	if len(s) > 240 {
-		s = s[len(s)-240:]
+		s = strings.ToValidUTF8(s[len(s)-240:], "")
 	}
-	if s == "" {
-		return what + " failed"
+	return s
+}
+
+// reason turns command output into one short plain line.
+func (t *tail) reason(what string) string {
+	if s := t.last(); s != "" {
+		return what + " failed: " + s
 	}
-	return what + " failed: " + s
+	return what + " failed"
 }
 
 type runner struct {
 	dir, cwd, tmp, src, out, vol string
 	head                         string // set for a plain export: no git is run there
 	prof                         core.Profile
+	needs                        core.Needs
+	migrationsSaid               bool   // the migrations check ran, or said why it did not
+	main                         string // a plain export of the main branch, for the migrations check; empty when none was given
+	node                         string // the folder of a downloaded Node the boxes use; empty for the box's own
+	nodeNote                     string // which Node ran, when it is not the very one asked for
+	memory, free                 int    // MB: the limit of the build and test box, and what the computer had free; 0 not known
 	res                          Result
 	w                            io.Writer
+
+	mu     sync.Mutex
+	appErr error // why an app's box could not be made
 }
 
 // Doctor says in plain words why checks cannot run on this machine.
@@ -149,11 +201,14 @@ func Doctor() error {
 // Run is the hidden run-check command. 0 all passed, 1 something failed, 2 could not test.
 func Run(ctx context.Context, dir string, out io.Writer) int { return runIn(ctx, dir, "", out) }
 
+// MainEnv names the variable by which the gate gives the check script a plain export of the main branch.
+const MainEnv = "HEXASHIP_CHECK_MAIN"
+
 // runIn is Run on the change in cwd; an empty cwd means the working folder.
 func runIn(ctx context.Context, dir, cwd string, out io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, MaxRun)
 	defer cancel()
-	r := &runner{dir: dir, cwd: cwd, w: out, res: Result{Build: "none", Tests: "none", Scenarios: []Scenario{}}}
+	r := &runner{dir: dir, cwd: cwd, main: os.Getenv(MainEnv), w: out, res: Result{Build: "none", Tests: "none", Scenarios: []Scenario{}}}
 	code := r.run(ctx)
 	if b, err := json.MarshalIndent(r.res, "", "  "); err == nil {
 		os.WriteFile(filepath.Join(dir, "result.json"), b, 0o600)
@@ -163,6 +218,8 @@ func runIn(ctx context.Context, dir, cwd string, out io.Writer) int {
 }
 
 func (r *runner) line(status, name, reason string) {
+	// One result is one line: the gate reads them back, and neither a name nor a reason may start another.
+	name, reason = explain.Clean(name), explain.Clean(reason)
 	switch status {
 	case "passed":
 		r.res.Passed++
@@ -187,6 +244,17 @@ func (r *runner) code() int {
 }
 
 func (r *runner) run(ctx context.Context) int {
+	code := r.runChecks(ctx)
+	// A run that ended early, for whatever reason, said nothing about the migrations. With a migrate command in the settings
+	// that is a NOT TESTED line, never silence: the receipt would say the settings name no migrate command.
+	if !r.migrationsSaid && r.prof.Migrate != "" {
+		r.migrationsSkipped("the check ended before the migrations could be tried")
+		code = r.code()
+	}
+	return code
+}
+
+func (r *runner) runChecks(ctx context.Context) int {
 	var cs struct {
 		Scenarios []step `json:"scenarios"`
 	}
@@ -203,12 +271,25 @@ func (r *runner) run(ctx context.Context) int {
 		r.line("not_tested", "profile", "the build profile is not readable")
 		return 2
 	}
+	if b, err := os.ReadFile(filepath.Join(r.dir, "needs.json")); err == nil && json.Unmarshal(b, &r.needs) != nil {
+		r.line("not_tested", "everything", "what the repository needs is not readable")
+		return 2
+	}
+	// Without it the boxes get no allowed hosts, which is the safe side.
+	if b, err := os.ReadFile(filepath.Join(r.dir, repoName)); err == nil {
+		r.prof.Repo = strings.TrimSpace(string(b))
+	}
 	p := r.prof
-	if p.Build == "" && p.Test == "" && p.Start == "" && len(cs.Scenarios) == 0 {
+	if p.Migrate == "" {
+		r.res.Migrate = "none" // said at once: the receipt tells "no migrate command" from a run that ended before the migrations
+	}
+	if p.Build == "" && p.Test == "" && p.Start == "" && p.Migrate == "" && len(cs.Scenarios) == 0 {
 		r.line("not_tested", "everything", "nothing to build, test or run was set up")
 		return 2
 	}
 	if err := ready(ctx); err != nil {
+		why := explain.NotReady(err)
+		r.res.Why = &why
 		r.line("not_tested", "everything", err.Error())
 		return 2
 	}
@@ -222,6 +303,12 @@ func (r *runner) run(ctx context.Context) int {
 	} else {
 		r.res.Head = checkHead(r.cwd)
 	}
+	if err := r.useNode(ctx); err != nil {
+		r.res.Blocked = err.Error()
+		r.stopAll(r.res.Blocked, cs.Scenarios)
+		return 2
+	}
+	r.sizeBox(ctx)
 	// The copy goes on real disk, not the temp folder: on many Linux systems /tmp is a RAM disk of a few GB, and a big
 	// pnpm monorepo puts its store and node_modules next to the project, so the install fills it (ENOSPC) and, that disk
 	// being memory, then gets killed. Sweep removes a folder whose run was killed hard.
@@ -246,11 +333,20 @@ func (r *runner) run(ctx context.Context) int {
 	}
 	if p.Build != "" {
 		r.stage(ctx, "build", &r.res.Build, p.Build)
-		if r.res.Build == "failed" {
-			for _, s := range cs.Scenarios {
-				r.line("not_tested", s.Name, "the app did not build")
-				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: "the app did not build"})
+		if r.res.Build == "failed" || r.res.Why != nil && r.res.Why.Box {
+			why, noBox := "the app did not build", r.res.Why != nil && r.res.Why.Box
+			if noBox {
+				why = "the box for the build could not be made, so the app was not started"
 			}
+			for _, s := range cs.Scenarios {
+				r.line("not_tested", s.Name, why)
+				r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why, NoBox: noBox})
+			}
+			skip := "the build failed, so nothing after it ran"
+			if noBox {
+				skip = "the box for the build could not be made, so the migrations were not tried"
+			}
+			r.migrationsSkipped(skip)
 			return r.code()
 		}
 	}
@@ -265,10 +361,73 @@ func (r *runner) run(ctx context.Context) int {
 	if len(list) > 0 {
 		r.scenarios(ctx, list)
 	}
+	// After the app was used: what a migrate command leaves in the change's folder must not reach the app that was started.
+	r.migrations(ctx)
 	if r.res.Failed == 0 && r.res.NotTested == 0 && r.res.Passed == 0 {
 		r.line("not_tested", "everything", "nothing was tested")
 	}
 	return r.code()
+}
+
+// sizeBox settles the memory of the build and test box, before anything else of this run takes some.
+func (r *runner) sizeBox(ctx context.Context) {
+	set := core.ReadSettings().Check.MemoryMB
+	r.free = box.FreeMemoryMB(ctx)
+	var why string
+	r.memory, why = boxsize.Limit(r.needs.BoxMemory, set, r.free)
+	if r.prof.Build != "" || r.prof.Test != "" {
+		fmt.Fprintf(r.w, "Memory for the build and tests: %d MB (%s)\n", r.memory, why)
+	}
+}
+
+// useNode gets the Node the repository asks for, when the box's own will not do. Nothing runs without it.
+func (r *runner) useNode(ctx context.Context) error {
+	rel, note, err := runtimes.Choose(r.needs.Node)
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		r.nodeNote = note
+		fmt.Fprintln(r.w, note)
+	}
+	if rel == nil {
+		return nil
+	}
+	if !rel.Have() {
+		fmt.Fprintf(r.w, "Downloading Node %s: the repository asks for Node %s (%s).\n", rel.Version, r.needs.Node.Version, r.needs.Node.From)
+	}
+	if r.node, err = rel.Fetch(ctx); err != nil {
+		return fmt.Errorf("Could not get Node %s, which %s asks for: %v. Check the internet connection and run it again.", rel.Version, r.needs.Node.From, err)
+	}
+	return nil
+}
+
+// stopAll marks everything this run would have done as not tested.
+func (r *runner) stopAll(why string, scenarios []step) {
+	if r.prof.Build != "" {
+		r.res.Build = "not_tested"
+		r.line("not_tested", "build", why)
+	}
+	if r.prof.Test != "" {
+		r.res.Tests = "not_tested"
+		r.line("not_tested", "tests", why)
+	}
+	r.migrationsSkipped(why)
+	for _, s := range scenarios {
+		r.line("not_tested", s.Name, why)
+		r.res.Scenarios = append(r.res.Scenarios, Scenario{Name: s.Name, Status: "not_tested", Reason: why})
+	}
+	if r.res.NotTested == 0 { // only a page to start
+		r.line("not_tested", "everything", why)
+	}
+}
+
+// withNode gives a box the downloaded Node, when there is one: its folder, read-only, and a command that finds it first.
+func (r *runner) withNode(mounts []box.Mount, cmdline string) ([]box.Mount, string) {
+	if r.node == "" {
+		return mounts, cmdline
+	}
+	return append(mounts, box.Mount{Host: r.node, Path: runtimes.Path}), "PATH=" + runtimes.Path + "/bin:$PATH; export PATH\n" + cmdline
 }
 
 const (
@@ -281,6 +440,9 @@ const (
 
 // image is the box image; empty means box.DefaultImage. Only tests change it.
 var image string
+
+// freeDisk asks how full this computer is, after a failure. Only tests change it.
+var freeDisk = box.FreeDiskMB
 
 func ready(ctx context.Context) error {
 	if image == "" {
@@ -382,11 +544,19 @@ func (r *runner) env(extra map[string]string) map[string]string {
 // stage runs the build or the repo's tests in one box that may fetch packages.
 func (r *runner) stage(ctx context.Context, name string, into *string, cmdline string) {
 	t := &tail{}
+	mounts, script := r.withNode(append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
+		strings.ReplaceAll(cmdline, "{out}", outPath))
+	boxName := box.NamePrefix + randHex(6)
+	oom := false
+	blocks := &box.Blocks{}
 	cmd, done, err := box.Command(ctx, box.Spec{
-		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: 4096, CPUs: 4,
-		Mounts: append(r.cacheMounts(), box.Mount{Host: r.src, Path: "/work", Write: true}, box.Mount{Host: r.out, Path: outMount, Write: true}),
-		Cmd:    []string{"sh", "-c", strings.ReplaceAll(cmdline, "{out}", outPath)},
+		Image: image, Dir: "/work", Env: r.cacheEnv(), Net: box.NetPackages, MemoryMB: r.memory, CPUs: 4,
+		Name: boxName, Keep: true, // asked about below, before done removes it
+		Repo: r.prof.Repo, Blocks: blocks,
+		Mounts: mounts,
+		Cmd:    []string{"sh", "-c", script},
 	})
+	notMade := err
 	if err == nil {
 		defer done()
 		cmd.Stdout, cmd.Stderr = t, t
@@ -397,8 +567,18 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 		} else {
 			r.res.BuildSeconds = time.Since(start).Seconds()
 		}
+		if err != nil && ctx.Err() == nil {
+			// Only podman knows that the kernel ran out: a tool may report a killed part of its own with any code. 137 alone
+			// says something was killed, not why, so it stays an ordinary failure with a hint.
+			oom = box.OOMKilled(ctx, boxName)
+		}
 	}
-	os.WriteFile(filepath.Join(r.dir, name+".log"), t.b, 0o600)
+	logFile := filepath.Join(r.dir, name+".log")
+	log := t.b
+	if r.nodeNote != "" { // at the top, so it is never taken for the command's last words
+		log = append([]byte(r.nodeNote+"\n"), log...)
+	}
+	os.WriteFile(logFile, log, 0o600)
 	switch {
 	case err == nil:
 		*into = "passed"
@@ -406,10 +586,49 @@ func (r *runner) stage(ctx context.Context, name string, into *string, cmdline s
 	case ctx.Err() != nil:
 		*into = "not_tested"
 		r.line("not_tested", name, "ran out of time")
+	case notMade != nil: // nothing ran, so there is no output and nothing for the change to mend
+		*into = "not_tested"
+		why := explain.NotMade(name, notMade, r.ran(name))
+		r.res.Why = &why
+		r.line("not_tested", name, why.String())
 	default:
 		*into = "failed"
-		r.line("failed", name, t.reason(name))
+		f := explain.Facts{Stage: name, Node: r.nodeNote, Output: string(t.b), Log: logFile, Earlier: r.ran(name)}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			f.Exit = exit.ExitCode()
+		}
+		for _, b := range blocks.List() {
+			f.Refused = append(f.Refused, b.Host)
+		}
+		if oom {
+			r.res.OutOfMemory = boxsize.OutOfMemory(name, r.memory, r.free)
+			f.OutOfMemory = r.res.OutOfMemory
+		} else {
+			f.FreeDiskMB, f.DiskKnown = freeDisk(ctx, r.src)
+		}
+		why := explain.Stage(f)
+		r.res.Why = &why
+		said := why.String()
+		if last := t.last(); last != "" && !oom { // the command's own words come last, and are named as such
+			said += " The output ended: " + last
+		}
+		r.line("failed", name, said)
 	}
+	if err != nil { // a step that passed did without what it was refused
+		r.blocked(name, cmdline, blocks.List())
+	}
+}
+
+// ran is what of this run had already run the change's own commands before step: they may have filled the disk.
+func (r *runner) ran(step string) string {
+	switch {
+	case step != "build" && r.res.Build != "none":
+		return "the build"
+	case (step == "app" || step == "migrations") && r.res.Tests != "none":
+		return "the tests"
+	}
+	return ""
 }
 
 func (r *runner) scenarios(ctx context.Context, list []step) {
@@ -436,6 +655,10 @@ func (r *runner) scenarios(ctx context.Context, list []step) {
 			}()
 		}
 		wg.Wait()
+	}
+	if r.appErr != nil && r.res.Why == nil {
+		why := explain.NotMade("app", r.appErr, r.ran("app"))
+		r.res.Why = &why
 	}
 	for _, s := range res {
 		r.line(s.Status, s.Name, s.Reason)
@@ -491,8 +714,14 @@ func (r *runner) one(ctx context.Context, n int, s step) Scenario {
 			sc.Status, sc.Reason = "not_tested", "ran out of time"
 			return sc
 		}
-		st, reason, shot := r.segment(ctx, fmt.Sprintf("%d-%d", n, k), s.Name, seg)
+		st, reason, shot, err := r.segment(ctx, fmt.Sprintf("%d-%d", n, k), s.Name, seg)
 		sc.Status, sc.Reason = st, reason
+		if err != nil {
+			sc.NoBox = true
+			r.mu.Lock()
+			r.appErr = err
+			r.mu.Unlock()
+		}
 		if shot != "" {
 			dst := filepath.Join("shots", fmt.Sprintf("%02d.png", n+1))
 			if b, err := box.ReadFile(shot, maxShot); err == nil && os.WriteFile(filepath.Join(r.dir, dst), b, 0o600) == nil {
@@ -506,8 +735,9 @@ func (r *runner) one(ctx context.Context, n int, s step) Scenario {
 	return sc
 }
 
-// segment starts the app in its own box with no network, then a browser box on that box's network.
-func (r *runner) segment(ctx context.Context, id, name string, seg segment) (status, reason, shot string) {
+// segment starts the app in its own box with no network, then a browser box on that box's network. noBox is why the app's
+// box could not be made.
+func (r *runner) segment(ctx context.Context, id, name string, seg segment) (status, reason, shot string, noBox error) {
 	checkDir, shotDir := filepath.Join(r.tmp, "check-"+id), filepath.Join(r.tmp, "shots-"+id)
 	os.MkdirAll(checkDir, 0o700)
 	os.MkdirAll(shotDir, 0o777)
@@ -525,15 +755,20 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 	if r.prof.Build != "" {
 		dir = outPath
 	}
+	mounts, start := r.withNode([]box.Mount{{Host: r.src, Path: "/work"}, {Host: r.out, Path: outMount}}, strings.ReplaceAll(r.prof.Start, "{out}", outPath))
 	app, err := box.Start(ctx, box.Spec{
 		// With a build, the start command runs from {out}, as the profile is told (plan.go): a static server that serves its
 		// working folder must find the build there, not the source.
 		Image: image, Dir: dir, Env: env, Net: box.NetNone, MemoryMB: 512, CPUs: 1,
-		Mounts: []box.Mount{{Host: r.src, Path: "/work"}, {Host: r.out, Path: outMount}},
-		Cmd:    []string{"sh", "-c", strings.ReplaceAll(r.prof.Start, "{out}", outPath)},
+		Mounts: mounts,
+		Cmd:    []string{"sh", "-c", start},
 	})
 	if err != nil {
-		return "not_tested", "the app stopped right after starting", ""
+		var nm *box.NotMade
+		if errors.As(err, &nm) {
+			return "not_tested", "the app could not be started in a box: " + explain.Quote(nm.Error()), "", nm
+		}
+		return "not_tested", "the app stopped right after starting", "", nil
 	}
 	defer app.Stop()
 	t := &tail{}
@@ -555,12 +790,13 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 	if err != nil || json.Unmarshal(b, &got) != nil {
 		if ctx.Err() == nil {
 			if said := appSaid(app); said != "" {
-				return "not_tested", "the app stopped or the browser could not start: " + t.reason("check") + " (" + r.tried(port, dir) + "); the app printed: " + said, shot
+				return "not_tested", "the app stopped or the browser could not start: " + t.reason("check") + " (" + r.tried(port, dir) + "); the app printed: " + said, shot, nil
 			}
-			return "not_tested", "the app stopped or the browser could not start: " + t.reason("check"), shot
+			return "not_tested", "the app stopped or the browser could not start: " + t.reason("check"), shot, nil
 		}
-		return "not_tested", "ran out of time", shot
+		return "not_tested", "ran out of time", shot, nil
 	}
+	got.Reason = explain.Line(got.Reason) // the browser box wrote it, and the pages it opened are the change's
 	if got.Status != "passed" && got.Reason == "the app never answered" {
 		// Say what the app printed, so the person and the builder see why it never answered (a crash, a wrong folder).
 		got.Reason += " (" + r.tried(port, dir) + ", waited 15 s)"
@@ -570,7 +806,7 @@ func (r *runner) segment(ctx context.Context, id, name string, seg segment) (sta
 			got.Reason += "; it printed nothing"
 		}
 	}
-	return got.Status, got.Reason, shot
+	return got.Status, got.Reason, shot, nil
 }
 
 // tried says how the app was started, for a reason that says why it did not answer.

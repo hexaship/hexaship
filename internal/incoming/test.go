@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 	jobreceipt "github.com/hexaship/hexaship/internal/receipt"
 	"github.com/hexaship/hexaship/internal/risk"
@@ -38,12 +39,17 @@ type Source interface {
 	TestDelta(ctx context.Context, remote, base, head, testCommand string) jobreceipt.Delta
 }
 
-// Tester builds, tests and starts the files in src inside boxes. complete is false when it could not test at all.
+// Tester builds, tests and starts the files in src inside boxes. complete is false when it could not test at all. main is a plain
+// export of the main branch the version is checked against, for the migrations check, and "" when the settings have no migrate
+// command.
 type Tester interface {
-	Test(ctx context.Context, name, src, head string, p core.Profile) (lines []string, passed, complete bool)
+	Test(ctx context.Context, name, src, head, main string, p core.Profile, needs core.Needs) (lines []string, passed, complete bool)
 }
 
 const maxFiles = 300
+
+// tooBig is the problem line for a change that no reviewer can read whole.
+const tooBig = "it is too big to review in full"
 
 // CheckVersion numbers the rules a verdict is made by. Raise it when they change: every older verdict is then tested again
 // and no longer counts toward approving.
@@ -54,7 +60,7 @@ func exportPrefix(remote string) string { return "in+" + safeName(remote) + "+" 
 
 // test makes the verdict for one version. Whatever goes wrong ends up in the verdict as not passed.
 func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.IncomingPR) core.Verdict {
-	v := core.Verdict{Remote: remote, PR: p.Number, Head: p.Head, Base: tip, Author: p.Author, Title: p.Title, At: w.now(), CheckVersion: CheckVersion}
+	v := core.Verdict{Remote: remote, PR: p.Number, Head: p.Head, Base: tip, Author: p.Author, Title: p.Title, At: w.now(), CheckVersion: CheckVersion, MigrationsAware: true}
 	fail := func(format string, a ...any) core.Verdict {
 		v.Passed, v.Problems = false, append(v.Problems, fmt.Sprintf(format, a...))
 		return v
@@ -127,7 +133,19 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		v.Complete = true
 		return fail("not tested: a clean copy of this version could not be made: %v", err)
 	}
-	lines, passed, complete := w.Tester.Test(ctx, fmt.Sprintf("in-%s-%d", safeName(remote), p.Number), src, p.Head, prof)
+	prof.Repo = remote // its boxes get the hosts a person allowed for the repo
+	// What the boxes need is read from the main branch, like the settings, never from the pull request.
+	main := filepath.Join(dir, "main")
+	needs, err := w.needs(ctx, remote, tip, main)
+	if err != nil {
+		v.Complete = true
+		return fail("not tested: a clean copy of the main branch could not be made: %v", err)
+	}
+	if prof.Migrate == "" { // only the migrations check runs main's files; the rest of the folder goes with dir
+		os.RemoveAll(main)
+		main = ""
+	}
+	lines, passed, complete := w.Tester.Test(ctx, fmt.Sprintf("in-%s-%d", safeName(remote), p.Number), src, p.Head, main, prof, needs)
 	for _, u := range risk.Untested(rules, ch.Files) {
 		lines = append(lines, "NOT TESTED  "+u)
 		v.Person = append(v.Person, "not tested: "+u)
@@ -148,7 +166,7 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		fail(behindMain)
 	}
 	if !ch.Whole || len(ch.Files) > maxFiles {
-		fail("it is too big to review in full")
+		fail(tooBig)
 		return v
 	}
 	rev, err := w.review(ctx, remote, p, ch, filepath.Join(dir, "review"))
@@ -172,6 +190,20 @@ func (w *Watcher) test(ctx context.Context, repoDir, remote, tip string, p core.
 		fail("the reviewer does not recommend approving it")
 	}
 	return v
+}
+
+// needs is what commit of the main branch asks of the check boxes, read from a plain copy made at dir. The copy stays: the caller
+// removes it, or the folder it is in.
+func (w *Watcher) needs(ctx context.Context, remote, commit, dir string) (core.Needs, error) {
+	if err := w.Source.Export(ctx, remote, commit, dir); err != nil {
+		return core.Needs{}, err
+	}
+	root, err := os.OpenRoot(dir) // a link in the repo cannot lead the read outside it
+	if err != nil {
+		return core.Needs{}, err
+	}
+	defer root.Close()
+	return check.ReadNeeds(root.FS()), nil
 }
 
 type review struct {

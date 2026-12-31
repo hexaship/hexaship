@@ -16,6 +16,7 @@ Get started
   setup       Set up this computer and your repo
   init        Check this computer and save your check settings
   doctor      Check the tools Hexaship needs
+  try         Build and test your main branch once, in a box
 
 Build
   plan        Turn a goal into milestones and issues
@@ -31,6 +32,7 @@ Review
   answer      Answer a question about a job
   approve     Merge the version you looked at
   reject      Close a job's pull request
+  dismiss     Dismiss what the watch after a merge found
   decisions   List every decision and who made it
 
 Pull requests
@@ -42,6 +44,7 @@ Pull requests
 Tools
   dashboard   Open a page of your jobs in the browser
   settings    Choose who runs your jobs and what Hexaship may do without asking
+  allow-host  Let a repo's builds download from one more host
   memory      See and switch the notes kept for each project
   mcp         Let an agent use Hexaship over MCP
 

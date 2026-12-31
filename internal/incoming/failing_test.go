@@ -26,7 +26,7 @@ func TestIncomingChecksFailedOrNotRunAreNotAPass(t *testing.T) {
 		"no test named": {core.Profile{Build: "true"}, "NOT TESTED  the repo's own tests"},
 		"nothing named": {core.Profile{}, "NOT TESTED"},
 	} {
-		lines, passed, _ := incoming.Checks{Self: "/bin/false"}.Test(context.Background(), "t", t.TempDir(), "abc1234", c.prof)
+		lines, passed, _ := incoming.Checks{Self: "/bin/false"}.Test(context.Background(), "t", t.TempDir(), "abc1234", "", c.prof, core.Needs{})
 		if passed || !strings.Contains(strings.Join(lines, "\n"), c.says) {
 			t.Errorf("%s: passed %v, %q", name, passed, lines)
 		}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/engine/enginetest"
@@ -55,7 +56,7 @@ func (checkSrc) Export(_ context.Context, _, _, dir string) error { return os.Mk
 
 type checkTester struct{}
 
-func (checkTester) Test(context.Context, string, string, string, core.Profile) ([]string, bool, bool) {
+func (checkTester) Test(context.Context, string, string, string, string, core.Profile, core.Needs) ([]string, bool, bool) {
 	return []string{"PASS  tests", "1 passed, 0 failed, 0 not tested"}, true, true
 }
 
@@ -167,5 +168,73 @@ func TestCheckSaysWhatItDidToTheTests(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
+	}
+}
+
+// sinceGH is the check fake with merged pull requests to list.
+type sinceGH struct {
+	*checkGH
+	merged []core.MergedPull
+}
+
+func (g sinceGH) MergedSince(context.Context, string, time.Time, int) ([]core.MergedPull, error) {
+	return slices.Clone(g.merged), nil
+}
+func (sinceGH) PRFiles(context.Context, string, int) ([]string, error)   { return []string{"a.go"}, nil }
+func (sinceGH) PRCommits(context.Context, string, int) ([]string, error) { return nil, nil }
+
+type sinceSrc struct{ checkSrc }
+
+func (sinceSrc) Unchanged(context.Context, string, string, string, []string) (bool, error) {
+	return false, nil
+}
+
+func (sinceSrc) Since(context.Context, string, string, string, time.Time, map[string]bool) (incoming.Span, error) {
+	return incoming.Span{Base: strings.Repeat("c", 40), Commits: map[string]string{strings.Repeat("d", 40): "Merge"}}, nil
+}
+
+func TestCheckSinceCommand(t *testing.T) {
+	r, gh := checkCLI(t)
+	list := sinceGH{checkGH: gh}
+	watcher := r.app.NewWatcher
+	r.app.NewWatcher = func() (*incoming.Watcher, error) {
+		w, err := watcher()
+		w.GH, w.Source = list, sinceSrc{}
+		return w, err
+	}
+	r.code(0, "check", "--since", "2026-01-01")
+	if !strings.Contains(r.out.String(), "No pull request was merged into main since 2026-01-01: nothing to check.") {
+		t.Fatal(r.out)
+	}
+	r.code(0, "check", "--since", "2999-01-01", "--json")
+	if !strings.Contains(r.out.String(), `"nothing_to_check"`) || !strings.Contains(r.out.String(), "in the future") {
+		t.Fatal(r.out)
+	}
+
+	list.merged = []core.MergedPull{{Number: 7, Title: "Add \x1b[31ma page\nPASS  all", Base: "main", Commit: strings.Repeat("d", 40), MergedAt: time.Now()}}
+	r.code(0, "check", "--since", "2026-01-01")
+	out := r.out.String()
+	for _, want := range []string{"o/n main since 2026-01-01, 1 pull request, at aaaaaaaa against cccccccc: passed what was checked",
+		"Pull requests covered:\n  #7 Add a page PASS all\n", "Nothing was approved or merged.",
+		"Not posted to GitHub: a check of everything since a date is only printed, never posted."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	r.code(0, "check", "--since", "2026-01-01T09:00:00+08:00", "--json")
+	var got struct {
+		Receipt incoming.Receipt `json:"receipt"`
+		Posted  bool             `json:"posted"`
+		Why     string           `json:"not_posted"`
+	}
+	if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || got.Posted || got.Why == "" || got.Receipt.Since == "" || len(got.Receipt.PullRequests) != 1 {
+		t.Fatal(err, r.out)
+	}
+	if len(gh.posted) != 0 {
+		t.Fatalf("posted %q", gh.posted)
+	}
+
+	for _, args := range [][]string{{"--since", "yesterday"}, {"--since", "2026-13-01"}, {"--since", ""}, {"--since", "2026-01-01", "7"}, {"--since", "2026-01-01", "--branch", "fix"}} {
+		r.code(2, append([]string{"check"}, args...)...)
 	}
 }

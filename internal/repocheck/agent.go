@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/learn"
 )
 
 const (
@@ -152,7 +153,7 @@ func hasLine(files fs.FS, name string, line int) bool {
 	if fi, err := fs.Lstat(files, name); err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	b := []byte(readFile(files, name))
+	b := []byte(learn.ReadFile(files, name))
 	n := bytes.Count(b, []byte("\n"))
 	if len(b) > 0 && b[len(b)-1] != '\n' {
 		n++

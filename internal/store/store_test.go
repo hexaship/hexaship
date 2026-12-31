@@ -266,3 +266,54 @@ func TestValidID(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchRoundTrip(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	j := &core.Job{Remote: "o/n", State: core.Merged}
+	if err := s.CreateJob(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Job(ctx, j.ID); got.Watch != nil {
+		t.Fatalf("no watch yet: %+v", got.Watch)
+	}
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	w := &core.MergeWatch{Commit: strings.Repeat("a", 40), Started: at, Ends: at.Add(time.Hour), Minutes: 60, Attention: true,
+		Failed: []core.Seen{{Kind: core.SeenDeployment, Name: "production", State: core.SeenFailed, Link: "https://x.test/1"}}}
+	if _, err := s.Update(ctx, j.ID, func(j *core.Job) error { j.Watch = w; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Job(ctx, j.ID)
+	if err != nil || got.Watch == nil || got.Watch.Commit != w.Commit || !got.Watch.Ends.Equal(w.Ends) || got.Watch.Minutes != 60 || len(got.Watch.Failed) != 1 || !got.Watch.Attention {
+		t.Fatalf("%+v %v", got.Watch, err)
+	}
+	all, _ := s.Jobs(ctx)
+	if len(all) != 1 || all[0].Watch == nil {
+		t.Fatal("the list carries it too")
+	}
+}
+
+func TestCorruptWatchDoesNotHideTheJobs(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	good, bad := &core.Job{Remote: "o/n", State: core.Merged}, &core.Job{Remote: "o/n", State: core.Merged}
+	for _, j := range []*core.Job{good, bad} {
+		if err := s.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET watch = '{"commit": [oops' WHERE id = ?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Jobs(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%d jobs: %v", len(all), err)
+	}
+	got, err := s.Job(ctx, bad.ID)
+	if err != nil || got.Watch == nil || !got.Watch.Done || got.Watch.Pending() || got.Watch.InInbox() || !strings.Contains(got.Watch.Result, "could not be read") {
+		t.Fatalf("%+v %v", got.Watch, err)
+	}
+	if other, _ := s.Job(ctx, good.ID); other.Watch != nil {
+		t.Fatal("the other job has a watch")
+	}
+}

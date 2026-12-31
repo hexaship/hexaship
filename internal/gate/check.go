@@ -2,12 +2,12 @@ package gate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +16,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 	"github.com/hexaship/hexaship/internal/work"
 )
 
@@ -70,13 +71,16 @@ func whatFailed(r check.Result) string {
 	if r.Tests == "failed" {
 		what = append(what, "tests")
 	}
+	if r.Migrate == "failed" {
+		what = append(what, "migrations")
+	}
 	if slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "failed" }) {
 		what = append(what, "browser checks")
 	}
 	switch {
 	case len(what) > 0:
-		if len(what) == 3 {
-			return "build, tests and browser checks failed"
+		if len(what) > 2 {
+			return strings.Join(what[:len(what)-1], ", ") + " and " + what[len(what)-1] + " failed"
 		}
 		return strings.Join(what, " and ") + " failed"
 	case r.NotTested > 0:
@@ -95,6 +99,9 @@ func lessons(r check.Result) []string {
 	if r.Tests == "failed" {
 		out = append(out, "the tests failed")
 	}
+	if r.Migrate == "failed" {
+		out = append(out, "the migrations failed")
+	}
 	for _, s := range r.Scenarios {
 		if s.Status == "failed" {
 			name := []rune(oneLine(s.Name))
@@ -105,6 +112,34 @@ func lessons(r check.Result) []string {
 		out = []string{whatFailed(r)}
 	}
 	return out
+}
+
+// onlyTheBox reports that everything which did not pass is a box that was never made: nothing failed, and nothing is
+// untested for any other reason, such as time or an app that never answered, which may be the change's own doing.
+func onlyTheBox(r check.Result) bool {
+	why := r.Why
+	if why == nil || !why.Box || r.Failed > 0 {
+		return false
+	}
+	if r.Build == "not_tested" && why.Stage != "build" || r.Tests == "not_tested" && why.Stage != "tests" ||
+		r.Migrate == "not_tested" && why.Stage != "migrations" {
+		return false
+	}
+	return !slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "not_tested" && !s.NoBox })
+}
+
+// browserFailure is the first line of a failed browser check, "" when none failed. The build's and the tests' own lines
+// are what the explanation is about.
+func browserFailure(r check.Result, findings []core.Finding) string {
+	if !slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "failed" }) {
+		return ""
+	}
+	for _, f := range findings {
+		if strings.HasPrefix(f.Text, "FAIL ") && !strings.HasPrefix(f.Text, "FAIL build: ") && !strings.HasPrefix(f.Text, "FAIL tests: ") && !strings.HasPrefix(f.Text, "FAIL migrations") {
+			return sentence(f.Text)
+		}
+	}
+	return ""
 }
 
 // check runs our check script on a clean export of exactly head, never in a working folder: ignored files and agent leftovers
@@ -131,12 +166,21 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	c.Dir = export
 	for _, kv := range os.Environ() {
 		switch k, _, _ := strings.Cut(kv, "="); k {
-		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR":
-			continue
+		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", check.MainEnv:
+			continue // the main branch's folder is the gate's to name, never a value this process was started with
 		}
 		c.Env = append(c.Env, kv)
 	}
 	c.Env = append(c.Env, "HEXASHIP_CHECK_HEAD="+head)
+	// Only the migrations check runs main's files, and only a profile with a migrate command has one.
+	if s.wantsMain(dir) {
+		mainDir, removeMain := s.scratch("main")
+		defer removeMain()
+		if err := work.ExportCommit(ctx, filepath.Join(s.clean, ".git"), s.res.Base, mainDir); err != nil {
+			return out, fmt.Errorf("the main branch could not be prepared for checking: %w", err)
+		}
+		c.Env = append(c.Env, check.MainEnv+"="+mainDir)
+	}
 	c.Stdout, c.Stderr = printed, printed
 	// A stop asks first, so the check removes its containers itself.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -169,9 +213,35 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 		}
 	}
 	out.reason = fmt.Sprintf("The final version did not pass our checks (%d failed, %d not tested).", cr.Failed, cr.NotTested)
-	if len(out.findings) > 0 {
+	// A box that was never made says nothing about the change. Its lines are for the person, and are not asked of the builder
+	// when something else did not pass.
+	var ours []string
+	if cr.Why != nil && cr.Why.Box {
+		ours = append(ours, cr.Why.String()) // as the check prints it
+	}
+	for _, sc := range cr.Scenarios {
+		if sc.NoBox {
+			ours = append(ours, sc.Reason)
+		}
+	}
+	for i, f := range out.findings {
+		if slices.ContainsFunc(ours, func(x string) bool { return strings.HasSuffix(f.Text, ": "+oneLine(x)) }) {
+			out.findings[i].Step = core.StepNotTested
+		}
+	}
+	onlyBox := onlyTheBox(cr)
+	switch {
+	case cr.Why != nil && cr.Why.Box && !onlyBox: // what else did not pass first, then what could not run
+		if i := slices.IndexFunc(out.findings, func(f core.Finding) bool { return f.Step != core.StepNotTested }); i >= 0 {
+			out.reason += " " + sentence(out.findings[i].Text)
+		}
+		out.reason += " " + cr.Why.String()
+	case cr.Why != nil: // Hexaship's own words for it; what the command printed stays in the findings and the log
+		out.reason += " " + cr.Why.String()
+	case len(out.findings) > 0:
 		out.reason += " " + sentence(out.findings[0].Text)
-	} else {
+	}
+	if len(out.findings) == 0 {
 		out.findings = []core.Finding{{ID: "c1", Step: "test", Severity: "error", Text: out.reason}}
 	}
 	// With nothing built, started or tested it is the machine or the setup, which the builder cannot mend.
@@ -179,7 +249,7 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	out.failed = whatFailed(cr)
 	out.lessons = lessons(cr)
 	seen := string(printed.b)
-	for name, state := range map[string]string{"build.log": cr.Build, "tests.log": cr.Tests} {
+	for name, state := range map[string]string{"build.log": cr.Build, "tests.log": cr.Tests, "migrations.log": cr.Migrate} {
 		if state != "failed" {
 			continue
 		}
@@ -194,79 +264,126 @@ func (s *session) check(ctx context.Context, head string) (checked, error) {
 	for _, sc := range cr.Scenarios {
 		seen += "\n" + sc.Reason
 	}
-	// The box ran out of something: the builder cannot mend that by changing the code, so say what ran out and stop.
-	if why := boxLimit(seen); why != "" {
-		out.fixable = false
-		out.reason = why
-		// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry
-		// sends none of them to the builder (engine RetryAs) and checks the same version again.
-		box := []core.Finding{{ID: "c0", Step: core.StepBox, Severity: "error", Text: why}}
-		for _, f := range out.findings {
-			f.Step = core.StepBox
-			box = append(box, f)
+	for _, x := range ours { // podman's words about a box it did not make are not a limit met inside one
+		seen = strings.ReplaceAll(seen, x, "")
+	}
+	// The box ran out of something, or could not be made as the repo asks: the builder cannot mend that by changing the code,
+	// so say what happened and stop.
+	why := explain.BoxLimit(seen)
+	if cr.OutOfMemory != "" { // the check saw the kernel do it: no guessing from the output
+		why = cr.OutOfMemory + " This is a limit of the box the checks run in, so it was not sent back to the builder."
+	}
+	if cr.Blocked != "" { // nothing ran, the browser checks included, and the change has no say in it
+		why = cr.Blocked + " This comes from the main branch and this computer, not from the change, so it was not sent back to the builder."
+	}
+	switch {
+	case cr.Why == nil:
+	case cr.Why.Short: // measured on this computer
+		why = cr.Why.Text + " This is a limit of this computer, so it was not sent back to the builder."
+		if fail := browserFailure(cr, out.findings); fail != "" { // the person must not miss that something else failed too
+			why = fail + " " + why
 		}
-		out.findings = box
-		out.logs = nil
+	case onlyBox: // with anything else beside it, that still goes to the builder
+		why = cr.Why.Text + " This is about the box on this computer, not the change, so it was not sent back to the builder."
+		if cr.Why.Used != "" {
+			why = cr.Why.Text + " It was not sent back to the builder."
+		}
+	}
+	if why != "" {
+		if cr.Why != nil && cr.Why.Log != "" {
+			why += " " + cr.Why.Where()
+		}
+		out.stopForBox(strings.Join(append([]string{why}, s.hostNotes(cr.BlockedHosts)...), " "))
+	} else {
+		s.blockedHosts(&out, cr.BlockedHosts)
 	}
 	return out, nil
 }
 
-var (
-	// Error-shaped only: a passing test named after ENOSPC, a file called ENOSPC.ts or a missing watched path is not the box.
-	watchersOut = regexp.MustCompile(`(?i)file watchers reached|(?:OS file|inotify) watch limit reached|inotify_add_watch[^\n]*(?:ENOSPC|no space left)|(?:ENOSPC|no space left)[^\n]*inotify_add_watch`)
-	diskOut     = regexp.MustCompile(`(?i:no space left on device)|code: ?['"]ENOSPC['"]|errno:? ?-28\b|os error 28\b`)
-	// A write refused on a folder the box mounts, the folder itself (rmdir or rename of /out, say): no change to the code mends
-	// that. A read-only write anywhere else (the root, a file under /work while the app runs) the builder can move to /tmp,
-	// the home folder or $OUT, so it still goes back to the builder. Node, coreutils, Go, Python and Rust spell the error
-	// differently; the mount point must be the whole path, quoted or ending the line, on the same line as the error.
-	readOnlyOut = regexp.MustCompile(`(?i)(?:EROFS: read-only file system|code: ?['"]EROFS['"]|[:\]] read-only file system|read-only file system \(os error 30\))`)
-	mountRoot   = regexp.MustCompile(`(?:^|[\s'"(:=])(/work|/cache|/out)(?:['"),:]|\s|$)`)
-	// the folders of a box, the only paths named back to the person: never text the build printed
-	boxFolder = regexp.MustCompile(`(?:^|[\s'"(:=])(/home/hexaship|/tmp|/cache|/work|/out)(?:/|\b)`)
-)
-
-// boxLimit says in plain words what the check's box ran out of, or returns "" when the output shows no such thing. It is only
-// asked about a check that already failed. What is named comes from this list, not from the build's own words.
-func boxLimit(out string) string {
-	const note = " This is a limit of the box the checks run in, not a mistake in the change, so it was not sent back to the builder."
-	if watchersOut.MatchString(out) {
-		return "The checks stopped because the box ran out of file watchers: a tool in the build tried to watch more files than this " +
-			"computer allows (fs.inotify.max_user_watches; a retry hits the same limit until it is raised)." + note
+// wantsMain says whether the check settings prepared in dir ask for the migrations check. They are the host's own file.
+func (s *session) wantsMain(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "profile.json"))
+	if err != nil {
+		return false
 	}
-	for _, loc := range readOnlyOut.FindAllStringIndex(out, -1) {
-		if m := mountRoot.FindStringSubmatch(lineAt(out, loc[0])); m != nil {
-			what := map[string]string{"/work": "project folder", "/cache": "package cache", "/out": "build output folder"}[m[1]]
-			return "The checks stopped because the build tried to remove or replace the " + what + " (" + m[1] + ") itself. The box " +
-				"mounts that folder, so it can be written into but not removed or replaced. This is a limit of the box the checks run " +
-				"in, not a mistake in the change, so it was not sent back to the builder."
-		}
-	}
-	loc := diskOut.FindStringIndex(out)
-	if loc == nil {
-		return ""
-	}
-	line := lineAt(out, loc[0])
-	where := "its temporary folders (the home folder and /tmp hold 512 MB each, and are emptied after every run)"
-	if m := boxFolder.FindStringSubmatch(line); m != nil {
-		switch m[1] {
-		case "/home/hexaship":
-			where = "its home folder (512 MB, emptied after every run)"
-		case "/tmp":
-			where = "its /tmp folder (512 MB, emptied after every run)"
-		case "/cache":
-			where = "its package cache"
-		default:
-			where = "the project folder of the check on this machine"
-		}
-	}
-	return "The checks stopped because the box ran out of disk space in " + where + "." + note
+	var p core.Profile
+	return json.Unmarshal(b, &p) == nil && p.Migrate != ""
 }
 
-// lineAt is the whole line of out that holds byte i.
-func lineAt(out string, i int) string {
-	line := out[strings.LastIndex(out[:i], "\n")+1:]
-	if j := strings.Index(line, "\n"); j >= 0 {
-		line = line[:j]
+// stopForBox leaves the failure to the person: why is what only they can change.
+func (c *checked) stopForBox(why string) {
+	c.fixable = false
+	c.reason = why
+	// The failure lines stay for the person (a wrong match must not hide the real failure), all tagged StepBox: a retry
+	// sends none of them to the builder (engine RetryAs) and checks the same version again.
+	box := []core.Finding{{ID: "c0", Step: core.StepBox, Severity: "error", Text: why}}
+	for _, f := range c.findings {
+		f.Step = core.StepBox
+		box = append(box, f)
 	}
-	return line
+	c.findings = box
+	c.logs = nil
+}
+
+// offerHosts reads what was decided about hosts for the job's repo, and offers on the job's page each host in list that is
+// not allowed.
+func (s *session) offerHosts(list []check.Blocked) (core.Hosts, error) {
+	known, err := core.ReadHosts(s.r.Job.Remote)
+	for _, b := range list {
+		if !slices.Contains(known.Allowed, b.Host) {
+			s.res.AskedHosts = append(s.res.AskedHosts, b.Host)
+		}
+	}
+	return known, err
+}
+
+// hostNotes is the word on each refused host when the job stops for the box. That stop wins, but it may repeat, so the person
+// hears of the host now. None is recorded as asked: the question still comes on a later run.
+func (s *session) hostNotes(list []check.Blocked) (notes []string) {
+	if len(list) == 0 {
+		return nil
+	}
+	known, err := s.offerHosts(list)
+	if err != nil {
+		notes = append(notes, sentence(err.Error()))
+	}
+	for _, b := range list {
+		notes = append(notes, check.Note(s.r.Job.Remote, b, slices.Contains(known.Allowed, b.Host)))
+	}
+	return notes
+}
+
+// blockedHosts handles hosts a failed build or test asked for and was not given. Only a person can allow one, so the first
+// time a host comes up for a repo the job stops and asks. After that it is only mentioned, and the failure goes to the
+// builder as any other: a tool that reaches for a host it can do without must not stop every job.
+func (s *session) blockedHosts(out *checked, list []check.Blocked) {
+	if len(list) == 0 {
+		return
+	}
+	repo := s.r.Job.Remote
+	known, err := s.offerHosts(list)
+	if err != nil {
+		out.reason += " " + sentence(err.Error())
+	}
+	var ask []check.Blocked
+	var notes []string
+	for _, b := range list {
+		allowed := slices.Contains(known.Allowed, b.Host)
+		if err == nil && !allowed && !slices.Contains(known.Asked, b.Host) {
+			ask = append(ask, b)
+			continue
+		}
+		notes = append(notes, check.Note(repo, b, allowed))
+	}
+	if len(ask) == 0 {
+		out.reason = strings.Join(append([]string{out.reason}, notes...), " ")
+		return
+	}
+	// Should this fail, the question is only asked once more.
+	_ = core.ChangeHosts(repo, func(h *core.Hosts) {
+		for _, b := range ask {
+			h.Asked = append(h.Asked, b.Host)
+		}
+	})
+	out.stopForBox(strings.Join(append([]string{check.Question(repo, ask)}, notes...), " "))
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 )
 
@@ -28,6 +29,20 @@ type Receipt struct {
 	Review     string   `json:"review,omitempty"`
 	Notes      []string `json:"notes,omitempty"`
 	Seconds    int      `json:"seconds"`
+	// Since and PullRequests are set only for `check --since`: one receipt for everything merged from that date.
+	Since        string    `json:"since,omitempty"`
+	PullRequests []Covered `json:"pull_requests,omitempty"`
+}
+
+// Covered is one pull request whose changes are in a `check --since` receipt.
+type Covered struct {
+	Number int      `json:"number"`
+	Title  string   `json:"title"`
+	URL    string   `json:"url,omitempty"`
+	Into   string   `json:"merged_into,omitempty"` // set when it was not merged straight into the main branch
+	Risk   []string `json:"risk,omitempty"`        // what in its own files only a person may decide on
+	// SaidReverted names what says it reverted this one, when the files do not show it: it stays counted.
+	SaidReverted string `json:"said_reverted_by,omitempty"`
 }
 
 const notTested = "NOT TESTED  "
@@ -61,13 +76,15 @@ func receipt(v core.Verdict, base string) Receipt {
 		if step == "the repo's own tests" {
 			step = "tests"
 		}
-		switch step {
-		case "build", "tests", "the app starts":
+		switch {
+		case step == "build", step == "tests", step == "the app starts":
 			has[step] = true
 			if status != notTested {
 				ran[step] = true
 				failed[step] = status == "FAIL  "
 			}
+		case check.MigrationStep(rest): // by its exact name: not a page, and a browser check called "migrations" is not one of these
+			has["migrations"] = true
 		default:
 			if status == "PASS  " || status == "FAIL  " {
 				others = true
@@ -101,6 +118,9 @@ func receipt(v core.Verdict, base string) Receipt {
 		}
 		if !has["tests"] {
 			r.NotChecked = append(r.NotChecked, "the repo's own tests: "+why)
+		}
+		if !has["migrations"] {
+			r.NotChecked = append(r.NotChecked, "database migrations: the check settings name no migrate command; add `migrate` to .hexaship.json on the main branch to check them")
 		}
 		if !has["the app starts"] && !others {
 			if failed["build"] {
@@ -140,7 +160,28 @@ func (r Receipt) Sections() []Section {
 	if r.Review != "" {
 		review = []string{r.Review}
 	}
-	for _, s := range []Section{{"Checks", r.Checks}, {"Why it did not pass", r.Problems}, {"Test delta", r.TestDelta}, {"For a person to judge", r.Person},
+	person, risks, covered := "For a person to judge", r.Person, []string{}
+	if r.Since != "" {
+		person = "Risk, for a person to judge"
+		// Said only when the review ran: without it, or when it was too big, nobody read the whole change.
+		if len(risks) == 0 && r.Review != "" {
+			risks = []string{"Hexaship found nothing in the combined change that only a person may decide on."}
+		}
+		for _, p := range r.PullRequests {
+			line := fmt.Sprintf("#%d %s", p.Number, p.Title)
+			if p.Into != "" {
+				line += " (merged into " + p.Into + ", then reached " + r.Base + ")"
+			}
+			if p.SaidReverted != "" {
+				line += " (said to be reverted by " + p.SaidReverted + ", which its files do not confirm, so it stays counted)"
+			}
+			if len(p.Risk) > 0 {
+				line += ". Risk: " + strings.Join(p.Risk, "; ")
+			}
+			covered = append(covered, line)
+		}
+	}
+	for _, s := range []Section{{"Pull requests covered", covered}, {"Checks", r.Checks}, {"Why it did not pass", r.Problems}, {"Test delta", r.TestDelta}, {person, risks},
 		{"Review", review}, {"Not checked", r.NotChecked}, {"Note", r.Notes}} {
 		if len(s.Lines) > 0 {
 			out = append(out, s)
@@ -156,6 +197,13 @@ type Section struct {
 
 // Heading is the receipt's first line.
 func (r Receipt) Heading() string {
+	if r.Since != "" {
+		n := "1 pull request"
+		if len(r.PullRequests) != 1 {
+			n = fmt.Sprintf("%d pull requests", len(r.PullRequests))
+		}
+		return fmt.Sprintf("%s %s since %s, %s, at %s against %s: %s", r.Repo, r.Base, r.Since, n, short(r.Head), short(r.BaseSHA), r.Result)
+	}
 	name := r.Branch
 	if r.PR > 0 {
 		name = fmt.Sprintf("#%d", r.PR)

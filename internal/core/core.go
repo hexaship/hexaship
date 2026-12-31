@@ -98,6 +98,7 @@ type Job struct {
 	Findings  []Finding // still open or accepted, shown to the person
 	Created   time.Time
 	Updated   time.Time
+	Watch     *MergeWatch // set when Hexaship merged the pull request: the follow-up of main's CI, deploys and health
 
 	// Set only on the copy handed to the planner when a retry's note is to rewrite the browser checks (never stored): the
 	// person's note, and the checks as they stand. Empty on a first planning.
@@ -132,8 +133,9 @@ const StepNotTested = "not tested"
 // StepSettings marks a finding about the pull request's .hexaship.json. It is for the person; the builder is not sent it.
 const StepSettings = "check settings"
 
-// StepBox marks a finding that the check's box ran out of disk space or file watchers. The change cannot mend that, so the
-// builder is never sent it, and a plain retry runs the checks again on the same version.
+// StepBox marks a finding that the check's box ran out of disk space, file watchers or memory, or could not be given the
+// Node the repo asks for. The change cannot mend that, so the builder is never sent it, and a plain retry runs the checks
+// again on the same version.
 const StepBox = "box limit"
 
 // StepPush is where a change that edits the pipeline stops until a person allows the push of that exact version.
@@ -180,6 +182,46 @@ type Profile struct {
 	Start string            `json:"start"` // starts the web app on $PORT; empty when there is no page
 	Test  string            `json:"test"`  // the repo's own tests
 	Env   map[string]string `json:"env"`   // test-only values, never secrets
+	// Migrate applies the repo's database migrations to the Postgres the check gives it (DATABASE_URL, PGHOST and the like), and
+	// must do nothing when run again. Rollback undoes the latest one. Empty: the check does not look at migrations.
+	Migrate  string `json:"migrate,omitempty"`
+	Rollback string `json:"rollback,omitempty"`
+	// Repo is "owner/name", set by the host so a check box can reach the hosts a person allowed for it (hosts.go). A
+	// repo's own file cannot set it.
+	Repo string `json:"-"`
+}
+
+// Proposal is a proposed Profile and where its commands were read from. Only the Profile is saved.
+type Proposal struct {
+	Profile
+	// Sources names, for "install", "build" and "test", the file each command came from.
+	Sources map[string]string
+	// Packages are the parts of a repo that holds several (a monorepo): a change to any of them is built and tested.
+	Packages []Package
+}
+
+// Package is one part of a monorepo.
+type Package struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// Needs is what a repository's default branch asks of the check boxes. The host reads it, never from the change.
+type Needs struct {
+	Node      NodeWant   `json:"node"`
+	BoxMemory MemoryWant `json:"memory"`
+}
+
+// MemoryWant is the memory proposed for building and testing a repository, and what in it says so. MB is 0 when nothing does.
+type MemoryWant struct {
+	MB   int    `json:"mb"`
+	What string `json:"what"`
+}
+
+// NodeWant is the Node version or range a repository asks for, and the file that says so. Empty when none does.
+type NodeWant struct {
+	Version string `json:"version"`
+	From    string `json:"from"`
 }
 
 var (
@@ -195,6 +237,9 @@ var (
 	// The main branch gained .hexaship.json while a change was being checked with this computer's: check it again.
 	ErrSettingsMoved = errors.New("the main branch now has .hexaship.json")
 )
+
+// ErrClaimed is what Store.Claim says when another process already holds the job.
+var ErrClaimed = errors.New("this job is already being worked on by another process")
 
 type Store interface {
 	CreateJob(ctx context.Context, j *Job) error // fills ID and times
@@ -241,6 +286,8 @@ type AgentResult struct {
 	// Model is the model the run used, by name: the one the tool reported, else the one it was told to use; empty when the tool
 	// chose its own and did not say.
 	Model string
+	// Blocked are the hosts the run's box asked for and was not given.
+	Blocked []string
 }
 
 // Agents runs the person's own signed-in tools, walled off from Home and from GitHub logins.
@@ -256,7 +303,7 @@ type Planner interface {
 	ChecksWithNotes(ctx context.Context, j *Job) (checks json.RawMessage, notes []string, err error)
 	// Profile proposes a .hexaship.json for a repo that has none, from the committed files of the base branch on GitHub;
 	// with no base, from those of the checkout's HEAD.
-	Profile(ctx context.Context, repoDir, base, tool string) (Profile, error)
+	Profile(ctx context.Context, repoDir, base, tool string) (Proposal, error)
 }
 
 type GateRequest struct {
@@ -304,6 +351,9 @@ type GateResult struct {
 	Builder, Reviewer, Review string
 	// BuilderProfile and ReviewerProfile name the soul (souls.go) each of those runs had; empty when none ran.
 	BuilderProfile, ReviewerProfile string
+	// AskedHosts are the hosts the last check of this run asked for and was not given: what the person may be offered to
+	// allow. Set by the gate from the box proxy's own record, never from anything an agent or a command wrote.
+	AskedHosts []string
 }
 
 // TimeoutError is a box that ran out of time: its own, box.timeout_minutes, or with Making the longer one podman has to
@@ -415,6 +465,12 @@ type GitHub interface {
 	RequiredChecks(ctx context.Context, remote, branch string) ([]string, bool)
 	// FailedCheckText is what the failed check name said on head (its summary, the error part of its log). Untrusted text.
 	FailedCheckText(ctx context.Context, remote, head, name string) (string, error)
+	// MergeCommit is the commit a merged pull request made on its base branch, read from GitHub after the merge.
+	MergeCommit(ctx context.Context, remote string, n int) (string, error)
+	// CommitState reads, and only reads, where everything GitHub runs for the commit sha stands: check runs, GitHub Actions
+	// workflow runs, deployments with their latest status, and commit statuses. A source GitHub would not show comes back as one
+	// Seen in state SeenUnread; the error is for when nothing could be read.
+	CommitState(ctx context.Context, remote, sha string) ([]Seen, error)
 }
 
 // NotARepo is what a command says when it is run outside a repo Hexaship can reach: where to run it, and the checkout setup

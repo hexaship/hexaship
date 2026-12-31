@@ -15,9 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
 	"github.com/hexaship/hexaship/internal/prtext"
 	"github.com/hexaship/hexaship/internal/reporules"
+	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
 const (
@@ -35,14 +37,36 @@ func (e *Engine) rulesSettle() time.Duration { return or(e.RulesSettle, 45*time.
 // branch requires. When they cannot be read, nothing is written and the result says so (Unreadable): the checks still
 // decide, and Approve for me leaves the job to the person.
 func (e *Engine) repoRules(ctx context.Context, j *core.Job) core.RepoRules {
+	r, _ := e.mainBranch(ctx, j)
+	return r
+}
+
+// mainBranch reads, from one plain export of the main branch, the repo's rules and what its boxes need. When it cannot be
+// read the boxes are the usual ones and the rules say Unreadable.
+func (e *Engine) mainBranch(ctx context.Context, j *core.Job) (core.RepoRules, core.Needs) {
 	dir := filepath.Join(core.Home(), "work", j.ID+".rules")
 	_ = os.RemoveAll(dir)
 	defer os.RemoveAll(dir)
-	if _, err := e.Work.Export(ctx, j.RepoDir, j.Base, dir); err != nil {
+	unread := func(err error) (core.RepoRules, core.Needs) {
 		e.note(ctx, j.ID, "info", "Could not read the repo's CI rules from the main branch: "+err.Error())
-		return core.RepoRules{Unreadable: true}
+		return core.RepoRules{Unreadable: true}, core.Needs{}
 	}
-	return e.rulesFrom(ctx, j, dir)
+	if _, err := e.Work.Export(ctx, j.RepoDir, j.Base, dir); err != nil {
+		return unread(err)
+	}
+	root, err := os.OpenRoot(dir) // a link in the repo cannot lead the read outside it
+	if err != nil {
+		return unread(err)
+	}
+	defer root.Close()
+	return e.rulesFrom(ctx, j, dir), check.ReadNeeds(root.FS())
+}
+
+// keepNode leaves what the repo asks for beside the job's work folder, for the builder's box (package runtimes).
+func (e *Engine) keepNode(ctx context.Context, j *core.Job, needs core.Needs) {
+	if err := runtimes.Note(j.WorkDir, needs.Node); err != nil {
+		e.note(ctx, j.ID, "info", "Could not note the Node version for the builder, so its box keeps its own.")
+	}
 }
 
 func (e *Engine) rulesFrom(ctx context.Context, j *core.Job, dir string) core.RepoRules {
