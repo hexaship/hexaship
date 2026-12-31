@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 )
 
@@ -264,10 +265,7 @@ func TestHostGitIgnoresHooksReplaceAndOutsideConfig(t *testing.T) {
 	_ = other
 	fake := strings.TrimSpace(run(t, dir, "--git-dir="+GitDir(dir), "hash-object", "-w", "/dev/null"))
 	write(t, filepath.Join(GitDir(dir), "refs", "replace", blob), fake+"\n")
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	write(t, global, "[core]\n\tfsmonitor = "+ev+"\n[filter \"evil\"]\n\tclean = "+ev+"\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(global))
+	hostileGitConfig(t, "[core]\n\tfsmonitor = "+ev+"\n[filter \"evil\"]\n\tclean = "+ev+"\n")
 	write(t, filepath.Join(dir, ".gitattributes"), "* filter=evil\n")
 	write(t, filepath.Join(dir, "a.txt"), "changed\n")
 	if _, err := CommitAll(ctx, dir, "x"); err != nil {
@@ -476,11 +474,7 @@ func TestCheckoutIgnoresThePersonsGitConfig(t *testing.T) {
 	if _, err := CommitAll(ctx, dir, "c"); err != nil {
 		t.Fatal(err)
 	}
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	write(t, global, "[filter \"lfs\"]\n\tsmudge = "+ev+"\n\tclean = "+ev+"\n[core]\n\tfsmonitor = "+ev+"\n\thooksPath = "+filepath.Dir(ev)+"\n[init]\n\ttemplateDir = "+filepath.Dir(ev)+"\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(global))
-	t.Setenv("HOME", filepath.Dir(global))
+	hostileGitConfig(t, "[filter \"lfs\"]\n\tsmudge = "+ev+"\n\tclean = "+ev+"\n[core]\n\tfsmonitor = "+ev+"\n\thooksPath = "+filepath.Dir(ev)+"\n[init]\n\ttemplateDir = "+filepath.Dir(ev)+"\n")
 	write(t, filepath.Join(dir, ".gitattributes"), "* filter=lfs\n")
 	CommitAll(ctx, dir, "attrs")
 	if _, err := Checkout(ctx, dir); err != nil {
@@ -729,4 +723,28 @@ func TestChangedInIsTheCommitNotTheWorkFolder(t *testing.T) {
 	if all, _ := Changed(ctx, dir, base); len(all) != 2 {
 		t.Fatalf("Changed: %v", all)
 	}
+}
+
+// hostileGitConfig puts config in every place git reads a person's own config from (GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME/git/config
+// and HOME/.gitconfig), so a test proves host git reads none of them. Moving XDG_CONFIG_HOME and HOME also hides podman's machine
+// connection on macOS, so podman is replaced by one that lists no boxes: these tests make none, and with the real one box.Clear
+// would stop CommitAll and Checkout before anything is checked.
+func hostileGitConfig(t *testing.T, config string) {
+	t.Helper()
+	root := t.TempDir()
+	global, xdg, home := filepath.Join(root, "global"), filepath.Join(root, "xdg"), filepath.Join(root, "home")
+	write(t, global, config)
+	write(t, filepath.Join(xdg, "git", "config"), config)
+	write(t, filepath.Join(home, ".gitconfig"), config)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("HOME", home)
+	fake := filepath.Join(root, "podman")
+	write(t, fake, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := box.Podman
+	box.Podman = fake
+	t.Cleanup(func() { box.Podman = old })
 }
