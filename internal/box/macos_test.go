@@ -127,11 +127,12 @@ func TestMacMountRulesGoByTheFolderItself(t *testing.T) {
 	}
 }
 
-// On macOS nothing of the proxy is mounted and podman passes no proxy settings on; on Linux the arguments are as before.
+// On macOS the proxy's socket is made by a relay container in a volume and podman passes no proxy settings on; on Linux the
+// arguments are as before. Either way the box has no network and finds the socket at the same place.
 func TestCreateArgumentsByOS(t *testing.T) {
 	for _, system := range []string{"linux", "darwin"} {
 		as(t, system)
-		log := fakePodman(t, `case "$1 $2" in "network inspect") echo 10.89.0.0/24;; inspect\ *) echo '{"b-net":{"IPAddress":"10.89.0.2"}}';; esac`)
+		log := fakePodman(t, "")
 		_, cleanup, err := Command(context.Background(), Spec{Name: "b", Net: NetPackages, Cmd: []string{"true"}})
 		if err != nil {
 			t.Fatal(err)
@@ -141,26 +142,33 @@ func TestCreateArgumentsByOS(t *testing.T) {
 		mac := system == "darwin"
 		calls := string(b)
 		for s, want := range map[string]bool{
-			"network create --internal --disable-dns": mac, "--network b-net,podman": mac,
-			"TCP:host.containers.internal:": mac, "range=10.89.0.0/24": mac, "rm -f --time 0 b-way": mac, "network rm b-net": mac,
+			"volume create": mac, "run --detach": mac, "type=volume,source=b-way,destination=/run/hxproxy": mac,
+			"UNIX-LISTEN:/run/hxproxy/p.sock,fork,mode=600,max-children=256": mac, "TCP:host.containers.internal:": mac,
+			"rm -f --time 0 b-way": mac, "volume rm -f b-way": mac, "network create": false, "network rm": false, "isolate": false,
 		} {
 			if strings.Contains(calls, s) != want {
 				t.Errorf("%s: %q in the calls should be %v:\n%s", system, s, want, calls)
 			}
 		}
-		if mac && strings.Index(calls, "rm -f --time 0 b\n") > strings.Index(calls, "network rm b-net") {
-			t.Errorf("the network is removed before its box:\n%s", calls)
+		if mac {
+			box, relay, vol := strings.Index(calls, "rm -f --time 0 b\n"), strings.Index(calls, "rm -f --time 0 b-way"), strings.Index(calls, "volume rm -f b-way")
+			if box < 0 || box > relay || relay > vol {
+				t.Errorf("not removed in the order box, relay, volume:\n%s", calls)
+			}
+			_, run, _ := strings.Cut(calls, "run --detach")
+			run, _, _ = strings.Cut(run, "\n")
+			for _, want := range []string{"--userns=keep-id", "--cap-drop=ALL", "--read-only", "--network"} {
+				if strings.Contains(run, want) != (want != "--network") { // the relay is on podman's ordinary network, as it comes
+					t.Errorf("the relay's arguments should hold %q: %v\n%s", want, want != "--network", run)
+				}
+			}
 		}
 		_, create, _ := strings.Cut(calls, "create --interactive")
 		create, _, _ = strings.Cut(create, "\nrm ")
-		network := "--network none"
-		if mac {
-			network = "--network b-net "
-		}
 		for s, want := range map[string]bool{
-			network: true, "--cap-drop=ALL": true, "--userns=keep-id": true, "--memory 4096m": true,
-			"destination=/run/hxproxy": !mac, "UNIX-CONNECT:/run/hxproxy/p.sock": !mac,
-			"--http-proxy=false": mac, "UNIX-CONNECT:/run/hxproxy": !mac, "TCP:10.89.0.2:3128": mac,
+			"--network none": true, "--cap-drop=ALL": true, "--userns=keep-id": true, "--memory 4096m": true,
+			"destination=/run/hxproxy": true, "type=volume,source=b-way,destination=/run/hxproxy": mac,
+			"UNIX-CONNECT:/run/hxproxy/p.sock": true, "retry=20": mac, "--http-proxy=false": mac,
 		} {
 			if strings.Contains(create, s) != want {
 				t.Errorf("%s: %q in the arguments should be %v:\n%s", system, s, want, create)
@@ -283,9 +291,9 @@ func TestMacOwnerID(t *testing.T) {
 	}
 }
 
-// A run killed hard leaves its network and its relay container. The sweep removes those of a dead owner or past their
+// A run killed hard leaves its relay container and its volume. The sweep removes those of a dead owner or past their
 // deadline, and keeps those of a live run.
-func TestSweepRemovesTheNetworksAndRelaysOfDeadRuns(t *testing.T) {
+func TestSweepRemovesTheRelaysAndVolumesOfDeadRuns(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	useShortTemp(t)
 	ownName() // this process's id, named the way the system now in use names it
@@ -296,31 +304,34 @@ func TestSweepRemovesTheNetworksAndRelaysOfDeadRuns(t *testing.T) {
 	}
 	dead, live := "999999999:1", ownerID()
 	soon, past := now.Add(time.Hour), now.Add(-time.Hour)
-	log := fakePodman(t, `case "$1 $2" in
-"ps -a") cat <<'EOF'
+	log := fakePodman(t, `case "$*" in
+"ps -a"*) cat <<'EOF'
 [{"Id":"way-dead","Labels":`+labels(dead, soon)+`},{"Id":"way-late","Labels":`+labels(live, past)+`},{"Id":"way-live","Labels":`+labels(live, soon)+`}]
 EOF
 ;;
-"network ls") cat <<'EOF'
-[{"name":"net-dead","labels":`+labels(dead, soon)+`},{"name":"net-late","labels":`+labels(live, past)+`},{"name":"net-live","labels":`+labels(live, soon)+`}]
+*dangling*) echo "[]";;
+"volume ls"*) cat <<'EOF'
+[{"Name":"vol-dead","Labels":`+labels(dead, soon)+`},{"Name":"vol-late","Labels":`+labels(live, past)+`},{"Name":"vol-live","Labels":`+labels(live, soon)+`}]
 EOF
 ;;
-"volume ls") echo "[]";;
 esac`)
 	if err := Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(log)
 	got := string(b)
-	for _, want := range []string{"rm -f --time 0 way-dead\n", "rm -f --time 0 way-late\n", "network rm net-dead\n", "network rm net-late\n"} {
+	for _, want := range []string{"rm -f --time 0 way-dead\n", "rm -f --time 0 way-late\n", "volume rm vol-dead\n", "volume rm vol-late\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("not done: %q\n%s", want, got)
 		}
 	}
-	for _, kept := range []string{"rm -f --time 0 way-live", "network rm net-live"} {
-		if strings.Contains(got, kept) {
-			t.Errorf("a live run's box was removed: %q\n%s", kept, got)
+	for _, kept := range []string{"way-live", "vol-live"} {
+		if strings.Contains(strings.ReplaceAll(got, "volume ls", ""), "rm "+kept) || strings.Contains(got, "rm -f --time 0 "+kept) {
+			t.Errorf("a live run's %s was removed\n%s", kept, got)
 		}
+	}
+	if strings.Contains(got, "network") {
+		t.Errorf("the sweep still asks about networks:\n%s", got)
 	}
 }
 
@@ -370,8 +381,8 @@ func publishedPort(t *testing.T) string {
 	return port
 }
 
-// The box's network leads to the proxy and nowhere else, and the proxy still refuses a host that is not listed. Nothing is
-// left behind.
+// The box has no network card but lo, so nothing but the proxy's socket leads out of it, and the proxy still refuses a host
+// that is not listed. Nothing is left behind.
 func TestWayLeadsOnlyToTheProxy(t *testing.T) {
 	needPodman(t)
 	as(t, "darwin")
@@ -381,84 +392,40 @@ func TestWayLeadsOnlyToTheProxy(t *testing.T) {
 	}
 	defer other.Close()
 	_, port, _ := net.SplitHostPort(other.Addr().String())
-	// A port another container publishes: its own network's gateway must not lead to it either.
+	// A port another container publishes: the box must not reach that either.
 	hp := publishedPort(t)
 	name := NamePrefix + "waytest-" + randHex(4)
 	out, code := run(t, Spec{Name: name, Net: NetPackages, Timeout: 3 * time.Minute}, `python3 -c "
-import socket
+import os, socket, stat
 def reach(h, p):
     s = socket.socket()
-    s.settimeout(5)
+    s.settimeout(3)
     try:
         s.connect((h, p))
         return True
     except OSError:
         return False
-routes = [l.split() for l in open('/proc/net/route').readlines()[1:]]
-if any(r[1] == '00000000' for r in routes):
-    print('a default route')
-for h, p in [('1.1.1.1', 443), ('8.8.8.8', 53), ('169.254.1.2', `+port+`), ('192.168.127.254', `+port+`)]:
-    if reach(h, p):
-        print('reached', h, p)
-# Binding to the interface needs no right and no route: the box must still get nothing that way.
-for h, p in [('10.88.0.1', 53), ('10.88.0.1', 22), ('1.1.1.1', 443)]:
-    s = socket.socket()
-    s.settimeout(5)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'eth0')
+# No network card but lo, and so no route and no gateway.
+names = [l.split(':')[0].strip() for l in open('/proc/net/dev').readlines()[2:]]
+if names != ['lo']:
+    print('network cards', names)
+if len(open('/proc/net/route').readlines()) > 1:
+    print('a route')
+for h in ['1.1.1.1', '8.8.8.8', '10.88.0.1', '10.89.0.1', '169.254.1.2', '192.168.127.254', 'host.containers.internal', 'example.com']:
     try:
-        s.connect((h, p))
-        print('reached through eth0', h, p)
-    except ConnectionRefusedError:
-        print('answered through eth0', h, p)
+        addrs = {a[4][0] for a in socket.getaddrinfo(h, 80, socket.AF_INET)}
     except OSError:
-        pass
-# The box's own network keeps a gateway address (the first one of its range, even on an internal network): through it the
-# box must reach nothing, neither a listener of the computer, nor a published port of another container, nor a service of
-# the gateway itself (ssh, dns).
-def probe(fam, addr, p):
-    s = socket.socket(fam)
-    s.settimeout(2)
-    try:
-        s.connect(addr)
-        return 'reached'
-    except ConnectionRefusedError:
-        return 'answered'
-    except OSError:
-        return ''
-gw = ''
-for l in open('/proc/net/route').readlines()[1:]:
-    f = l.split()
-    if f[0] == 'eth0' and f[1] != '00000000':
-        b = bytearray(int(f[1], 16).to_bytes(4, 'little'))
-        b[3] += 1
-        gw = socket.inet_ntoa(bytes(b))
-if not gw:
-    print('no gateway to probe')
-for p in [22, 53, 80, 443, 3128, `+port+`, `+hp+`]:
-    r = gw and probe(socket.AF_INET, (gw, p), p)
-    if r:
-        print(r, 'at the gateway', gw, p)
-# Its link-local IPv6 address comes from the bridge's hardware address, which the gateway's ARP entry has by now.
-cands = ['fe80::1']
-for l in open('/proc/net/arp').readlines()[1:]:
-    f = l.split()
-    if f[0] == gw and f[3] != '00:00:00:00:00:00':
-        m = bytes.fromhex(f[3].replace(':', ''))
-        cands.append(socket.inet_ntop(socket.AF_INET6, b'\xfe\x80' + bytes(6) + bytes([m[0] ^ 2, m[1], m[2], 0xff, 0xfe, m[3], m[4], m[5]])))
-for h in cands:
-    for p in [22, 53, 80, 3128, `+port+`, `+hp+`]:
-        r = probe(socket.AF_INET6, (h, p, 0, socket.if_nametoindex('eth0')), p)
-        if r:
-            print(r, 'at the gateway', h, p)
-for name in ['host.containers.internal', 'example.com']:
-    try:
-        socket.getaddrinfo(name, 80)
-        if name == 'example.com':
-            print('resolved', name)
-        elif reach(name, `+port+`):
-            print('reached', name)
-    except OSError:
-        pass
+        addrs = set()
+    for a in addrs:
+        for p in [22, 53, 80, 443, `+port+`, `+hp+`]:
+            if reach(a, p):
+                print('reached', h, a, p)
+for p in [`+port+`, `+hp+`]:
+    if reach('127.0.0.1', p):
+        print('reached its own lo', p)
+# The way out is a socket the box can open, and only the proxy answers behind it.
+if not stat.S_ISSOCK(os.stat('/run/hxproxy/p.sock').st_mode):
+    print('no socket')
 s = socket.create_connection(('127.0.0.1', 3128), 10)
 s.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\n\\r\\n')
 print(s.recv(12).decode())
@@ -466,7 +433,7 @@ print(s.recv(12).decode())
 	if code != 0 || out != "HTTP/1.1 403" {
 		t.Errorf("%d %q", code, out)
 	}
-	for _, args := range [][]string{{"ps", "-a", "--format", "{{.Names}}"}, {"network", "ls", "--format", "{{.Name}}"}} {
+	for _, args := range [][]string{{"ps", "-a", "--format", "{{.Names}}"}, {"volume", "ls", "--format", "{{.Name}}"}} {
 		if left, err := podman(context.Background(), args...); err != nil || strings.Contains(left, name) {
 			t.Errorf("left behind: %s %v", left, err)
 		}

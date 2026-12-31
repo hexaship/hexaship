@@ -1,12 +1,12 @@
 // Package box runs one command in a rootless Podman container, the only place Hexaship lets an agent, a build or a test run.
-// On macOS the containers are in the podman machine VM and the way out goes over Podman's own network (macos.go, way.go).
+// On macOS the containers are in the podman machine VM and the way out is a unix socket made by a relay container in a volume (macos.go, way.go).
 //
 // Always on: no capabilities, no-new-privileges, read-only root, tmpfs /tmp and HOME, a seccomp profile, memory, cpu and process
 // limits, the person's own user id, no host environment, no host home folders. Only the folders in Spec.Mounts are visible.
 //
 // Network: none by default. NetPackages and NetAgent lead to a small allow-list proxy that runs inside this process (see
 // proxy.go), reached as 127.0.0.1:3128 through socat in the image: on Linux over a unix socket, with no network card in the
-// container; on macOS over an internal network with no route out (way.go).
+// container; on macOS the same socket, made by a relay container in a volume the box mounts, and still no network (way.go).
 // The proxy tunnels only to the listed host names on port 443, checks the TLS server name, and refuses private addresses, so
 // the container cannot reach localhost services, the LAN or any other site. npm, PyPI and crates.io take uploads, so there is
 // no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). A
@@ -457,7 +457,7 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		}
 		undo = append(undo, px.Close)
 		if !onMac() {
-			mounts = append(mounts, Mount{Host: px.dir, Path: "/run/hxproxy", Write: true})
+			mounts = append(mounts, Mount{Host: px.dir, Path: wayDir, Write: true})
 		}
 		for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
 			env[k] = "http://127.0.0.1:3128"
@@ -467,14 +467,15 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 			env["GOPROXY"] = goEnv
 		}
 		pointAtRegistry(env, s.Net)
-		to := "UNIX-CONNECT:/run/hxproxy/p.sock"
-		if onMac() {
-			net, addr, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
+		to := "UNIX-CONNECT:" + wayDir + "/p.sock"
+		if onMac() { // no network: a relay container makes the socket, in a volume this box mounts as Linux mounts its folder
+			vol, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
 			if err != nil {
 				return fail(timedOut(err))
 			}
 			undo = append(undo, remove) // after the box is gone: undo runs last first
-			network, to = net, "TCP:"+addr+",retry=20,interval=0.1"
+			mounts = append(mounts, Mount{Host: vol, Path: wayDir, Write: true})
+			to += ",retry=20,interval=0.1" // the relay may not have made the socket yet
 		}
 		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & exec "$@"`
 		cargo, err := assetPath("cargo.toml", cargoConfig)

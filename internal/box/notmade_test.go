@@ -40,6 +40,16 @@ func TestFreeDiskIsTheLeastOfTheFolders(t *testing.T) {
 		return
 	}
 	store := t.TempDir()
+	if onMac() { // podman's store is inside the machine: only the folders are asked, and podman is not
+		log := fakePodman(t, "echo /nowhere/at/all")
+		if mb, ok := FreeDiskMB(context.Background(), store); !ok || mb <= 0 {
+			t.Fatal(mb, ok)
+		}
+		if b, _ := os.ReadFile(log); len(b) != 0 {
+			t.Fatalf("podman was called: %s", b)
+		}
+		return
+	}
 	fakePodman(t, "echo "+store)
 	if mb, ok := FreeDiskMB(context.Background(), "/nowhere/at/all"); !ok || mb <= 0 {
 		t.Fatal(mb, ok)

@@ -183,7 +183,7 @@ func Sweep(ctx context.Context) error {
 			podman(ctx, "rm", "-f", "--time", "0", c.ID)
 		}
 	}
-	sweepNetworks(ctx)
+	sweepWayVolumes(ctx)
 	sweepVolumes(ctx)
 	// Private folders of runs that were killed hard. One of a live process stays: its box may run for hours.
 	for _, prefix := range []string{envPrefix, proxyPrefix, authPrefix} {

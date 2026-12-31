@@ -4,29 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 )
 
 // On macOS the boxes run in the podman machine VM, and a unix socket made on the Mac cannot be opened from inside it, so the
-// proxy listens on the Mac's loopback instead and Podman's own network carries the box to it. The box sits alone on an
-// internal network, which has no route out and no DNS. Beside it a relay container (our image, socat) is on that network and
-// on Podman's ordinary one, and forwards one port: to the proxy, as host.containers.internal. So the proxy is still the only
-// way out, and the list of what it allows stays outside every box.
+// proxy listens on the Mac's loopback instead, and a small relay container carries the box to it. The box has no network at
+// all, as on Linux (--network none: no card but lo, no route, no gateway). The relay (our image, socat, on Podman's ordinary
+// network) listens on a unix socket in a named volume made for this one run; the box mounts that volume where Linux mounts
+// its proxy socket, so inside the box everything is as on Linux: socat on 127.0.0.1:3128 to /run/hxproxy/p.sock. The
+// relay forwards that socket to the proxy, as host.containers.internal. A named volume lives on the VM's own disk, not on
+// the folders it shares with the Mac, so a unix socket works there. So the proxy is still the only way out, and the list of
+// what it allows stays outside every box. An internal network was tried first: a box can still connect to its own network's
+// gateway address, which is the VM's, so there is no network.
 //
-// The network is created with isolate=strict as defence in depth (podman 5.7 takes it): besides keeping other Podman networks
-// apart, it is meant to stop a box using its own network's gateway address, which netavark keeps even on an internal network.
-// TestWayLeadsOnlyToTheProxy probes that gateway; it is what shows the option does its work.
+// The relay and the box run as the same user (--userns=keep-id): the volume is made over to the first container that mounts
+// it, and the socket, mode 0600, is the person's own.
 //
 // Other programs on the Mac can connect to the proxy's port too. It gives them nothing but package downloads and the listed
 // hosts; the model relay answers only a call that carries the stand-in login made at random for one run (relay.Relay.Key).
 
 const (
-	wayPort    = "3128"
 	wayHost    = "host.containers.internal" // the Mac, as a container with a way out sees it
-	wayOuter   = "podman"                   // the network rootless Podman makes by itself
+	wayDir     = "/run/hxproxy"             // where the volume is mounted, in the relay and in the box: as on Linux
 	wayStreams = 256                        // connections the relay carries at once
 )
 
@@ -35,92 +35,70 @@ const (
 // listens on every address while the test runs (docs/macos.md).
 var macListen = "127.0.0.1:0"
 
-// startWay makes the network and the relay one box needs to reach the proxy listening on the Mac's port. It returns the
-// network the box joins, the relay's address there, and what removes both.
-func startWay(ctx context.Context, box string, port int, life time.Duration) (network, addr string, remove func(), err error) {
-	network, relay := box+"-net", box+"-way"
+// startWay makes the volume and the relay one box needs to reach the proxy listening on the Mac's port. It returns the
+// volume the box mounts at wayDir, and what removes the relay and then the volume.
+func startWay(ctx context.Context, box string, port int, life time.Duration) (volume string, remove func(), err error) {
+	volume, relay := box+"-way", box+"-way"
 	seccomp, err := assetPath("seccomp.json", seccompJSON)
 	if err != nil {
-		return "", "", nil, err
+		return "", nil, err
 	}
 	deadline := time.Now().Add(createLimit + life + sweepGrace + time.Minute).Unix()
 	labels := []string{"--label", LabelBox + "=1", "--label", LabelDeadline + "=" + strconv.FormatInt(deadline, 10),
 		"--label", LabelOwner + "=" + ownerID()}
 	remove = func() {
 		removeContainer(relay)
-		removeNetwork(network)
+		removeVolume(volume)
 	}
-	fail := func(what, out string) (string, string, func(), error) {
+	fail := func(what, out string) (string, func(), error) {
 		remove()
 		if ctx.Err() != nil {
-			return "", "", nil, ctx.Err()
+			return "", nil, ctx.Err()
 		}
-		return "", "", nil, fmt.Errorf("box: %s: %s", what, out)
+		return "", nil, fmt.Errorf("box: %s: %s", what, out)
 	}
-	if out, err := podman(ctx, append(append([]string{"network", "create", "--internal", "--disable-dns", "--opt", "isolate=strict"}, labels...), network)...); err != nil {
-		return fail("podman network create", out)
-	}
-	out, err := podman(ctx, "network", "inspect", "--format", "{{(index .Subnets 0).Subnet}}", network)
-	if err != nil {
-		return fail("podman network inspect", out)
-	}
-	subnet, err := netip.ParsePrefix(out)
-	if err != nil {
-		return fail("the box's network has no address range", out)
+	if out, err := podman(ctx, append(append([]string{"volume", "create"}, labels...), volume)...); err != nil {
+		return fail("podman volume create", out)
 	}
 	// Always our image, never the box's: that one may come from the repo.
-	args := append([]string{"run", "--detach", "--init", "--pull=never", "--name", relay,
-		"--network", network + "," + wayOuter, "--http-proxy=false",
+	args := append([]string{"run", "--detach", "--init", "--pull=never", "--name", relay, userNS, "--http-proxy=false",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--security-opt", "seccomp=" + seccomp, "--read-only",
+		"--mount", "type=volume,source=" + volume + ",destination=" + wayDir,
 		"--memory", "256m", "--memory-swap", "256m", "--pids-limit", "512", "--log-driver", "none",
 		"--timeout", strconv.Itoa(int((createLimit + life).Seconds() + 0.999))}, labels...)
 	args = append(args, DefaultImage, "socat",
-		"TCP-LISTEN:"+wayPort+",fork,reuseaddr,max-children="+strconv.Itoa(wayStreams)+
-			",range="+subnet.String(), // the box only: not what else is on the ordinary network
+		"UNIX-LISTEN:"+wayDir+"/p.sock,fork,mode=600,max-children="+strconv.Itoa(wayStreams),
 		"TCP:"+wayHost+":"+strconv.Itoa(port))
 	if out, err := podman(ctx, args...); err != nil {
 		return fail("the box's way out did not start", out)
 	}
-	out, err = podman(ctx, "inspect", "--format", "{{json .NetworkSettings.Networks}}", relay)
-	if err != nil {
-		return fail("podman inspect", out)
-	}
-	var nets map[string]struct{ IPAddress string }
-	if err := json.Unmarshal([]byte(out), &nets); err != nil {
-		return fail("podman inspect", out)
-	}
-	ip, err := netip.ParseAddr(strings.TrimSpace(nets[network].IPAddress))
-	if err != nil || !ip.Is4() {
-		return fail("the box's way out has no address", out)
-	}
-	return network, ip.String() + ":" + wayPort, remove, nil
+	return volume, remove, nil
 }
 
-func removeNetwork(name string) {
+func removeVolume(name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	podman(ctx, "network", "rm", name)
+	podman(ctx, "volume", "rm", "-f", name)
 }
 
-// sweepNetworks removes the networks left by runs that were killed hard. Sweep removes their containers first; one that
-// still has a container stays, as podman refuses to remove it.
-func sweepNetworks(ctx context.Context) {
-	out, err := podman(ctx, "network", "ls", "--format", "json", "--filter", "label="+LabelBox+"=1")
+// sweepWayVolumes removes the volumes left by runs that were killed hard. Sweep removes their relay containers first; a
+// volume that still has a container stays, as podman refuses to remove it.
+func sweepWayVolumes(ctx context.Context) {
+	out, err := podman(ctx, "volume", "ls", "--format", "json", "--filter", "label="+LabelBox+"=1")
 	if err != nil {
 		return
 	}
-	var ns []struct {
+	var vs []struct {
 		Name   string
 		Labels map[string]string
 	}
-	// podman writes the fields of a network in small letters; the decoder matches them in any case.
-	if json.Unmarshal([]byte(out), &ns) != nil {
+	if json.Unmarshal([]byte(out), &vs) != nil {
 		return
 	}
 	now := time.Now().Unix()
-	for _, n := range ns {
-		if stale(n.Labels, now) {
-			podman(ctx, "network", "rm", n.Name)
+	for _, v := range vs {
+		if stale(v.Labels, now) {
+			podman(ctx, "volume", "rm", v.Name) // without -f: one that is in use stays
 		}
 	}
 }
