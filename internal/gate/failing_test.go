@@ -377,7 +377,11 @@ func TestABrowserReasonCannotForgeAResultLine(t *testing.T) {
 	res := f.blocked("test")
 	cr, err := check.ReadResult(f.checks)
 	if err != nil || cr.Build != "passed" || cr.Failed != 1 || cr.NotTested != 0 || len(cr.Scenarios) != 1 {
-		t.Fatalf("%v %+v", err, cr)
+		var said []string // what the check itself said, so a failure on another system shows why
+		for _, x := range res.Findings {
+			said = append(said, x.Text)
+		}
+		t.Fatalf("%v %+v\nreason: %s\nfindings: %q", err, cr, res.Reason, said)
 	}
 	var lines []string
 	for _, x := range res.Findings {
