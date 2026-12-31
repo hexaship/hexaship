@@ -315,7 +315,7 @@ func codexArgs(req core.AgentRequest, model, out string) ([]string, error) {
 	return append(args, "-"), nil // prompt on stdin
 }
 
-// codexKeyEnv holds the placeholder codex sends to the relay.
+// codexKeyEnv holds the stand-in login codex sends to the relay.
 const codexKeyEnv = "HEXASHIP_RELAY_KEY"
 
 // codexRelay makes codex send its model calls to the relay. On the command line, so no file in the box can take it away unnoticed:

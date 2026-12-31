@@ -1,11 +1,12 @@
 // Package box runs one command in a rootless Podman container, the only place Hexaship lets an agent, a build or a test run.
-// On macOS the containers are in the podman machine VM and the way out goes over `podman exec` (macos.go, bridge.go).
+// On macOS the containers are in the podman machine VM and the way out is a unix socket made by a relay container in a volume (macos.go, way.go).
 //
 // Always on: no capabilities, no-new-privileges, read-only root, tmpfs /tmp and HOME, a seccomp profile, memory, cpu and process
 // limits, the person's own user id, no host environment, no host home folders. Only the folders in Spec.Mounts are visible.
 //
-// Network: none by default. NetPackages and NetAgent do not give the container a network card. They give it a unix socket to a
-// small allow-list proxy that runs inside this process (see proxy.go), reached as 127.0.0.1:3128 through socat in the image.
+// Network: none by default. NetPackages and NetAgent lead to a small allow-list proxy that runs inside this process (see
+// proxy.go), reached as 127.0.0.1:3128 through socat in the image: on Linux over a unix socket, with no network card in the
+// container; on macOS the same socket, made by a relay container in a volume the box mounts, and still no network (way.go).
 // The proxy tunnels only to the listed host names on port 443, checks the TLS server name, and refuses private addresses, so
 // the container cannot reach localhost services, the LAN or any other site. npm, PyPI and crates.io take uploads, so there is
 // no tunnel to them: the proxy fetches their packages itself, GET and HEAD only (registry.go, and goproxy.go for Go). A
@@ -32,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -430,9 +432,18 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		}
 		mounts = append(mounts, Mount{Host: h, Path: m.Path, Write: m.Write})
 	}
+	// One limit for making the way out and the box: the sweep's deadlines count on it.
+	mkCtx, mkCancel := context.WithTimeout(ctx, createLimit)
+	defer mkCancel()
+	timedOut := func(err error) error {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return &core.TimeoutError{After: createLimit, Making: true}
+		}
+		return err
+	}
 	cmd := s.Cmd
-	bridgeSock := "" // set when the way out is carried over `podman exec` instead of a mounted socket (macOS)
 	network, userns := "none", userNS
+	level := "" // the SELinux level the relay of this run has, on macOS (way.go)
 	switch {
 	case s.NetOf != "":
 		// Joining another box's network needs its user namespace too, or the kernel refuses to mount /sys.
@@ -448,7 +459,7 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 		}
 		undo = append(undo, px.Close)
 		if !onMac() {
-			mounts = append(mounts, Mount{Host: px.dir, Path: "/run/hxproxy", Write: true})
+			mounts = append(mounts, Mount{Host: px.dir, Path: wayDir, Write: true})
 		}
 		for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
 			env[k] = "http://127.0.0.1:3128"
@@ -458,10 +469,19 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 			env["GOPROXY"] = goEnv
 		}
 		pointAtRegistry(env, s.Net)
-		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/hxproxy/p.sock >/dev/null 2>&1 & exec "$@"`
-		if onMac() {
-			wrap, bridgeSock = bridgeWait, filepath.Join(px.dir, "p.sock")
+		to := "UNIX-CONNECT:" + wayDir + "/p.sock"
+		if onMac() { // no network: a relay container makes the socket, in a volume this box mounts as Linux mounts its folder
+			vol, lvl, remove, err := startWay(mkCtx, name, px.port(), s.Timeout+grace)
+			if err != nil {
+				return fail(timedOut(err))
+			}
+			undo = append(undo, remove) // after the box is gone: undo runs last first
+			level = lvl
+			// Read-only: connecting to the socket needs no write, and the box can neither remove it nor fill the VM's disk.
+			mounts = append(mounts, Mount{Host: vol, Path: wayDir})
+			to += ",retry=20,interval=0.1" // the relay may not have made the socket yet
 		}
+		wrap := `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr ` + to + ` >/dev/null 2>&1 & ` + listenWait(3128, 50) + `exec "$@"`
 		cargo, err := assetPath("cargo.toml", cargoConfig)
 		if err != nil {
 			return fail(err)
@@ -505,6 +525,9 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 	if onMac() { // else podman may copy the VM's proxy settings, passwords included, into the box
 		args = append(args, "--http-proxy=false")
 	}
+	if level != "" {
+		args = append(args, "--security-opt", "label=level:"+level)
+	}
 	// Without one, the box starts in its own HOME, not in the image's folder: that one belongs to the image's user, and a
 	// person with another user id (501 on a Mac) cannot read it.
 	dir := s.Dir
@@ -529,19 +552,10 @@ func create(ctx context.Context, s Spec, rm, quiet bool) (*prepared, error) {
 	}
 	args = append(args, s.Image)
 	args = append(args, cmd...)
-	mkCtx, mkCancel := context.WithTimeout(ctx, createLimit)
-	err = makeBox(mkCtx, name, args)
-	mkCancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			err = &core.TimeoutError{After: createLimit, Making: true}
-		}
-		return fail(err)
+	if err = makeBox(mkCtx, name, args); err != nil {
+		return fail(timedOut(err))
 	}
 	runCtx, cancel := context.WithTimeout(ctx, s.Timeout)
-	if bridgeSock != "" {
-		undo = append(undo, startBridge(runCtx, name, bridgeSock)) // cleanup cancels runCtx before it waits for this
-	}
 	undo = append(undo, func() { removeContainer(name) })
 	return &prepared{name: name, cleanup: cleanup, cancel: cancel, ctx: runCtx}, nil
 }
@@ -664,6 +678,11 @@ func procID(pid int) string {
 	if onMac() {
 		return psID(pid)
 	}
+	return linuxID(pid)
+}
+
+// linuxID is a process's id as Linux names it, by /proc.
+func linuxID(pid int) string {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return ""
@@ -688,7 +707,19 @@ func ownerAlive(id string) bool {
 	if now == "" && onMac() { // ps did not answer: a process that is there is not called dead, and its box stays
 		return alive(n)
 	}
-	return now == id
+	if now == id {
+		return true
+	}
+	// A run of the tests takes the macOS paths on Linux (HEXASHIP_TEST_GOOS) and names its boxes the macOS way, by ps. A
+	// Sweep of another run on the same podman must not take the other kind's boxes for a dead owner's and remove them: on
+	// Linux, whichever way this run names them, the other form counts too.
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if onMac() {
+		return linuxID(n) == id
+	}
+	return psID(n) == id
 }
 
 // Clear removes every box that mounts dir (a job's folder), live or not, and returns once they are gone. Call it before host code
@@ -712,4 +743,11 @@ func Clear(ctx context.Context, dir string) error {
 // Mounting lists the boxes, running or not, that mount dir.
 func Mounting(ctx context.Context, dir string) (string, error) {
 	return podman(ctx, "ps", "-a", "-q", "--filter", "label="+labelMount+mountHash(dir)+"=1")
+}
+
+// listenWait is shell that waits up to tries tenths of a second for a program of this box to listen on 127.0.0.1:port,
+// so the command that follows does not ask before the in-box socat is ready. It reads /proc/net/tcp, which makes no
+// connection of its own. Not listening in time is not an error: the command runs, and fails as it would have.
+func listenWait(port, tries int) string {
+	return fmt.Sprintf(`i=0; while [ $i -lt %d ] && ! grep -q ' 0100007F:%04X 00000000:0000 0A ' /proc/net/tcp 2>/dev/null; do sleep 0.1; i=$((i+1)); done; `, tries, port)
 }

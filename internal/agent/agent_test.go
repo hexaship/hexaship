@@ -16,7 +16,6 @@ import (
 
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
-	"github.com/hexaship/hexaship/internal/relay"
 	"github.com/hexaship/hexaship/internal/runtimes"
 )
 
@@ -89,6 +88,8 @@ func newEnv(t *testing.T, startOut, startErr string, code int) *env {
 	write(t, bin+"/podman", fmt.Sprintf(`#!/bin/sh
 R=%s
 case "$1" in
+network) for a in "$@"; do n=$a; done; [ "$2" != create ] || echo $n > $R/net; [ "$2" != inspect ] || echo 10.89.0.0/24;;
+inspect) echo "{\"$(cat $R/net)\":{\"IPAddress\":\"10.89.0.2\"}}";;
 create) printf '%%s\n' "$@" > $R/create.args; rm -f $R/outsrc
   for a in "$@"; do case "$a" in *destination=/hx-out*) s=${a#*source=}; echo ${s%%%%,*} > $R/outsrc;; esac; done
   e=; for a in "$@"; do [ "$e" = 1 ] && cp "$a" $R/env; e=; [ "$a" = --env-file ] && e=1; done;;
@@ -130,6 +131,14 @@ func (e *env) createArgs(t *testing.T) string {
 		t.Fatal("podman create was never called")
 	}
 	return string(b)
+}
+
+// standIn fails unless the box was given, as name, a stand-in login for the relay.
+func (e *env) standIn(t *testing.T, name string) {
+	t.Helper()
+	if b, _ := os.ReadFile(e.rec + "/env"); !strings.Contains(string(b), "\n"+name+"=hexaship-relay-") {
+		t.Errorf("the box has no stand-in login in %s", name)
+	}
 }
 
 // noLogin fails when any login reached the box: its environment, its command line or a mounted login file.
@@ -190,7 +199,8 @@ func TestClaudeRunAndLogin(t *testing.T) {
 	if b, _ := os.ReadFile(e.rec + "/stdin"); !strings.HasPrefix(string(b), "hello there") {
 		t.Errorf("stdin %q", b)
 	}
-	e.noLogin(t, "ANTHROPIC_BASE_URL=http://127.0.0.1:3128/anthropic", "CLAUDE_CODE_OAUTH_TOKEN="+relay.Placeholder)
+	e.noLogin(t, "ANTHROPIC_BASE_URL=http://127.0.0.1:3128/anthropic")
+	e.standIn(t, "CLAUDE_CODE_OAUTH_TOKEN")
 	if env, _ := os.ReadFile(e.rec + "/env"); strings.Contains(string(env)+e.createArgs(t), testToken) {
 		t.Error("the box was given the claude token")
 	}
@@ -349,7 +359,8 @@ func TestCodexRunAndErrors(t *testing.T) {
 	if !strings.Contains(args, `base_url="http://127.0.0.1:3128/codex"`) {
 		t.Errorf("codex is not pointed at the relay:\n%s", args)
 	}
-	e.noLogin(t, "HEXASHIP_RELAY_KEY="+relay.Placeholder)
+	e.noLogin(t)
+	e.standIn(t, "HEXASHIP_RELAY_KEY")
 	for i, c := range []struct {
 		out  string
 		want error

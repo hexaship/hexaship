@@ -3,13 +3,16 @@
 // type or content block type is refused, so a tool version that sends something new fails here until it is looked at. Other fields
 // inside an item or block are not listed one by one; the ones known to reach elsewhere are refused.
 //
-// The login stays on the host for both tools: the box has a placeholder, the relay drops whatever login header the box sent and
-// puts the real one on, only on a call it let through. The login is never logged, written to disk or shown in a refusal.
+// The login stays on the host for both tools: the box has a stand-in made for that run, the relay refuses a call without it,
+// drops it and puts the real login on, only on a call it let through. The login is never logged, written to disk or shown in a refusal.
 package relay
 
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,8 +30,10 @@ type Login struct {
 	Account string // ChatGPT account id
 }
 
-// Placeholder is the login a box is given. It opens nothing.
-const Placeholder = "hexaship-relay-placeholder"
+// keyPrefix begins the stand-in login a box is given. The rest is made at random for one run: it opens the relay of that run
+// and nothing at the provider. On macOS the relay is behind a port on loopback, which any program there can connect to, so a
+// call without it is refused.
+const keyPrefix = "hexaship-relay-"
 
 // The relay runs outside the box's memory limit, so what a box can make it hold is bounded: a body is at most maxBody, a box
 // has at most maxCalls running, and a body is read into a tree only after its values are counted, a few at a time.
@@ -83,6 +88,7 @@ type Relay struct {
 	p     provider
 	login func() (Login, error)
 	calls chan struct{}
+	key   string
 
 	// Transport is only changed by tests.
 	Transport http.RoundTripper
@@ -98,8 +104,14 @@ func New(tool string, login func() (Login, error)) (*Relay, error) {
 	if login == nil {
 		return nil, errors.New("relay: no login")
 	}
-	return &Relay{tool: tool, p: p, login: login, calls: make(chan struct{}, maxCalls), Transport: http.DefaultTransport}, nil
+	b := make([]byte, 16)
+	rand.Read(b)
+	return &Relay{tool: tool, p: p, login: login, calls: make(chan struct{}, maxCalls), key: keyPrefix + hex.EncodeToString(b),
+		Transport: http.DefaultTransport}, nil
 }
+
+// Key is the stand-in login the tool in the box sends with each call.
+func (r *Relay) Key() string { return r.key }
 
 // BaseURL is what the tool in the box is pointed at, given the address the box reaches the relay on.
 func (r *Relay) BaseURL(addr string) string { return "http://" + addr + r.p.prefix }
@@ -119,6 +131,9 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	path, ok := strings.CutPrefix(req.URL.EscapedPath(), r.p.prefix)
 	queries, known := r.p.paths[path]
 	switch {
+	case subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte("Bearer "+r.key)) != 1:
+		r.refuse(w, http.StatusUnauthorized, "not this run's box")
+		return
 	case !ok || !known:
 		r.refuse(w, http.StatusForbidden, req.Method+" "+req.URL.EscapedPath()+" is not a model call")
 		return
@@ -180,7 +195,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		out.Header.Set("Anthropic-Beta", keepBetas(b))
 	}
 	out.Header.Set("Content-Type", "application/json")     // what was checked, whatever the box called it
-	out.Header.Set("Authorization", "Bearer "+login.Token) // the box's placeholder, or anything else it sent, never goes on
+	out.Header.Set("Authorization", "Bearer "+login.Token) // the box's stand-in never goes on
 	if login.Account != "" {
 		out.Header.Set("ChatGPT-Account-Id", login.Account)
 	}

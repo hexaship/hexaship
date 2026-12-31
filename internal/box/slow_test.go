@@ -130,7 +130,10 @@ func TestSweepOfPrivateFolders(t *testing.T) {
 		return d
 	}
 	const day = 24 * time.Hour
-	stays := map[string]time.Duration{px.dir: 13 * day, envDir: createLimit}
+	stays := map[string]time.Duration{envDir: createLimit}
+	if px.dir != "" { // on macOS the proxy has a port and no folder
+		stays[px.dir] = 13 * day
+	}
 	goes := map[string]time.Duration{
 		mk(Owned(proxyPrefix) + "old"):  15 * day,
 		mk(Owned(envPrefix) + "old"):    createLimit + 6*time.Minute,
@@ -178,8 +181,7 @@ func useShortTemp(t *testing.T) string {
 // A socket's path has a small limit, so under a long TMPDIR the proxy goes to a short folder, and cleanup finds it there.
 func TestProxyUnderALongTempFolder(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		// The Mac's 104-byte room is checked by the darwin pass above and by TestMacOwnerID.
-		t.Skip("this test pretends to be Linux, which names the owner from /proc, and a Mac has no /proc")
+		t.Skip("this test pretends to be Linux, which names the owner from /proc, and a Mac has no /proc or proxy socket")
 	}
 	long := filepath.Join(shortDir(t), strings.Repeat("x", 100))
 	if err := os.Mkdir(long, 0o700); err != nil {
@@ -189,13 +191,10 @@ func TestProxyUnderALongTempFolder(t *testing.T) {
 	short := useShortTemp(t)
 	fakePodman(t, `echo "[]"`)
 
-	for _, system := range []string{"linux", "darwin"} {
-		as(t, system)
-		if got := proxyBase(); got != short {
-			t.Fatalf("%s: %s", system, got)
-		}
-	}
 	as(t, "linux")
+	if got := proxyBase(); got != short {
+		t.Fatal(got)
+	}
 	ownName()
 	px, err := startProxy(nil, nil, nil, nil)
 	if err != nil {

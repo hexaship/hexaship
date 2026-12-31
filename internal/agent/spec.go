@@ -340,9 +340,9 @@ func newSpec(ctx context.Context, o opts) (*prep, error) {
 		Mounts: []box.Mount{{Host: dir, Path: dir, Write: !o.readOnly}, {Host: sess, Path: boxHome + "/." + o.tool, Write: true}},
 	}
 	if o.tool == "claude" {
-		spec.Env["ANTHROPIC_BASE_URL"], spec.Env["CLAUDE_CODE_OAUTH_TOKEN"] = rl.BaseURL(box.RelayAddr), relay.Placeholder
+		spec.Env["ANTHROPIC_BASE_URL"], spec.Env["CLAUDE_CODE_OAUTH_TOKEN"] = rl.BaseURL(box.RelayAddr), rl.Key()
 	} else {
-		spec.Env[codexKeyEnv] = relay.Placeholder
+		spec.Env[codexKeyEnv] = rl.Key()
 	}
 	src, err := findGit(dir)
 	if err != nil {

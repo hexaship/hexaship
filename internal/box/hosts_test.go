@@ -253,13 +253,24 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 		args, _ := os.ReadFile(log)
-		m := regexp.MustCompile(`source=([^,]+),destination=/run/hxproxy`).FindSubmatch(args)
-		if m == nil {
-			done()
-			t.Skip("this system carries the way out without a mounted socket")
+		network, address := "unix", ""
+		if onMac() { // the relay container is not made by the fake: its target is the proxy's port on this computer
+			m := regexp.MustCompile(`TCP:host\.containers\.internal:(\d+)`).FindSubmatch(args)
+			if m == nil {
+				done()
+				t.Fatalf("no relay to the proxy in the calls:\n%s", args)
+			}
+			network, address = "tcp", "127.0.0.1:"+string(m[1])
+		} else {
+			m := regexp.MustCompile(`source=([^,]+),destination=/run/hxproxy`).FindSubmatch(args)
+			if m == nil {
+				done()
+				t.Fatalf("no proxy folder mounted in the arguments:\n%s", args)
+			}
+			address = filepath.Join(string(m[1]), "p.sock")
 		}
 		client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(string(m[1]), "p.sock"))
+			return (&net.Dialer{}).DialContext(ctx, network, address)
 		}}}
 		res, err := client.Get("http://" + RelayAddr + "/_host/files.acme.dev/a")
 		if err != nil {

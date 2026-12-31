@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 (unreleased)
+
+### Fixed
+
+- Every package and agent box now waits until its in-box proxy connector listens before it runs its command. A first fetch could ask a moment too early and see a connection closed, on Linux too.
+- **Mac:** a box's way out is now a unix socket made by a small relay container in a Podman volume for that run, which forwards it to Hexaship's proxy on the Mac's loopback. The box mounts the volume where Linux mounts its socket and has no network at all, as on Linux. This replaces the bridge over `podman exec`, which could drop large parallel downloads. Tested on Linux with `HEXASHIP_TEST_GOOS=darwin`; it waits for a real Apple silicon Mac (docs/macos.md).
+- **Model calls need a login stand-in made for each run, on Linux too.** A box gets a random stand-in instead of a fixed placeholder, and the model relay refuses any call that does not carry it, so another program that reaches the proxy's port cannot spend your AI allowance.
+
 ## 0.1.2
 
 For Linux (amd64, arm64) and Mac (Apple silicon). Released through the release gate (docs/releasing.md); its report for this commit is attached to the release.

@@ -37,7 +37,7 @@ Every agent, build and test runs in a rootless podman container. It gets no home
 
 An agent working in the job folder can also read the job's git objects. These are only the history of GitHub's main branch, as your checkout last fetched it or as it is on GitHub now, and the job's own commits. Your unpushed branches, stashes and local commits are not copied into the job, so they are not readable by the agent. Anything already pushed to main is. The one exception is a folder that is not a checkout of a GitHub repo: there the first settings proposal reads the files committed at your current HEAD, and only if that commit is already on a remote of yours; otherwise it is refused.
 
-**Logins.** No agent box holds a login. A Claude box has a placeholder where the token would be, and a Codex box has a placeholder too: the relay on your computer adds the real Claude token or Codex login to each model call it lets through. Code in a box cannot read them, but it can spend your AI allowance while the box runs.
+**Logins.** No agent box holds a login. A Claude box has a random stand-in made for that run where the token would be, and a Codex box has one too, and the relay refuses a call without it: the relay on your computer adds the real Claude token or Codex login to each model call it lets through. Code in a box cannot read them, but it can spend your AI allowance while the box runs.
 
 **Network.**
 

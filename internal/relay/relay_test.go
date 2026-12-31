@@ -50,7 +50,7 @@ func fixture(t *testing.T, tool string) (*Relay, *[]*http.Request, *[]string) {
 func send(r *Relay, method, target, body string, hdr ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/", strings.NewReader(body))
 	req.URL.Path, req.URL.RawQuery, _ = strings.Cut(target, "?")
-	req.Header.Set("Authorization", "Bearer "+Placeholder)
+	req.Header.Set("Authorization", "Bearer "+r.Key())
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -230,11 +230,11 @@ func TestTheLoginIsNeverShownOrLogged(t *testing.T) {
 	}
 }
 
-// Whatever login header a claude box sends, its own token or another's, only the host's goes on; with no login on the host the
+// A claude box's call goes on with the host's login only, and no other key it sends; with no login on the host the
 // call stops at the relay, and the token never comes back in an answer.
 func TestClaudeGetsTheHostsTokenOnly(t *testing.T) {
 	r, seen, _ := fixture(t, "claude")
-	w := send(r, "POST", "/anthropic/v1/messages", `{"model":"m","messages":[]}`, "authorization", "Bearer sk-ant-oat01-someone-elses", "x-api-key", "sk-ant-api03-k")
+	w := send(r, "POST", "/anthropic/v1/messages", `{"model":"m","messages":[]}`, "x-api-key", "sk-ant-api03-k")
 	if w.Code != 200 || len(*seen) != 1 || (*seen)[0].Header.Get("Authorization") != "Bearer "+realToken || (*seen)[0].Header.Get("X-Api-Key") != "" {
 		t.Fatalf("%d %v", w.Code, *seen)
 	}
@@ -257,5 +257,19 @@ func TestClaudeGetsTheHostsTokenOnly(t *testing.T) {
 	}
 	if _, err := New("claude", nil); err == nil {
 		t.Error("a relay with no login was made")
+	}
+}
+
+// On macOS any program there can reach the relay's port: only a call with this run's stand-in login gets the person's.
+func TestRelayRefusesACallWithoutThisRunsKey(t *testing.T) {
+	r, _, _ := fixture(t, "claude")
+	other, _, _ := fixture(t, "claude")
+	for _, auth := range []string{"", "Bearer ", "Bearer hexaship-relay-placeholder", "Bearer " + other.Key(), r.Key()} {
+		if w := send(r, "POST", "/anthropic/v1/messages", `{"model":"m","messages":[]}`, "Authorization", auth); w.Code != http.StatusUnauthorized {
+			t.Errorf("%q: %d", auth, w.Code)
+		}
+	}
+	if w := send(r, "POST", "/anthropic/v1/messages", `{"model":"m","messages":[]}`); w.Code != http.StatusOK {
+		t.Errorf("this run's box: %d %s", w.Code, w.Body)
 	}
 }

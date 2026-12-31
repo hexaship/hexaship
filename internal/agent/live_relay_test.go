@@ -12,14 +12,13 @@ import (
 
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
-	"github.com/hexaship/hexaship/internal/relay"
 )
 
 // Script for a box: what code in it gets when it tries to use the person's AI account for anything but a model call.
 const probe = `
 import os, json, urllib.request as u, urllib.error
 def call(name, url, body=None, method=None):
-    req = u.Request(url, data=body, method=method, headers={"Authorization": "Bearer " + "none", "Content-Type": "application/json", "anthropic-version": "2023-06-01"})
+    req = u.Request(url, data=body, method=method, headers={"Authorization": "Bearer " + (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("HEXASHIP_RELAY_KEY", "")), "Content-Type": "application/json", "anthropic-version": "2023-06-01"})
     try:
         r = u.urlopen(req, timeout=30); print(name, "STATUS", r.status)
     except urllib.error.HTTPError as e:
@@ -96,7 +95,7 @@ func TestLiveRelayRefusesEverythingElse(t *testing.T) {
 		if strings.Contains(out.String(), token) {
 			t.Errorf("%s box has the claude token", tool)
 		}
-		if tool == "claude" && !strings.Contains(rest, "CLAUDE_CODE_OAUTH_TOKEN="+relay.Placeholder+"\n") {
+		if tool == "claude" && !strings.Contains(rest, "CLAUDE_CODE_OAUTH_TOKEN=hexaship-relay-") {
 			t.Errorf("claude box lacks the placeholder")
 		}
 		n := 0
