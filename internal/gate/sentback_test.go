@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -112,5 +113,40 @@ func TestOnlyAMigrateCommandAsksForTheMainBranch(t *testing.T) {
 	}
 	if s.wantsMain(t.TempDir()) {
 		t.Error("no profile, no main branch")
+	}
+}
+
+// The check of a profile with a migrate command is given the main branch the change was merged into, as a plain export the host
+// made and removes; one without gets nothing.
+func TestTheCheckGetsTheMainBranchOnlyForMigrations(t *testing.T) {
+	for _, c := range []struct{ name, profile, wantMain string }{
+		{"with migrate", `{"test":"t","migrate":"m"}`, "page.txt"},
+		{"without migrate", `{"test":"t"}`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, "a new line")
+			write(t, f.checks+"/profile.json", c.profile)
+			write(t, f.checks+"/check.sh", "#!/bin/sh\ndir=$(dirname \"$0\")\n"+
+				`echo "main=$HEXASHIP_CHECK_MAIN" >> "$dir/check.main"; [ -z "$HEXASHIP_CHECK_MAIN" ] || ls "$HEXASHIP_CHECK_MAIN" >> "$dir/check.main"`+"\n"+
+				`echo '{"passed":1,"failed":0,"not_tested":0,"head":"'$HEXASHIP_CHECK_HEAD'"}' > "$dir/result.json"`+"\n")
+			os.Chmod(f.checks+"/check.sh", 0o755)
+			if res, err := f.run(); err != nil || !res.Passed {
+				t.Fatalf("%+v %v", res, err)
+			}
+			got := read(f.checks + "/check.main")
+			if c.wantMain == "" {
+				if got != "main=\n" {
+					t.Fatalf("%q", got)
+				}
+				return
+			}
+			dir, rest, _ := strings.Cut(strings.TrimPrefix(got, "main="), "\n")
+			if dir == "" || !strings.Contains(rest, c.wantMain) {
+				t.Fatalf("%q", got)
+			}
+			if _, err := os.Stat(dir); err == nil {
+				t.Errorf("%s is still there", dir)
+			}
+		})
 	}
 }

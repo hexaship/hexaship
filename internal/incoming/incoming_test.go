@@ -115,9 +115,14 @@ type tester struct {
 	profiles         []core.Profile
 	lines            []string // when set, what the test prints instead of PASS  tests
 	needs            []core.Needs
+	mains            []string // the main branch folder each test was given, "" when none
+	mainSeen         []bool   // whether it was there, with the main branch's files, while the test ran
 }
 
-func (t *tester) Test(ctx context.Context, _, _, _, _ string, p core.Profile, n core.Needs) ([]string, bool, bool) {
+func (t *tester) Test(ctx context.Context, _, _, _, main string, p core.Profile, n core.Needs) ([]string, bool, bool) {
+	t.mains = append(t.mains, main)
+	_, err := os.Stat(filepath.Join(main, "CLAUDE.md"))
+	t.mainSeen = append(t.mainSeen, main != "" && err == nil)
 	t.needs = append(t.needs, n)
 	t.calls++
 	t.profiles = append(t.profiles, p)
@@ -662,5 +667,29 @@ func TestApprovalThatLandsAfterALookIsNotForgotten(t *testing.T) {
 	taken, _, err := r.w.Withdraw(ctx, "o/n", "stopped")
 	if err != nil || taken != 1 || len(r.gh.dismissed) != 1 {
 		t.Fatal(taken, r.gh.dismissed, err)
+	}
+}
+
+// The main branch's files go to the check only when the settings have a migrate command, and are removed with the rest.
+func TestTheMainBranchReachesTheCheckOnlyForMigrations(t *testing.T) {
+	for _, c := range []struct {
+		name, profile string
+		given         bool
+	}{
+		{"with migrate", `{"test":"go test","migrate":"m"}`, true},
+		{"without migrate", `{"test":"go test"}`, false},
+	} {
+		r := newRig(t)
+		r.src.ch.Profile = []byte(c.profile)
+		r.open(1, "ann")
+		r.once()
+		if len(r.tester.mains) != 1 || (r.tester.mains[0] != "") != c.given || r.tester.mainSeen[0] != c.given {
+			t.Errorf("%s: %q %v", c.name, r.tester.mains, r.tester.mainSeen)
+		}
+		if c.given {
+			if _, err := os.Stat(r.tester.mains[0]); err == nil {
+				t.Errorf("%s: %s is still there", c.name, r.tester.mains[0])
+			}
+		}
 	}
 }
