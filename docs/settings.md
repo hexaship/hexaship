@@ -7,6 +7,7 @@
   "jobs": { "max_running": 2 },
   "box": { "cpus": 2, "memory_mb": 4096, "timeout_minutes": 15 },
   "check": { "memory_mb": 0 },
+  "watch": { "minutes": 30, "health": { "owner/repo": "https://app.example.com/health" } },
   "roles": {
     "planner":  { "tool": "claude", "model": "claude-sonnet-5-5" },
     "builder":  { "tool": "claude", "model": "claude-sonnet-5-5" },
@@ -27,6 +28,8 @@
 | `models.claude`, `models.codex` | the tool's own | a model name | The model each tool is asked for when no role names one (from before roles) |
 | `github.login` | none: Hexaship asks you to choose | `own` or `app` | Which GitHub login Hexaship writes with; set by `hexaship init --github own` or `--github app` ([two logins](../ARCHITECTURE.md#two-github-logins)) |
 | `memory` | on, `home` | `{"off": true, "where": "home"\|"repo", "repos": {"owner/repo": {"on": false, "where": "repo"}}}` | The [notes Hexaship keeps](memory.md) for each project; set by `hexaship memory` |
+| `watch.minutes` | 30 | 0 to 240; 0 switches it off | How long [main is watched after a merge](#watch-after-a-merge); also `hexaship settings merge-watch <minutes>\|off` |
+| `watch.health` | none | `{"owner/repo": "https://..."}`, http or https, no user name or password in the address | A repo's health URL, asked during that watch; `hexaship settings health-url <owner/repo> <url>\|off` |
 | `approve_for_me` | off | `{"on": true, "said": "<your words>", "date": "<RFC 3339>"}` | [Approve for me](#approve-for-me); set by `hexaship settings approve-for-me on`, not by hand |
 
 The Settings page of `hexaship dashboard` edits these, with the same ranges, and keeps every other key in the file. It can also
@@ -223,3 +226,22 @@ Know the limit: what a change touches is told from file names, the plan and the 
 What your own yes does then is unchanged: with the Hexaship App it posts your review and merges; with your own login someone else has to approve on GitHub first.
 
 **Your yes is always posted by your own gh login, with the App too.** Your review, the merge, taking an approval back, and the ticket and plan calls run from your gh folder (`GH_CONFIG_DIR`, else `$XDG_CONFIG_HOME/gh`, else `~/.config/gh`) on github.com. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_HOST` in the environment are not used for them, and `hexaship doctor` checks the same way. If you only had a token exported and no `gh auth login`, run `gh auth login`. If an earlier version posted an approval under a bot's token, GitHub shows it as the bot's, so it no longer counts as yours: approve again, or let Hexaship do it, from your own login. With the App, a merge now also waits for GitHub to show the pull request approved, or for the repo's rules to be known to ask for no review. GitHub shows branch protection to admins only: when the rules cannot be read and your login is surely not an admin of the repo, GitHub itself decides.
+
+## Watch after a merge
+
+Merging is not the end of it: main's CI can go red, a deploy can fail, an app can stop answering. For `watch.minutes` (30 by default) after a merge Hexaship made, it follows what happens to the merge commit and tells you if something goes wrong. It covers the merges Hexaship makes: your yes in `hexaship approve` or the dashboard, and [Approve for me](#approve-for-me). A pull request someone else merged, or one you merged on GitHub yourself, is not watched; that is a follow-up.
+
+Every 30 seconds it reads, for the merge commit only and only with `GET` through `gh api`:
+
+- check runs and GitHub Actions workflow runs (a deploy workflow shows up as one, by its name),
+- deployments and the latest status of each (environment, state, log link),
+- commit statuses, which many deploy services report,
+- and, when the repo has a health URL, that address.
+
+It never re-runs, reverts, pushes or posts anything. Something still running is fine during the window; at the end it is reported as "was still running when the watch ended", not as green. A source GitHub will not show (a login that cannot read deployments, say) is reported as "could not be read", also not green.
+
+**The health URL** is asked from your computer, by Hexaship itself (not by an agent, a build or a test), with one plain `GET`: only `http` or `https`, no cookies, no credentials, a redirect is an answer and is not followed, a few seconds to answer, and the body of the answer is never read or kept, only the status and a few words. 2xx and 3xx count as answering. It stops answering when two probes in a row fail. Without a health URL only CI and deploys are watched, and the result says so. The address is yours and in `config.json`: no change and no repo can set it.
+
+**What you see.** All green for the whole window: the job's page and `hexaship show` say "Watched 30 minutes, all green." Something red: within one read (about 30 seconds) the job is in `hexaship inbox` and at the top of the dashboard's Waiting list, with what failed, its link and the last health answer. It stays there, though merged, until you run `hexaship dismiss <id>` or press Dismiss. A new red thing brings it back. The same goes for a watch that ends with something still running or unreadable.
+
+**Restarts.** The window, the merge commit and what was last seen are saved with the job. The job's own background process does the watching; if it is stopped or the computer restarts, `hexaship watch`, the dashboard and `hexaship resume <id>` start it again while the window is open, and only one process can hold a job, so there are never two watchers. A watch found after its window ended writes "The watch ended while Hexaship was not running; last seen: ...". The stop switch (`hexaship stop --all`) pauses the watch too.

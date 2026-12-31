@@ -19,8 +19,9 @@
 | `roadmap` | a goal as milestones and tickets: the saved draft, and publishing exactly that after a yes | publish without a yes |
 | `repocheck` | what keeps a repo's changes from being proven: measured on the host from the default branch and GitHub, by its own reads and by the pinned OpenSSF Scorecard binary (run on the host, not in a box, with your full `gh` sign-in token: see rule 3), explained by one read-only agent. Also the test drive (`try`): package `check` once on the default branch, held the same way | write to the repo or GitHub; read a pull request or a job's copy; let the agent change a finding or add one without a file and line |
 | `gate` | updates from main, review, checks, fixes, push and pull request | push a version that did not pass all of them |
-| `github` | `gh` calls, and which GitHub login Hexaship writes with | print or log a token or key |
-| `engine` | the job state machine | print |
+| `github` | `gh` calls, and which GitHub login Hexaship writes with; after a merge, read-only `GET`s of where the merge commit's checks, workflow runs, deployments and statuses stand | print or log a token or key; write anything in the watch's reads |
+| `health` | one `GET` to the person's health URL for the watch after a merge: http or https, no cookies or credentials, no redirect followed, status and a few words | read or keep the body; follow a redirect; send anything of the job or the person |
+| `engine` | the job state machine, and the watch of main that goes on after a merge it made (`mergewatch.go`) | print; change anything on GitHub from the watch |
 | `cli` | commands, plain text and `--json` | hold rules |
 | `incoming` | other people's pull requests: test, verdict, approve when switched on | merge; run git on anything a box could write |
 | `risk` | which changes only the person may decide on | let a rule take a built-in one away |

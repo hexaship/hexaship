@@ -12,6 +12,8 @@
 - **Database migrations on a fresh database.** With a `migrate` command (and a `rollback`) in the check settings, a change is checked against a throwaway Postgres inside the check box: main's migrations, the change's on top, the change's again (it must change nothing), a rollback and migrate again (the same schema must come back), then main's tests on the migrated database. Each step is a line of the receipt; with no migrate command the receipt says migrations were not checked. For plain SQL (`*.up.sql` and `*.down.sql`), `hexaship init` proposes the commands. Prisma is next (docs/settings.md, "Database migrations").
 - **Check everything merged since a date.** `hexaship check --since 2026-12-01` checks all of it as one change and prints one receipt: the pull requests covered, what passed, what failed, what was not checked and the risk. It merges, pushes and posts nothing.
 
+- **Watch main after a merge.** For 30 minutes after a merge Hexaship made, it reads main's CI runs, deploy workflows, deployments and commit statuses for the merge commit, and asks a health URL you set per repo. All green: the job says "Watched 30 minutes, all green." Something red, still running or unreadable: the job stays in `hexaship inbox` with what it found and a link, until `hexaship dismiss <id>`. Read-only, and it survives a restart. `hexaship settings merge-watch` and `health-url`, or the dashboard. A pull request someone else merges is not watched yet.
+
 ### Fixed
 
 - In a monorepo, `hexaship init` no longer proposes a build or tests for one app only: a pull request that changes another package is built and tested too. The packages are listed with the proposal.
