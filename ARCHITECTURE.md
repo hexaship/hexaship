@@ -12,7 +12,7 @@
 | `relay` | the way out of an agent box to its AI provider | forward anything but a model call; log a token |
 | `plan` | prompts for plan, checks and profile | run code |
 | `learn` | what a repo's committed files say about installing, building and testing it: workflows (the one reader of them, also for `repocheck`), lockfile, workspace settings | run anything; take a command from a change (it reads the default branch) |
-| `check` | builds, starts and uses the app in a browser; runs repo tests | pass when something was not tested |
+| `check` | builds, starts and uses the app in a browser; runs repo tests; with a `migrate` command, the migrations on a throwaway Postgres in the check's own box (pinned, hash-checked packages through the package route) | pass when something was not tested |
 | `explain` | why a box failed, in plain words with the next step, from what Hexaship knows itself | pass on anything a command printed as advice; guess a cause |
 | `boxsize` | how much memory the build and test box of a repository gets | read the change; propose less than 4 GB, or above 4 GB leave less than 1 GB of what is free |
 | `runtimes` | the Node a repository's default branch asks for: reading it, and the pinned downloads | read the change or a job's copy; unpack a download whose sha256 is not the pinned one |

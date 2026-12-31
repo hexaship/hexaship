@@ -60,6 +60,34 @@ What `init` proposes comes from your CI workflows first ([how](quickstart.md#3-c
 
 `hexaship doctor` shows which is in use: `main`, or `local: <path>`. `hexaship status` says when a file is saved on this computer for the repo you are in.
 
+## Database migrations
+
+A pull request that changes the database schema is checked on a fresh database when `.hexaship.json` has a `migrate` command:
+
+```json
+{ "build": "npm ci", "test": "npm test", "migrate": "npx prisma migrate deploy", "rollback": "./scripts/rollback-last" }
+```
+
+`migrate` applies the repo's migrations to an empty Postgres; run again it must do nothing. `rollback` undoes the latest one. Both run from the repo root, after the build, and see only the throwaway database: `DATABASE_URL` and `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` (a value of your own `env` with one of those names is replaced). `psql` and `pg_dump` are on the `PATH`.
+
+The check runs these steps in one box, and each is a line of the receipt with its command, and the end of the output when it failed:
+
+1. main's build (when there is one), then main's `migrate` on the empty database, in a copy of the main branch;
+2. the change's `migrate` on top of main's;
+3. the change's `migrate` again: it must succeed and leave the schema exactly as it was (`pg_dump --schema-only` before and after);
+4. `rollback` once, then `migrate` again: both must succeed and give the same schema as step 2 left;
+5. main's `test` command (the one in these settings, run in main's copy) against the migrated database, so a change that breaks code already on main fails.
+
+The first step that does not pass ends the run and the steps behind it are one NOT TESTED line. With no `rollback`, step 4 is a NOT TESTED line, "the settings name no rollback command": not tested counts as failed. With no `migrate`, none of this runs and the receipt lists "database migrations: the check settings name no migrate command" under Not checked; the repo is not held up. If the main branch could not be copied for the check, the migrations are NOT TESTED too.
+
+**Where the database runs.** Not in a second box and not in a new image: Postgres 16 runs inside the migrations step's own box, listening on that box's loopback only (the database has no password; nothing outside the box can reach it). Hexaship gets the Postgres programs through the box's package route as the PyPI wheel `pixeltable-pgserver` 0.7.2 (PostgreSQL 16.15), installed with `pip --require-hashes` against sha256 values that are part of Hexaship, so a repository cannot choose what runs. It takes about 20 seconds more than a check without migrations. The database is gone when the box goes: every check starts empty, and none of your real databases or credentials are involved.
+
+**Plain SQL.** For files named `<version>_<name>.up.sql` and `<version>_<name>.down.sql` in one folder (the golang-migrate naming), `hexaship init` proposes `hexaship-sql migrate <folder>` and `hexaship-sql rollback <folder>`. `hexaship-sql` is a small shell script Hexaship puts in the migrations box: it applies the `.up.sql` files not yet recorded in the table `schema_migrations`, in name order, each in one transaction with its record, and `rollback` undoes the latest recorded one with its `.down.sql`. It exists only in that box, so run your own tool by hand, not this one. If a `.up.sql` has no `.down.sql`, only `migrate` is proposed.
+
+**Other tools** work when you write the commands (Prisma's `prisma migrate deploy` for `migrate`, for example); `init` does not propose them yet. A tool that needs a package from a host Hexaship does not fetch from is stopped like any build: see [Package installs in a box](#package-installs-in-a-box).
+
+The repo's ordinary `test` step still runs in a box with no database. Tests that need one fail there; make them skip when `DATABASE_URL` is unset, as the `test` of the example above would.
+
 ## The Node version
 
 The box image holds Node 22.23.3. A repository can ask for another one. Hexaship reads it from your **main branch**, never from the change: `.nvmrc`, else `.node-version`, else `engines.node` in `package.json`.
