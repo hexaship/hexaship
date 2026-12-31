@@ -1,0 +1,2 @@
+[{"id":301,"state":"failure","description":"Build failed: exit 2\u001b[31m","environment":"production","target_url":"https://deploys.example.test/d/11","log_url":"https://deploys.example.test/d/11/log","environment_url":"https://app.example.test","created_at":"2026-12-31T10:03:00Z"},
+ {"id":300,"state":"in_progress","description":"Building","environment":"production","log_url":"https://deploys.example.test/d/11/log","created_at":"2026-12-31T10:01:00Z"}]

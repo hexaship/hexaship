@@ -98,6 +98,7 @@ type Job struct {
 	Findings  []Finding // still open or accepted, shown to the person
 	Created   time.Time
 	Updated   time.Time
+	Watch     *MergeWatch // set when Hexaship merged the pull request: the follow-up of main's CI, deploys and health
 
 	// Set only on the copy handed to the planner when a retry's note is to rewrite the browser checks (never stored): the
 	// person's note, and the checks as they stand. Empty on a first planning.
@@ -461,6 +462,12 @@ type GitHub interface {
 	RequiredChecks(ctx context.Context, remote, branch string) ([]string, bool)
 	// FailedCheckText is what the failed check name said on head (its summary, the error part of its log). Untrusted text.
 	FailedCheckText(ctx context.Context, remote, head, name string) (string, error)
+	// MergeCommit is the commit a merged pull request made on its base branch, read from GitHub after the merge.
+	MergeCommit(ctx context.Context, remote string, n int) (string, error)
+	// CommitState reads, and only reads, where everything GitHub runs for the commit sha stands: check runs, GitHub Actions
+	// workflow runs, deployments with their latest status, and commit statuses. A source GitHub would not show comes back as one
+	// Seen in state SeenUnread; the error is for when nothing could be read.
+	CommitState(ctx context.Context, remote, sha string) ([]Seen, error)
 }
 
 // NotARepo is what a command says when it is run outside a repo Hexaship can reach: where to run it, and the checkout setup

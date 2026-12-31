@@ -605,6 +605,41 @@ type GitHub struct {
 	FailedNames []string          // with NotPassing and Failed: the names that failed (default "test")
 	CheckText   map[string]string // what each failed check said (FailedCheckText)
 	OnCheckText func()            // runs inside FailedCheckText
+
+	// After a merge: the commit it made (default MergeSHAOf the head), and what main's CI and deploys say at each read. Landed is
+	// asked with the number of the read, from 1; with none, every read is green.
+	MergeSHA       string
+	MergeCommitErr error
+	Landed         func(call int) ([]core.Seen, error)
+	LandedCalls    int
+	LandedSHAs     []string
+}
+
+// MergeSHAOf is the merge commit the fake makes for a pull request head.
+func MergeSHAOf(head string) string { return fmt.Sprintf("%040x", []byte("merge-of-"+head)) }
+
+func (g *GitHub) MergeCommit(context.Context, string, int) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.MergeCommitErr != nil {
+		return "", g.MergeCommitErr
+	}
+	if g.MergeSHA != "" {
+		return g.MergeSHA, nil
+	}
+	return MergeSHAOf(g.Head), nil
+}
+
+func (g *GitHub) CommitState(_ context.Context, _, sha string) ([]core.Seen, error) {
+	g.mu.Lock()
+	g.LandedCalls++
+	n, fn := g.LandedCalls, g.Landed
+	g.LandedSHAs = append(g.LandedSHAs, sha)
+	g.mu.Unlock()
+	if fn == nil {
+		return []core.Seen{{Kind: core.SeenWorkflow, Name: "ci", State: core.SeenOK}}, nil
+	}
+	return fn(n)
 }
 
 func (g *GitHub) RequiredChecks(context.Context, string, string) ([]string, bool) {

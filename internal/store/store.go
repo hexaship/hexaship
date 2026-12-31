@@ -80,6 +80,8 @@ CREATE TABLE flags (name TEXT PRIMARY KEY, on_ INTEGER);
 ALTER TABLE decisions ADD COLUMN via TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE jobs ADD COLUMN planner TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE jobs ADD COLUMN watch TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate() error {
@@ -136,21 +138,27 @@ func isConstraint(err error) bool {
 }
 
 const jobCols = `id, repo_dir, remote, request, ticket, builder, reviewer, branch, base, work_dir,
-	plan, answers, state, need, reason, session_id, head, passed, pr, pr_url, findings, created, updated, planner`
+	plan, answers, state, need, reason, session_id, head, passed, pr, pr_url, findings, created, updated, planner, watch`
 
 type scanner interface{ Scan(...any) error }
 
 func scanJob(r scanner) (*core.Job, error) {
 	var j core.Job
-	var plan, answers, findings string
+	var plan, answers, findings, watch string
 	var state, need string
 	var created, updated int64
 	err := r.Scan(&j.ID, &j.RepoDir, &j.Remote, &j.Request, &j.Ticket, &j.Builder, &j.Reviewer, &j.Branch, &j.Base, &j.WorkDir,
-		&plan, &answers, &state, &need, &j.Reason, &j.SessionID, &j.Head, &j.Passed, &j.PR, &j.PRURL, &findings, &created, &updated, &j.Planner)
+		&plan, &answers, &state, &need, &j.Reason, &j.SessionID, &j.Head, &j.Passed, &j.PR, &j.PRURL, &findings, &created, &updated, &j.Planner, &watch)
 	if err != nil {
 		return nil, err
 	}
 	j.State, j.Need = core.State(state), core.Need(need)
+	if watch != "" {
+		j.Watch = new(core.MergeWatch)
+		if err := json.Unmarshal([]byte(watch), j.Watch); err != nil {
+			return nil, fmt.Errorf("job %s: %w", j.ID, err)
+		}
+	}
 	j.Created, j.Updated = time.Unix(0, created), time.Unix(0, updated)
 	for _, p := range []struct {
 		s string
@@ -170,9 +178,16 @@ func jobArgs(j *core.Job) ([]any, error) {
 	}
 	answers, _ := json.Marshal(j.Answers) // nil slice stores "null", reads back as nil
 	findings, _ := json.Marshal(j.Findings)
+	watch := []byte{}
+	if j.Watch != nil {
+		var err error
+		if watch, err = json.Marshal(j.Watch); err != nil {
+			return nil, err
+		}
+	}
 	return []any{j.ID, j.RepoDir, j.Remote, j.Request, j.Ticket, j.Builder, j.Reviewer, j.Branch, j.Base, j.WorkDir,
 		string(plan), string(answers), string(j.State), string(j.Need), j.Reason, j.SessionID, j.Head, j.Passed, j.PR, j.PRURL,
-		string(findings), j.Created.UnixNano(), j.Updated.UnixNano(), j.Planner}, nil
+		string(findings), j.Created.UnixNano(), j.Updated.UnixNano(), j.Planner, string(watch)}, nil
 }
 
 func (s *Store) CreateJob(ctx context.Context, j *core.Job) error {
@@ -187,7 +202,7 @@ func (s *Store) CreateJob(ctx context.Context, j *core.Job) error {
 		if err != nil {
 			return err
 		}
-		_, err = s.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (`+strings.TrimSuffix(strings.Repeat("?,", 24), ",")+`)`, args...)
+		_, err = s.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (`+strings.TrimSuffix(strings.Repeat("?,", 25), ",")+`)`, args...)
 		if err == nil {
 			return nil
 		}

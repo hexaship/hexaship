@@ -1,0 +1,4 @@
+{"state":"failure","sha":"7aafd6a01d84b653734e22da33618c73c92bdf0e","total_count":3,"statuses":[
+ {"id":1,"state":"success","context":"ci/lint","description":"Passed","target_url":"https://ci.example.test/lint/1"},
+ {"id":2,"state":"failure","context":"deploy/preview","description":"Preview deploy failed\nsecond line","target_url":"https://deploy.example.test/p/2"},
+ {"id":3,"state":"pending","context":"deploy/docs","description":"Queued","target_url":"javascript:alert(1)"}]}
