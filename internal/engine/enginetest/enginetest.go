@@ -608,11 +608,12 @@ type GitHub struct {
 
 	// After a merge: the commit it made (default MergeSHAOf the head), and what main's CI and deploys say at each read. Landed is
 	// asked with the number of the read, from 1; with none, every read is green.
-	MergeSHA       string
-	MergeCommitErr error
-	Landed         func(call int) ([]core.Seen, error)
-	LandedCalls    int
-	LandedSHAs     []string
+	MergeSHA          string
+	MergeCommitErr    error
+	MergeCommitMisses int // the first reads of the merge commit that fail, as when GitHub is a moment late
+	Landed            func(call int) ([]core.Seen, error)
+	LandedCalls       int
+	LandedSHAs        []string
 }
 
 // MergeSHAOf is the merge commit the fake makes for a pull request head.
@@ -621,6 +622,10 @@ func MergeSHAOf(head string) string { return fmt.Sprintf("%040x", []byte("merge-
 func (g *GitHub) MergeCommit(context.Context, string, int) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.MergeCommitMisses > 0 {
+		g.MergeCommitMisses--
+		return "", errors.New("GitHub has not said yet")
+	}
 	if g.MergeCommitErr != nil {
 		return "", g.MergeCommitErr
 	}

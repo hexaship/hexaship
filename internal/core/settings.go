@@ -61,6 +61,21 @@ func (s Settings) HealthURL(remote string) string { return s.Watch.Health[remote
 // MaxHealthURL is the longest health URL there can be.
 const MaxHealthURL = 2000
 
+// HealthShown is a health URL as it is written in the job's history, the inbox and the dashboard: without its query and
+// fragment, where an address often keeps a secret. A person who set it has the whole of it in config.json.
+func HealthShown(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	cut := u.RawQuery != "" || u.Fragment != ""
+	u.RawQuery, u.Fragment, u.ForceQuery = "", "", false
+	if cut {
+		return u.String() + "?..."
+	}
+	return u.String()
+}
+
 // CheckHealthURL says what is wrong with a health URL, nil when it is fine: http or https, a host, no sign-in in the address.
 func CheckHealthURL(raw string) error {
 	if raw != strings.TrimSpace(raw) || raw == "" || len(raw) > MaxHealthURL || strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {

@@ -513,8 +513,50 @@ func TestWatchWindowIsTheSetting(t *testing.T) {
 	}
 }
 
+func TestMergeCommitIsReadAgainWhenGitHubIsALittleLate(t *testing.T) {
+	h := enginetest.New(t)
+	watched(h)
+	h.GH.MergeCommitMisses = 2
+	if j := mergedJob(t, h); j.Watch == nil || j.Watch.Commit != enginetest.MergeSHAOf("head1ab") {
+		t.Fatalf("%+v", j.Watch)
+	}
+}
+
+func TestWatchedHealthURLShowsNoQuery(t *testing.T) {
+	h := enginetest.New(t)
+	watched(h)
+	secret := "https://app.example.test/up?token=s3cret&x=1#frag"
+	if err := core.SaveHealthURL("acme/app", secret); err != nil {
+		t.Fatal(err)
+	}
+	h.Eng.Probe = func(_ context.Context, url string) health.Answer {
+		if url != secret {
+			t.Errorf("asked %q: the whole address is what is asked", url)
+		}
+		return health.Answer{Status: 503, Words: "503 Service Unavailable"}
+	}
+	j := follow(t, h, mergedJob(t, h).ID)
+	all, _ := h.Store.Events(ctx, j.ID)
+	said := false
+	for _, e := range all {
+		if strings.Contains(e.Text, "s3cret") || strings.Contains(e.Text, "frag") {
+			t.Fatalf("the secret reached the history: %q", e.Text)
+		}
+		said = said || strings.Contains(e.Text, "https://app.example.test/up?...")
+	}
+	if !said || strings.Contains(j.Watch.Line(t0), "s3cret") || strings.Contains(j.Watch.Result, "s3cret") {
+		t.Fatalf("%+v", j.Watch)
+	}
+	for _, s := range j.Watch.Failed {
+		if strings.Contains(s.Link, "s3cret") {
+			t.Fatal(s.Link)
+		}
+	}
+}
+
 func TestMergeWithoutAReadableCommitIsNotWatchedAndSaysSo(t *testing.T) {
 	h := enginetest.New(t)
+	watched(h)
 	h.GH.MergeCommitErr = errors.New("GitHub did not say")
 	j := mergedJob(t, h)
 	if j.Watch != nil {

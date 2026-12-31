@@ -112,3 +112,17 @@ func TestMergeWatchLine(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestHealthShown(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://app.example.test/up":              "https://app.example.test/up",
+		"https://app.example.test/up?token=s3cret": "https://app.example.test/up?...",
+		"http://localhost:8080/health?a=1#top":     "http://localhost:8080/health?...",
+		"https://app.example.test/up#frag":         "https://app.example.test/up?...",
+		"https://app.example.test/up?":             "https://app.example.test/up",
+	} {
+		if got := HealthShown(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}

@@ -59,7 +59,13 @@ func (e *Engine) beginWatch(ctx context.Context, j *core.Job) *core.MergeWatch {
 	if minutes == 0 {
 		return nil
 	}
-	sha, err := e.GitHub.MergeCommit(ctx, j.Remote, j.PR)
+	var sha string
+	var err error
+	for try := 0; try < 3; try++ { // GitHub may take a moment to say which commit a merge made
+		if sha, err = e.GitHub.MergeCommit(ctx, j.Remote, j.PR); err == nil || e.watchPause(ctx, 2*time.Second) != nil {
+			break
+		}
+	}
 	if err != nil {
 		e.note(ctx, j.ID, "info", "Merged, but the commit the merge made could not be read, so main was not watched: "+err.Error())
 		return nil
@@ -145,7 +151,7 @@ func (e *Engine) watchRead(ctx context.Context, j *core.Job) (*core.Job, error) 
 			} else {
 				w.Misses++
 			}
-			h := core.Seen{Kind: core.SeenHealth, Name: "health URL", State: core.SeenOK, Link: w.Health}
+			h := core.Seen{Kind: core.SeenHealth, Name: "health URL", State: core.SeenOK, Link: core.HealthShown(w.Health)}
 			switch {
 			case answer.OK:
 			case w.Misses >= healthMisses:
