@@ -594,7 +594,8 @@ func (e *Engine) finish(ctx context.Context, j *core.Job) (*core.Job, error) {
 	if e.relayed(ctx, j) {
 		done += " " + relayedSays
 	}
-	err = e.set(ctx, j.ID, core.Merged, "", done, func(j *core.Job) { j.WorkDir = "" })
+	watch := e.beginWatch(ctx, j) // read right after the merge, so it is the merge's own commit
+	err = e.set(ctx, j.ID, core.Merged, "", done, func(j *core.Job) { j.WorkDir, j.Watch = "", watch })
 	nj, _ := e.Store.Job(ctx, j.ID)
 	return nj, err
 }

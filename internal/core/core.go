@@ -238,6 +238,9 @@ var (
 	ErrSettingsMoved = errors.New("the main branch now has .hexaship.json")
 )
 
+// ErrClaimed is what Store.Claim says when another process already holds the job.
+var ErrClaimed = errors.New("this job is already being worked on by another process")
+
 type Store interface {
 	CreateJob(ctx context.Context, j *Job) error // fills ID and times
 	Job(ctx context.Context, id string) (*Job, error)

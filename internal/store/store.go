@@ -341,7 +341,7 @@ func (s *Store) SetHalted(ctx context.Context, on bool) error {
 }
 
 // ErrClaimed means another process is already working the job.
-var ErrClaimed = errors.New("this job is already being worked on by another process")
+var ErrClaimed = core.ErrClaimed
 
 var idRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 

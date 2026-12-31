@@ -18,6 +18,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/health"
 	"github.com/hexaship/hexaship/internal/prtext"
 	"github.com/hexaship/hexaship/internal/receipt"
 	"github.com/hexaship/hexaship/internal/reporules"
@@ -104,6 +105,12 @@ type Engine struct {
 
 	ChecksFresh time.Duration // how long one process keeps what Ready heard from GitHub (the dashboard); 0 asks every time
 	checks      checksCache
+
+	// For the watch after a merge (mergewatch.go): how often main and the health URL are read (default 30s), the pause between two
+	// reads, the health probe, all replaced in tests.
+	WatchEvery time.Duration
+	Pause      func(ctx context.Context, d time.Duration) error
+	Probe      func(ctx context.Context, url string) health.Answer
 
 	Poll      time.Duration         // how often a running job looks for stop and halt; default 1s
 	SlotRetry time.Duration         // how often a waiting job looks for a free slot; default 2s

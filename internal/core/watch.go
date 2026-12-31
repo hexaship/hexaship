@@ -41,9 +41,12 @@ func (s Seen) Text() string {
 	if what == "" {
 		what = "Something"
 	}
-	t := fmt.Sprintf("%s %q %s", what, s.Name, map[string]string{SeenFailed: "failed", SeenPending: "was still running", SeenUnread: "could not be read"}[s.State])
+	t := fmt.Sprintf("%s %q %s", what, s.Name, map[string]string{SeenFailed: "failed", SeenPending: "was still running when the watch ended", SeenUnread: "could not be read"}[s.State])
 	if s.Kind == SeenHealth {
 		t = "The health URL stopped answering"
+		if s.State == SeenPending {
+			t = "The health URL missed its last answer"
+		}
 	}
 	if s.Detail != "" {
 		t += " (" + s.Detail + ")"
@@ -64,10 +67,12 @@ type MergeWatch struct {
 	Minutes int       `json:"minutes"`
 	Health  string    `json:"health,omitempty"` // the health URL the window started with; empty: none was set
 	// Seen is what was read last, by Key. Failed is every red thing seen so far, by Key, with what it said when it turned red.
-	Seen   []Seen `json:"seen,omitempty"`
-	Failed []Seen `json:"failed,omitempty"`
-	Answer string `json:"answer,omitempty"` // the last health answer in words
-	Misses int    `json:"misses,omitempty"` // health probes in a row that failed
+	Seen   []Seen    `json:"seen,omitempty"`
+	Failed []Seen    `json:"failed,omitempty"`
+	Answer string    `json:"answer,omitempty"` // the last health answer in words, with the time
+	Misses int       `json:"misses,omitempty"` // health probes in a row that failed
+	Polled time.Time `json:"polled,omitempty"` // when main was last read; zero until it was
+	Reads  int       `json:"reads,omitempty"`  // how many reads of main worked
 	// Done is set once the final result is written. Result is that sentence. Attention is set when the person is to look:
 	// something was red, or something was not green at the end. Dismissed is the person saying they have.
 	Done      bool   `json:"done,omitempty"`

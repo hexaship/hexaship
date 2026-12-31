@@ -184,7 +184,7 @@ func (s *Store) Claim(_ context.Context, id string) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.claims[id] {
-		return nil, errors.New("claimed")
+		return nil, core.ErrClaimed
 	}
 	s.claims[id] = true
 	return func() { s.mu.Lock(); delete(s.claims, id); s.mu.Unlock() }, nil
