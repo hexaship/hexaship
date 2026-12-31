@@ -104,6 +104,11 @@ func (g Git) Migrates(ctx context.Context, repoDir, remote, tip string) bool {
 	if err != nil {
 		return true
 	}
+	return migratesAt(ctx, dir, remote, tip)
+}
+
+// migratesAt is Migrates on commits already in the git folder dir.
+func migratesAt(ctx context.Context, dir, remote, tip string) bool {
 	raw, err := work.ReadAt(ctx, dir, tip, core.ProfileFile)
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return true

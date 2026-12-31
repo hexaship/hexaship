@@ -125,6 +125,7 @@ func (w *Watcher) List(ctx context.Context, repoDir string) (remote string, out 
 	if err != nil {
 		return remote, nil, err
 	}
+	migrates := w.migratesOnce(ctx, repoDir, remote, tip)
 	vs, err := w.Store.Verdicts(ctx, remote)
 	if err != nil {
 		return remote, nil, err
@@ -133,7 +134,7 @@ func (w *Watcher) List(ctx context.Context, repoDir string) (remote string, out 
 		s := Status{PR: p}
 		if why := w.eligible(ctx, remote, base, p); why != "" {
 			s.State, s.Note = "not tested", why
-		} else if v, _ := latest(vs, p.Number, p.Head, tip); v != nil && !otherSettings(remote, v) && !w.staleForMigrations(ctx, repoDir, remote, tip, v) {
+		} else if v, _ := latest(vs, p.Number, p.Head, tip); v != nil && !otherSettings(remote, v) && !staleForMigrations(v, migrates) {
 			s.State, s.Note, s.Verdict = "tested", "recommendation: "+v.Recommend(), v
 		} else {
 			s.State, s.Note = "waiting", "this version is not tested yet; run `hexaship watch --once`"
@@ -193,6 +194,7 @@ func (w *Watcher) Once(ctx context.Context, repoDir string) ([]Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	migrates := w.migratesOnce(ctx, repoDir, remote, tip)
 	// Taking a yes back comes first and happens even while everything is stopped.
 	if err := w.cancelStale(ctx, remote, base, tip, prs); err != nil {
 		return nil, err
@@ -230,7 +232,7 @@ func (w *Watcher) Once(ctx context.Context, repoDir string) ([]Status, error) {
 		if err != nil {
 			return out, err
 		}
-		tested := v == nil || otherSettings(remote, v) || w.staleForMigrations(ctx, repoDir, remote, tip, v) || unreadSince(records, *v) ||
+		tested := v == nil || otherSettings(remote, v) || staleForMigrations(v, migrates) || unreadSince(records, *v) ||
 			!v.Complete && n < maxTries && w.now().Sub(v.At) >= retryAfter
 		if tested {
 			if v, err = w.testWatched(ctx, repoDir, remote, tip, p); err != nil {
@@ -280,10 +282,25 @@ type migrateReader interface {
 	Migrates(ctx context.Context, repoDir, remote, tip string) bool
 }
 
+// migratesOnce reads, at most once and only when asked, whether the main branch's settings at tip have a migrate command. One
+// pass over the pull requests shares it, so the network is asked once per pass however many old verdicts there are.
+func (w *Watcher) migratesOnce(ctx context.Context, repoDir, remote, tip string) func() bool {
+	var done, val bool
+	return func() bool {
+		if !done {
+			done = true
+			if m, ok := w.Source.(migrateReader); ok {
+				val = m.Migrates(ctx, repoDir, remote, tip)
+			}
+		}
+		return val
+	}
+}
+
 // staleForMigrations says whether a verdict from before the migrations check, which has no line of it, must be made again
-// because the main branch's settings now have a migrate command. Everyone else's verdicts stay: CheckVersion is not raised. The
-// settings are read only for such an old verdict, and once it is made again it carries MigrationsAware.
-func (w *Watcher) staleForMigrations(ctx context.Context, repoDir, remote, tip string, v *core.Verdict) bool {
+// because the main branch's settings now have a migrate command (migrates, asked only for such a verdict). Everyone else's
+// verdicts stay: CheckVersion is not raised. Once it is made again it carries MigrationsAware.
+func staleForMigrations(v *core.Verdict, migrates func() bool) bool {
 	if v.MigrationsAware || slices.ContainsFunc(v.Checks, func(l string) bool {
 		for _, p := range []string{"PASS  ", "FAIL  ", notTested} {
 			if rest, ok := strings.CutPrefix(l, p); ok && check.MigrationStep(rest) {
@@ -294,8 +311,7 @@ func (w *Watcher) staleForMigrations(ctx context.Context, repoDir, remote, tip s
 	}) {
 		return false
 	}
-	m, ok := w.Source.(migrateReader)
-	return ok && m.Migrates(ctx, repoDir, remote, tip)
+	return migrates()
 }
 
 // stoppable is ctx, cancelled as soon as the stop switch goes on. stop ends the watching.

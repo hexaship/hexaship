@@ -88,9 +88,10 @@ type src struct {
 	exports []string
 	nvmrc   map[string]string // .nvmrc of a commit, by its sha
 	migrate bool              // the main branch's settings have a migrate command
+	asked   int               // how many times that was asked
 }
 
-func (s *src) Migrates(context.Context, string, string, string) bool { return s.migrate }
+func (s *src) Migrates(context.Context, string, string, string) bool { s.asked++; return s.migrate }
 
 func (s *src) TestDelta(context.Context, string, string, string, string) receipt.Delta {
 	return s.delta
@@ -736,5 +737,48 @@ func TestAnOldVerdictIsMadeAgainOnlyWhenTheSettingsNowHaveMigrate(t *testing.T) 
 				t.Errorf("%s: tested again after being made again", c.name)
 			}
 		}
+	}
+}
+
+// The main branch's settings are read once for a whole pass, however many pull requests have an old verdict, by List as by Once;
+// and List says an old verdict is not current when they now have migrate.
+func TestTheSettingsAreReadOncePerPassAndListSeesAnOldVerdictAsStale(t *testing.T) {
+	r := newRig(t)
+	for n := 1; n <= 3; n++ {
+		r.open(n, "ann")
+	}
+	r.once()
+	for n := 1; n <= 3; n++ { // all three verdicts are made old
+		v := r.verdict(n)
+		v.MigrationsAware = false
+		if err := r.store.SaveVerdict(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.src.migrate, r.src.asked = true, 0
+	_, sts, err := r.w.List(ctx, "/repo")
+	if err != nil || len(sts) != 3 || r.src.asked != 1 {
+		t.Fatalf("%v, %d statuses, asked %d times", err, len(sts), r.src.asked)
+	}
+	for _, s := range sts {
+		if s.State != "waiting" { // not "tested": the old verdict says nothing about the migrations
+			t.Errorf("#%d is %s", s.PR.Number, s.State)
+		}
+	}
+	r.src.asked = 0
+	r.once()
+	if r.src.asked != 1 {
+		t.Errorf("Once asked %d times", r.src.asked)
+	}
+	// with no migrate in the settings the old verdicts stand, and the answer is still asked once
+	r.src.migrate, r.src.asked = false, 0
+	for n := 1; n <= 3; n++ {
+		v := r.verdict(n)
+		v.MigrationsAware = false
+		r.store.SaveVerdict(ctx, v)
+	}
+	_, sts, _ = r.w.List(ctx, "/repo")
+	if r.src.asked != 1 || sts[0].State != "tested" {
+		t.Errorf("asked %d times, state %s", r.src.asked, sts[0].State)
 	}
 }
