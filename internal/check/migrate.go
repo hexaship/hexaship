@@ -378,7 +378,9 @@ func (r *runner) migrations(ctx context.Context) {
 	})
 	if err != nil {
 		why := explain.NotMade("migrations", err, r.ran("migrations"))
-		r.res.Why = &why
+		if r.res.Why == nil { // an earlier stage's explanation stays: the gate reads the stage from it
+			r.res.Why = &why
+		}
 		r.res.Migrate = "not_tested"
 		r.res.Migrations = []Migration{{Name: nameWhole, Status: "not_tested", Reason: why.String()}}
 		r.line("not_tested", nameWhole, why.String())
@@ -436,7 +438,9 @@ func (r *runner) fetchPostgres(ctx context.Context, hx, res, pg string) (got mig
 	cmd, done, err := box.Command(ctx, fetchSpec(hx, pg))
 	if err != nil {
 		why := explain.NotMade("migrations", err, r.ran("migrations"))
-		r.res.Why = &why
+		if r.res.Why == nil {
+			r.res.Why = &why
+		}
 		return fail(why.String())
 	}
 	defer done()

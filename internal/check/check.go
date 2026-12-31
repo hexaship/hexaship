@@ -625,7 +625,7 @@ func (r *runner) ran(step string) string {
 	switch {
 	case step != "build" && r.res.Build != "none":
 		return "the build"
-	case step == "app" && r.res.Tests != "none":
+	case (step == "app" || step == "migrations") && r.res.Tests != "none":
 		return "the tests"
 	}
 	return ""

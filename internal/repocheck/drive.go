@@ -110,11 +110,15 @@ func (c Checker) drive(ctx context.Context, repoDir, remote, base string) (*Driv
 	if err := os.RemoveAll(keep); err != nil {
 		return nil, err
 	}
+	d := &Drive{Repo: remote, Base: base, SHA: sha, Settings: set.source, File: set.file}
+	if p := set.Profile; p.Migrate != "" && p.Build == "" && p.Test == "" && p.Start == "" {
+		d.NotRun = migrationsNotDriven // nothing else is set up: no box is made for nothing
+		return d, nil
+	}
 	run := c.Drive(ctx, keep, dir, sha, set.Profile)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, errors.New("The test drive was stopped before it finished.")
 	}
-	d := &Drive{Repo: remote, Base: base, SHA: sha, Settings: set.source, File: set.file}
 	if run.Build == "none" && run.Tests == "none" && run.Start == "" && run.Reason != "" {
 		d.NotRun = plain(run.Reason) // no box, or nothing set up
 		return d, nil
@@ -187,12 +191,19 @@ func (d *Drive) judge(p core.Profile, run TestRun, keep string) {
 		start.Output = keep
 	}
 	d.Steps = []Step{build, tests, start}
-	d.Passed = tests.Status == DrivePassed && (p.Build == "" || build.Status == DrivePassed) && (p.Start == "" || start.Status == DrivePassed)
+	// Migrations are never run here, so with a migrate command in the settings not everything was checked: not a pass.
+	d.Passed = tests.Status == DrivePassed && (p.Build == "" || build.Status == DrivePassed) && (p.Start == "" || start.Status == DrivePassed) && p.Migrate == ""
 }
+
+// migrationsNotDriven is said of any settings that have a migrate command: the drive runs no database and has no change.
+const migrationsNotDriven = "Database migrations: the test drive does not run them; each change's check does."
 
 // notDriven is what a test drive does not look at, whatever its steps say.
 func notDriven(files fs.FS, p core.Profile, base string) []string {
 	var out []string
+	if p.Migrate != "" {
+		out = append(out, migrationsNotDriven)
+	}
 	if p.Start != "" {
 		out = append(out, "The app's pages and what they do: only that it starts. Each job writes checks for its own change.")
 	}

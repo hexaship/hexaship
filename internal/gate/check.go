@@ -121,7 +121,8 @@ func onlyTheBox(r check.Result) bool {
 	if why == nil || !why.Box || r.Failed > 0 {
 		return false
 	}
-	if r.Build == "not_tested" && why.Stage != "build" || r.Tests == "not_tested" && why.Stage != "tests" {
+	if r.Build == "not_tested" && why.Stage != "build" || r.Tests == "not_tested" && why.Stage != "tests" ||
+		r.Migrate == "not_tested" && why.Stage != "migrations" {
 		return false
 	}
 	return !slices.ContainsFunc(r.Scenarios, func(s check.Scenario) bool { return s.Status == "not_tested" && !s.NoBox })

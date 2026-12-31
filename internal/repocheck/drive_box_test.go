@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,5 +84,37 @@ func TestDriveGivesTheBoxesTheRepo(t *testing.T) {
 		}}
 	if _, err := c.TestDrive(context.Background(), "/repo", "acme/app", "main"); err != nil || got != "acme/app" {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// A drive of settings with a migrate command never reads as a pass: migrations are not run here, and the line says so. Settings
+// with nothing but migrate show that line and not the check's own wording. No box is made.
+func TestDriveSaysItDoesNotRunMigrations(t *testing.T) {
+	t.Setenv("HEXASHIP_HOME", t.TempDir())
+	const line = "Database migrations: the test drive does not run them; each change's check does."
+	ran := 0
+	drive := func(profile string) *Drive {
+		c := Checker{Source: driveFiles{core.ProfileFile: profile}, Jobs: freeJobs{},
+			Drive: func(_ context.Context, _, _, _ string, p core.Profile) TestRun {
+				ran++
+				return TestRun{Build: "none", Tests: "passed", Log: "3 passing"}
+			}}
+		d, err := c.TestDrive(context.Background(), "/repo", "acme/app", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	d := drive(`{"test":"echo '3 passing'","migrate":"m"}`)
+	if d.Passed || !slices.Contains(d.NotChecked, line) || d.Steps[1].Status != DrivePassed {
+		t.Fatalf("%+v", d)
+	}
+	if d = drive(`{"test":"echo '3 passing'"}`); !d.Passed || slices.Contains(d.NotChecked, line) {
+		t.Fatalf("%+v", d)
+	}
+	before := ran
+	d = drive(`{"migrate":"m"}`)
+	if d.Passed || d.NotRun != line || strings.Contains(d.NotRun, "main branch") || ran != before {
+		t.Fatalf("%+v (drove %d times)", d, ran-before)
 	}
 }

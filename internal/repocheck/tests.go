@@ -55,6 +55,9 @@ func inBox(ctx context.Context, self, dir, src, sha string, p core.Profile) Test
 	}
 	needs := check.ReadNeeds(root.FS())
 	root.Close()
+	// The drive has no change and no main branch to compare, so it runs no migrations; it says so itself (drive.go). Left in, the
+	// check would write a NOT TESTED line into this buffer, which nobody reads.
+	p.Migrate, p.Rollback = "", ""
 	if _, err := check.Prepare(dir, p, nil, self, needs); err != nil {
 		return TestRun{Build: "none", Tests: "none", Reason: err.Error()}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 var full = core.Profile{Build: "make", Test: "make test", Migrate: "hexaship-sql migrate db", Rollback: "hexaship-sql rollback db"}
@@ -462,5 +463,44 @@ func TestThePostgresFetchBoxMountsOnlyTheScriptsAndItsOwnVolume(t *testing.T) {
 	if s.Dir != "/tmp" || s.Net != box.NetPackages || s.NetOf != "" || s.Repo != "" || s.Relay != nil || len(s.Env) != 1 ||
 		!slices.Equal(s.Cmd, []string{"sh", "/hx/pg-setup.sh"}) {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A migrations box that cannot be made does not overwrite what the tests' box already said: the gate reads the stage from it.
+func TestAMigrationsBoxNotMadeLeavesAnEarlierExplanation(t *testing.T) {
+	old := box.Podman
+	fake := filepath.Join(t.TempDir(), "podman")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho 'Error: no space left on device' >&2\nexit 125\n"), 0o755)
+	box.Podman = fake
+	t.Cleanup(func() { box.Podman = old })
+	tmp := t.TempDir()
+	for _, tests := range []string{"none", "passed"} {
+		var out bytes.Buffer
+		r := &runner{w: &out, prof: core.Profile{Migrate: "m", Test: "t"}, main: tmp, tmp: t.TempDir(), src: tmp, vol: "v"}
+		r.res.Tests = tests
+		earlier := &explain.Failure{Stage: "tests", Box: true, Text: "the tests' box"}
+		r.res.Why = earlier
+		r.migrations(t.Context())
+		if r.res.Why != earlier || r.res.Migrate != "not_tested" || r.res.NotTested != 1 {
+			t.Fatalf("%+v\n%s", r.res, out.String())
+		}
+	}
+	// with no earlier explanation, the migrations' own is kept
+	r := &runner{w: &bytes.Buffer{}, prof: core.Profile{Migrate: "m"}, main: tmp, tmp: t.TempDir(), src: tmp, vol: "v"}
+	r.res.Tests = "none"
+	r.migrations(t.Context())
+	if r.res.Why == nil || !r.res.Why.Box {
+		t.Fatalf("%+v", r.res)
+	}
+}
+
+// What had already run, for the explanation of a box that was not made: the migrations come after the tests, as the app does.
+func TestTheMigrationsStepNamesWhatRanBeforeIt(t *testing.T) {
+	r := &runner{}
+	r.res.Build, r.res.Tests = "none", "passed"
+	for step, want := range map[string]string{"build": "", "tests": "", "app": "the tests", "migrations": "the tests"} {
+		if got := r.ran(step); got != want {
+			t.Errorf("%s: %q, want %q", step, got, want)
+		}
 	}
 }

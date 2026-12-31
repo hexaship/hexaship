@@ -10,6 +10,7 @@ import (
 
 	"github.com/hexaship/hexaship/internal/check"
 	"github.com/hexaship/hexaship/internal/core"
+	"github.com/hexaship/hexaship/internal/explain"
 )
 
 // runSentBack is run, with what the gate said went back to the builder.
@@ -150,5 +151,22 @@ func TestTheCheckGetsTheMainBranchOnlyForMigrations(t *testing.T) {
 				t.Errorf("%s is still there", dir)
 			}
 		})
+	}
+}
+
+// A migrations box that was not made is "only the box" only when that is what the explanation is about.
+func TestOnlyTheBoxChecksTheMigrationsStage(t *testing.T) {
+	box := func(stage string) *explain.Failure { return &explain.Failure{Stage: stage, Box: true} }
+	for name, c := range map[string]struct {
+		r    check.Result
+		want bool
+	}{
+		"migrations box, migrations not tested": {check.Result{Migrate: "not_tested", Why: box("migrations")}, true},
+		"tests' box, migrations not tested":     {check.Result{Tests: "passed", Migrate: "not_tested", Why: box("tests")}, false},
+		"no migrations involved":                {check.Result{Tests: "not_tested", Why: box("tests")}, true},
+	} {
+		if got := onlyTheBox(c.r); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
