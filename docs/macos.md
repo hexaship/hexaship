@@ -67,7 +67,7 @@ Each rule of [ARCHITECTURE.md](../ARCHITECTURE.md#rules-that-never-bend), and wh
 | 3. No container sees Home, `gh`, SSH or git credentials, or gets a login file | **Partly passed on one M3:** the box and check tests named below passed; `TestBuilderCannotReachHexashipsIdentity` (agent) was not shown passing there. The same folders are mounted as on Linux, and on macOS `~/Library` (keychains, browser data) is refused too, whatever the letter case. The VM itself does see all of `/Users`: see below. |
 | 3. Read-only system, no capabilities, seccomp, no new privileges | **Holds inside the VM only:** the same podman options. The VM read the seccomp file from `~/Library/Caches` on the M3; if it cannot, the container does not start. |
 | 3. Memory, CPU and process limits | **Holds inside the VM only**, and all containers together are capped by the VM's size. **Not yet checked on a Mac.** |
-| 3. Short allow-list to package registries; the app under test has no network | **Unknown.** `--network none` for the app under test, as on Linux. The internal network and relay passed the box tests on Linux (podman 5.7); see Proving it on a Mac. |
+| 3. Short allow-list to package registries; the app under test has no network | **Unknown.** `--network none` for the app under test, as on Linux. The internal network and relay are checked so far only by tests that need no container (a fake podman); the box tests of the new way out have not finished a run yet, on Linux or a Mac. See Proving it on a Mac. |
 | 3. Only model calls through the relay; the claude token and codex's login stay on the host, added by the relay | **Holds:** same host code. On the M3, codex kept its login in `~/.codex/auth.json`; if it moves it to the macOS keychain, a codex job stops. |
 | 4. Checks and `.hexaship.json` come from outside the change | **Holds:** same code. A Mac's disk ignores letter case; Hexaship already refuses `.git` in any case and names that differ only in case. |
 | 5. Payments, sign-in, customer data and pipeline changes go to a person | **Holds:** same code. |
@@ -97,7 +97,7 @@ HEXASHIP_REQUIRE_BOX=1 go test -count=1 -v -p 1 -timeout 30m ./internal/box/ ./i
 
 `HEXASHIP_REQUIRE_BOX=1` matters: without it a test that cannot start a container is skipped and the run looks green. All must pass. The only `SKIP`s expected are the live ones (`TestLive*`, which use your AI accounts), four that do not apply on a Mac (`TestProxyUnderALongTempFolder`, `TestInstallFetchesGo`, `TestExportKeepsCaseTwinsOnACaseSensitiveDisk`, `TestExportCaseTwinsWithTheRealProbe`), and `TestSandboxVersions` (slow: `HEXASHIP_SLOW=1`, plus `HEXASHIP_SANDBOX` and `HEXASHIP_TRIAL_CHECKS` pointing at the sample app's versions and checks).
 
-On Linux, `HEXASHIP_TEST_GOOS=darwin` runs these tests along the macOS paths with the local podman. That checks the logic, including the internal network and relay; it says nothing about the VM.
+On Linux, `HEXASHIP_TEST_GOOS=darwin` runs these tests along the macOS paths with the local podman. That checks the logic, including the internal network and relay; it says nothing about the VM. In this mode on Linux the proxy listens on every address of the computer while a test runs (a container there does not reach the computer's loopback), so it is for a test machine, not one on an open network.
 
 | Rule | Tests that prove it |
 |---|---|

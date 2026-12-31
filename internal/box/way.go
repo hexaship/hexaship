@@ -16,6 +16,10 @@ import (
 // on Podman's ordinary one, and forwards one port: to the proxy, as host.containers.internal. So the proxy is still the only
 // way out, and the list of what it allows stays outside every box.
 //
+// The network is created with isolate=strict as defence in depth (podman 5.7 takes it): besides keeping other Podman networks
+// apart, it is meant to stop a box using its own network's gateway address, which netavark keeps even on an internal network.
+// TestWayLeadsOnlyToTheProxy probes that gateway; it is what shows the option does its work.
+//
 // Other programs on the Mac can connect to the proxy's port too. It gives them nothing but package downloads and the listed
 // hosts; the model relay answers only a call that carries the stand-in login made at random for one run (relay.Relay.Key).
 
@@ -27,7 +31,8 @@ const (
 )
 
 // macListen is where the proxy listens for the relay on macOS. Only tests change it: on Linux, which they run on, a
-// container reaches the computer by another address than loopback.
+// container reaches the computer by another address than loopback, so in darwin mode there (HEXASHIP_TEST_GOOS) the proxy
+// listens on every address while the test runs (docs/macos.md).
 var macListen = "127.0.0.1:0"
 
 // startWay makes the network and the relay one box needs to reach the proxy listening on the Mac's port. It returns the
@@ -52,7 +57,7 @@ func startWay(ctx context.Context, box string, port int, life time.Duration) (ne
 		}
 		return "", "", nil, fmt.Errorf("box: %s: %s", what, out)
 	}
-	if out, err := podman(ctx, append(append([]string{"network", "create", "--internal", "--disable-dns"}, labels...), network)...); err != nil {
+	if out, err := podman(ctx, append(append([]string{"network", "create", "--internal", "--disable-dns", "--opt", "isolate=strict"}, labels...), network)...); err != nil {
 		return fail("podman network create", out)
 	}
 	out, err := podman(ctx, "network", "inspect", "--format", "{{(index .Subnets 0).Subnet}}", network)

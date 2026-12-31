@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -265,9 +266,9 @@ func TestMacOwnerID(t *testing.T) {
 	if !ownerAlive(id) {
 		t.Error("this process is not seen as alive")
 	}
-	// The id is part of a proxy folder's name. A Mac's temp folder is about 50 bytes and a socket path holds 104.
+	// The id is part of a proxy folder's name, and InUse reads it back from there.
 	name := proxyPrefix + strings.ReplaceAll(id, ":", ".") + "-"
-	if !InUse(name+"1", proxyPrefix) || len(name+"4294967295/p.sock") > 104-50 {
+	if !InUse(name+"1", proxyPrefix) {
 		t.Errorf("folder name %q", name)
 	}
 	if ownerAlive(id+"x") || ownerAlive("999999999:x") {
@@ -279,6 +280,47 @@ func TestMacOwnerID(t *testing.T) {
 	}
 	if ownerAlive("999999999:x") {
 		t.Error("a pid that is not there is seen as alive")
+	}
+}
+
+// A run killed hard leaves its network and its relay container. The sweep removes those of a dead owner or past their
+// deadline, and keeps those of a live run.
+func TestSweepRemovesTheNetworksAndRelaysOfDeadRuns(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	useShortTemp(t)
+	ownName() // this process's id, named the way the system now in use names it
+	t.Cleanup(ownName)
+	now := time.Now()
+	labels := func(owner string, deadline time.Time) string {
+		return `{"` + LabelBox + `":"1","` + LabelDeadline + `":"` + strconv.FormatInt(deadline.Unix(), 10) + `","` + LabelOwner + `":"` + owner + `"}`
+	}
+	dead, live := "999999999:1", ownerID()
+	soon, past := now.Add(time.Hour), now.Add(-time.Hour)
+	log := fakePodman(t, `case "$1 $2" in
+"ps -a") cat <<'EOF'
+[{"Id":"way-dead","Labels":`+labels(dead, soon)+`},{"Id":"way-late","Labels":`+labels(live, past)+`},{"Id":"way-live","Labels":`+labels(live, soon)+`}]
+EOF
+;;
+"network ls") cat <<'EOF'
+[{"name":"net-dead","labels":`+labels(dead, soon)+`},{"name":"net-late","labels":`+labels(live, past)+`},{"name":"net-live","labels":`+labels(live, soon)+`}]
+EOF
+;;
+"volume ls") echo "[]";;
+esac`)
+	if err := Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(log)
+	got := string(b)
+	for _, want := range []string{"rm -f --time 0 way-dead\n", "rm -f --time 0 way-late\n", "network rm net-dead\n", "network rm net-late\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("not done: %q\n%s", want, got)
+		}
+	}
+	for _, kept := range []string{"rm -f --time 0 way-live", "network rm net-live"} {
+		if strings.Contains(got, kept) {
+			t.Errorf("a live run's box was removed: %q\n%s", kept, got)
+		}
 	}
 }
 
@@ -307,6 +349,27 @@ with f.ThreadPoolExecutor(12) as p:
 	}
 }
 
+// publishedPort starts a container that publishes a port on the computer, and returns the port. It is removed with the test.
+func publishedPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	l.Close()
+	name := NamePrefix + "waypub-" + randHex(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if out, err := podman(ctx, "run", "--detach", "--rm", "--pull=never", "--name", name, "--timeout", "600",
+		"--label", LabelBox+"=1", "--label", LabelOwner+"="+ownerID(), "-p", "0.0.0.0:"+port+":8080",
+		DefaultImage, "python3", "-m", "http.server", "8080"); err != nil {
+		t.Fatalf("a container that publishes a port: %s", out)
+	}
+	t.Cleanup(func() { removeContainer(name) })
+	return port
+}
+
 // The box's network leads to the proxy and nowhere else, and the proxy still refuses a host that is not listed. Nothing is
 // left behind.
 func TestWayLeadsOnlyToTheProxy(t *testing.T) {
@@ -318,8 +381,10 @@ func TestWayLeadsOnlyToTheProxy(t *testing.T) {
 	}
 	defer other.Close()
 	_, port, _ := net.SplitHostPort(other.Addr().String())
+	// A port another container publishes: its own network's gateway must not lead to it either.
+	hp := publishedPort(t)
 	name := NamePrefix + "waytest-" + randHex(4)
-	out, code := run(t, Spec{Name: name, Net: NetPackages, Timeout: 2 * time.Minute}, `python3 -c "
+	out, code := run(t, Spec{Name: name, Net: NetPackages, Timeout: 3 * time.Minute}, `python3 -c "
 import socket
 def reach(h, p):
     s = socket.socket()
@@ -347,6 +412,44 @@ for h, p in [('10.88.0.1', 53), ('10.88.0.1', 22), ('1.1.1.1', 443)]:
         print('answered through eth0', h, p)
     except OSError:
         pass
+# The box's own network keeps a gateway address (the first one of its range, even on an internal network): through it the
+# box must reach nothing, neither a listener of the computer, nor a published port of another container, nor a service of
+# the gateway itself (ssh, dns).
+def probe(fam, addr, p):
+    s = socket.socket(fam)
+    s.settimeout(2)
+    try:
+        s.connect(addr)
+        return 'reached'
+    except ConnectionRefusedError:
+        return 'answered'
+    except OSError:
+        return ''
+gw = ''
+for l in open('/proc/net/route').readlines()[1:]:
+    f = l.split()
+    if f[0] == 'eth0' and f[1] != '00000000':
+        b = bytearray(int(f[1], 16).to_bytes(4, 'little'))
+        b[3] += 1
+        gw = socket.inet_ntoa(bytes(b))
+if not gw:
+    print('no gateway to probe')
+for p in [22, 53, 80, 443, 3128, `+port+`, `+hp+`]:
+    r = gw and probe(socket.AF_INET, (gw, p), p)
+    if r:
+        print(r, 'at the gateway', gw, p)
+# Its link-local IPv6 address comes from the bridge's hardware address, which the gateway's ARP entry has by now.
+cands = ['fe80::1']
+for l in open('/proc/net/arp').readlines()[1:]:
+    f = l.split()
+    if f[0] == gw and f[3] != '00:00:00:00:00:00':
+        m = bytes.fromhex(f[3].replace(':', ''))
+        cands.append(socket.inet_ntop(socket.AF_INET6, b'\xfe\x80' + bytes(6) + bytes([m[0] ^ 2, m[1], m[2], 0xff, 0xfe, m[3], m[4], m[5]])))
+for h in cands:
+    for p in [22, 53, 80, 3128, `+port+`, `+hp+`]:
+        r = probe(socket.AF_INET6, (h, p, 0, socket.if_nametoindex('eth0')), p)
+        if r:
+            print(r, 'at the gateway', h, p)
 for name in ['host.containers.internal', 'example.com']:
     try:
         socket.getaddrinfo(name, 80)

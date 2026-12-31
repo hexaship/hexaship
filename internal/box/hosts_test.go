@@ -232,6 +232,9 @@ func TestAListByHandAllowsNoMore(t *testing.T) {
 
 // The repo a box is made for is what gives its proxy the hosts.
 func TestABoxGetsItsReposHosts(t *testing.T) {
+	if onMac() {
+		t.Skip("on macOS the way out is a network and a relay, not a mounted socket; the box tests cover it")
+	}
 	t.Setenv("HEXASHIP_HOME", t.TempDir())
 	t.Setenv("TMPDIR", shortDir(t))
 	useShortTemp(t)
