@@ -252,14 +252,9 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		args, _ := os.ReadFile(log)
-		m := regexp.MustCompile(`source=([^,]+),destination=/run/hxproxy`).FindSubmatch(args)
-		if m == nil {
-			done()
-			t.Skip("this system carries the way out without a mounted socket")
-		}
+		sock := proxySocket(t, log, done)
 		client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(string(m[1]), "p.sock"))
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		}}}
 		res, err := client.Get("http://" + RelayAddr + "/_host/files.acme.dev/a")
 		if err != nil {
@@ -271,6 +266,29 @@ func TestABoxGetsItsReposHosts(t *testing.T) {
 		}
 		done()
 	}
+}
+
+// proxySocket is the socket of the one box's proxy. On Linux the box mounts its folder; on a Mac the way out is carried over
+// `podman exec` and nothing is mounted, so it is the one proxy folder in the test's temp folders.
+func proxySocket(t *testing.T, log string, done func()) string {
+	t.Helper()
+	fatal := func(format string, a ...any) { done(); t.Fatalf(format, a...) }
+	args, _ := os.ReadFile(log)
+	if m := regexp.MustCompile(`source=([^,]+),destination=/run/hxproxy`).FindSubmatch(args); m != nil {
+		return filepath.Join(string(m[1]), "p.sock")
+	}
+	if !onMac() {
+		fatal("no proxy folder mounted:\n%s", args)
+	}
+	var found []string
+	for _, d := range []string{os.TempDir(), shortTemp} {
+		m, _ := filepath.Glob(filepath.Join(d, Owned(proxyPrefix)+"*", "p.sock"))
+		found = append(found, m...)
+	}
+	if len(found) != 1 {
+		fatal("proxy sockets %v", found)
+	}
+	return found[0]
 }
 
 // A real build box gets an allowed host's file through Hexaship and has no tunnel to the host; an agent's box gets neither.

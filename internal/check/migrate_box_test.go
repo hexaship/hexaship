@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hexaship/hexaship/internal/box"
 	"github.com/hexaship/hexaship/internal/core"
 )
 
@@ -276,5 +277,45 @@ func TestTheRepositorysCommandsMayCreateTheirOwnDatabase(t *testing.T) {
 	good := with(map[string]string{"migrations/0002_email.up.sql": "alter table users add column email text;\n", "migrations/0002_email.down.sql": "alter table users drop column email;\n"})
 	if code, out, r := migrationsRun(t, p, mainBranch(), good); code != 0 || r.Migrate != "passed" {
 		t.Fatalf("exit %d %+v\n%s", code, r, out)
+	}
+}
+
+// pip makes the Postgres files in a temporary folder and then moves them to its target, so that folder must be on the volume:
+// moved from the box's own /tmp, each file is copied with its SELinux label, the fetch box's, and under SELinux (a Mac's podman
+// machine) the migrations box cannot run it ("Permission denied"). Linux without SELinux cannot show the labels, so this asks the
+// question behind them: a stand-in python3 says whether pip's temporary folder is on its target's filesystem, in a real fetch box.
+func TestPipMakesPostgresOnItsOwnVolume(t *testing.T) {
+	setupBrowser(t)
+	hx, fake := t.TempDir(), t.TempDir()
+	for name, body := range map[string][]byte{"pg-setup.sh": pgSetupScript, "postgres.txt": postgresRequirements()} {
+		if err := os.WriteFile(filepath.Join(hx, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The box's own Python says where tempfile puts pip's folder; then the one program the script looks for is made.
+	const python = `#!/bin/sh
+for a; do [ "$prev" = --target ] && target=$a; prev=$a; done
+tmp=$(/usr/bin/python3 -I -c 'import tempfile; print(tempfile.gettempdir())') || exit 1
+if [ "$(stat -c %d "$tmp")" = "$(stat -c %d "$target")" ]; then echo "SAME FILESYSTEM"; else echo "OTHER FILESYSTEM: $tmp"; fi
+mkdir -p "$target/pixeltable_pgserver/pginstall/bin" && printf '#!/bin/sh\n' > "$target/pixeltable_pgserver/pginstall/bin/postgres" &&
+  chmod 755 "$target/pixeltable_pgserver/pginstall/bin/postgres"
+`
+	if err := os.WriteFile(filepath.Join(fake, "python3"), []byte(python), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pg := "hx-" + randHex(8) + "-pg"
+	t.Cleanup(func() { box.RemoveVolume(context.Background(), pg) })
+	s := fetchSpec(hx, pg)
+	s.Net = box.NetNone // the stand-in fetches nothing
+	s.Mounts = append(s.Mounts, box.Mount{Host: fake, Path: "/fake"})
+	s.Env["PATH"] = "/fake:/usr/local/bin:/usr/bin:/bin"
+	cmd, done, err := box.Command(context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "SAME FILESYSTEM") {
+		t.Fatalf("%v:\n%s", err, out)
 	}
 }
