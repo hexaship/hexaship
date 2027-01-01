@@ -47,13 +47,14 @@ in_() {
 
 # 1. Postgres from /pg: an empty database, the owner role, and no way in over the loopback but as that role.
 t=$(now)
-if ! { "$B/initdb" -D "$D" -U postgres --auth=trust -E UTF8 --locale=C.UTF-8 \
+if ! { { "$B/postgres" --version > /dev/null || { echo "Postgres cannot run from its folder (/pg): $(ls -l "$B/postgres" 2>&1)"; false; }; } \
+    && "$B/initdb" -D "$D" -U postgres --auth=trust -E UTF8 --locale=C.UTF-8 \
     && printf 'local all postgres trust\nhost all app 127.0.0.1/32 trust\n' > "$D/pg_hba.conf" \
     && "$B/pg_ctl" -D "$D" -w -l /migrate/postgres.log \
       -o "-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=$S -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c shared_buffers=64MB" start \
     && "$B/psql" -X -h "$S" -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'create role app login nosuperuser createdb nocreaterole' \
     && "$B/createdb" -h "$S" -U postgres -O app app; } > /migrate/out.setup 2>&1; then
-  tail -n 20 /migrate/postgres.log >> /migrate/out.setup 2>&1; done_ setup 1 "$t"; exit 0
+  [ ! -f /migrate/postgres.log ] || tail -n 20 /migrate/postgres.log >> /migrate/out.setup 2>&1; done_ setup 1 "$t"; exit 0
 fi
 up=1
 done_ setup 0 "$t"
